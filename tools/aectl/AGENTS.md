@@ -19,8 +19,8 @@ go build -o aectl .  # build CLI
 | `internal/kubernetes/` | k8s client helpers (Job runner, port-forward) |
 | `internal/config/` | Viper config defaults and init |
 | `internal/idpclaims/` | Resolves the `platform.idp.claims` block: a preset (data files in `presets/`), then the values that the caller lays over it. `platformIDPClaims` (`cmd/platform_idp.go`) supplies the config keys of the loaded config |
-| `internal/oidc/` | Reads the platform IdP's endpoints from its OIDC discovery document (`Discover`). `Endpoints.OnBase` puts the same paths on another address: Thunder's in-cluster Service, or the HTTPS gateway through which the environment Thunders fetch its keys |
-| `internal/envidp/` | Installs the environment-tier Thunder + its binding record + the environment's API Platform gateway — see deployments/design/two-tier-thunder.md. Org/env come from oc.default_org_namespace/oc.pipeline_source_environment (cmd.ocOrgNamespace/ocPipelineSourceEnvironment); no runtime dependency on Agent Manager |
+| `internal/oidc/` | Reads an IdP's endpoints from its OIDC discovery document: the platform IdP's at its public URL (`Discover`), an environment IdP's through a port-forward (`DiscoverVia`). `Endpoints.OnBase` puts the same paths on another address: an IdP's in-cluster Service, or the HTTPS gateway through which the environment Thunders fetch the platform IdP's keys |
+| `internal/envidp/` | Installs the environment-tier Thunder + its binding record + the environment's API Platform gateway — see deployments/design/two-tier-thunder.md. The gateway's install publishes the name of its key manager for the IdP on the Environment (`idpKeyManagerAnnotation`, `gateway.go`). aep-api pins each API behind sign-in to that name, and refuses the deploy if the Environment has none. Org/env come from oc.default_org_namespace/oc.pipeline_source_environment (cmd.ocOrgNamespace/ocPipelineSourceEnvironment); no runtime dependency on Agent Manager |
 
 ## Config
 
@@ -100,8 +100,11 @@ tokens reads by them.
   before it changes anything in the cluster. If the document cannot be
   fetched, or names another issuer, the command stops. No installer code
   builds the platform IdP's issuer, JWKS or token URL by appending a path.
-  The Thunder admin client (`internal/thunder`) and the environment Thunders
-  (`internal/envidp`) still name the paths of Thunder's own API.
+  The Thunder admin client (`internal/thunder`) and the install of the
+  environment Thunders (`internal/envidp`) still name the paths of Thunder's
+  own API. The key manager of the environment's gateway does not:
+  `renderGatewayValues` takes its issuer and its JWKS address from the
+  discovery document of the environment's IdP (`discoverIDPEndpoints`).
   `platformIDPOverrides` writes the chart values: `idp.clients`, the six
   `idp.claims.*` values
   (the empty ones too, because the defaults of the chart are those of one
