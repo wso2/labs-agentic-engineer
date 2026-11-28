@@ -72,7 +72,7 @@ func TestDesiredAPIConfigurationTrait_Enabled(t *testing.T) {
 		t.Errorf("jwtAuth.enabled = %v, want true", jwt["enabled"])
 	}
 	// `issuers` + `audience` default to empty arrays (no per-RestApi
-	// filter; trust any cluster-configured keymanager).
+	// filter; accept a token of any key manager the gateway has).
 	if iss, ok := jwt["issuers"].([]interface{}); !ok {
 		t.Errorf("jwtAuth.issuers should be []interface{}, got %T", jwt["issuers"])
 	} else if len(iss) != 0 {
@@ -135,11 +135,11 @@ func keysOfAny[T any](m map[string]T) []string {
 	return out
 }
 
-// desiredAPIConfigurationTraitForTest is the no-issuers, no-audience,
-// no-operations shape these table tests exercise — a component with no sign-in
-// dependency, which keeps the trait's own `/*` default. Production
-// (DesiredDeploymentFor) passes issuers when the org has a BYO-IDP profile, and
-// an audience + an operation table when the component is behind sign-in.
+// desiredAPIConfigurationTraitForTest is the no-pin, no-operations shape these
+// table tests exercise — a component with no sign-in dependency, which keeps
+// the trait's own `/*` default. Production (DesiredDeploymentFor) passes the
+// sign-in pin (a key manager and an audience) and an operation table when the
+// component is behind sign-in.
 func desiredAPIConfigurationTraitForTest(componentName, endpointName string, enabled bool) ([]openchoreo.ComponentTrait, map[string]map[string]interface{}) {
 	return DesiredAPIConfigurationTrait(APIConfigurationDesired{
 		ComponentName: componentName,

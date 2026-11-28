@@ -17,12 +17,10 @@
 package projects
 
 import (
-	"context"
 	"strings"
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
 	"github.com/wso2/aep/aep-api/internal/identity"
-	"github.com/wso2/aep/aep-api/internal/organization"
 	"github.com/wso2/aep/aep-api/internal/platform/validate"
 	"github.com/wso2/aep/aep-api/internal/spec"
 )
@@ -31,16 +29,6 @@ import (
 // facts. Composed into a whole deployment by DesiredDeploymentFor
 // (deployment_spec.go) and written by DeploymentService — this file decides
 // what the trait should say, never when or whether to write it.
-
-// OrgIDPProfiles is the narrow read of the org's IDP profile the deployment
-// projection consumes from the idp feature: the issuer a protected API's JWT
-// validation is pinned to. Read-only by design: a deploy never
-// writes the publisher client's record. Declared consumer-side so the component
-// feature does not import idp's concrete service — the idp service satisfies
-// it structurally and is injected via SetIDPService at the composition root.
-type OrgIDPProfiles interface {
-	GetProfile(ctx context.Context, orgID string) (*organization.OrganizationIDPProfile, error)
-}
 
 // -- Pure helpers ------------------------------------------------------------
 
@@ -98,13 +86,10 @@ type APIConfigurationDesired struct {
 	// Enabled is spec.ResolveAPISecurityEnabled — whether the managed API is
 	// fronted by the gateway at all.
 	Enabled bool
-	// Issuers pins which IDP's tokens this API trusts; empty trusts any
-	// cluster-configured keymanager.
-	Issuers []string
-	// Audience is the project's resource-server identifier — the `aud` every
-	// token minted for this project carries. Empty leaves the audience
-	// unchecked.
-	Audience string
+	// Pin is whose tokens this API accepts: the gateway key manager that must
+	// have issued them and the audiences they may carry. The zero value pins
+	// neither, which is what an API not behind end-user sign-in gets.
+	Pin SignInPin
 	// Operations is the projected operation table. Empty leaves the trait's own
 	// default (six methods on `/*`) in place: one API-level jwt-auth and no
 	// per-operation scope.
@@ -121,8 +106,8 @@ type APIConfigurationDesired struct {
 
 // DesiredAPIConfigurationTrait returns the BFF-internal desired state for the
 // `api-configuration` trait. When `Enabled` is true, the trait is attached +
-// jwtAuth is enabled in the per-env config with `issuers` pinned to the supplied
-// list (empty ⇒ accept any cluster-configured keymanager). When `Enabled` is
+// jwtAuth is enabled in the per-env config with `issuers` pinned to the pin's
+// key manager (none ⇒ accept any key manager of the gateway). When `Enabled` is
 // false, the function returns nil + a tombstone entry to strip any
 // previously-set config.
 //
@@ -135,7 +120,7 @@ type APIConfigurationDesired struct {
 // The split between the two halves is the design's, not an accident of the
 // code: the OPERATION names the scope it needs (a property of the component's
 // contract — one value for every environment, so a trait PARAMETER), while the
-// issuers and the audience name whose tokens count (a property of the
+// key manager and the audiences name whose tokens count (a property of the
 // environment, so a traitEnvironmentConfig). The trait template composes them.
 //
 // `EndpointName` is the design.json-declared workload endpoint name the trait
@@ -172,13 +157,15 @@ func DesiredAPIConfigurationTrait(in APIConfigurationDesired) (traits []openchor
 		Name:         "api-configuration",
 		Parameters:   parameters,
 	}}
-	issuersIface := make([]interface{}, 0, len(in.Issuers))
-	for _, iss := range in.Issuers {
-		issuersIface = append(issuersIface, iss)
+	issuersIface := make([]interface{}, 0, 1)
+	if keyManager := strings.TrimSpace(in.Pin.KeyManager); keyManager != "" {
+		issuersIface = append(issuersIface, keyManager)
 	}
-	audience := make([]interface{}, 0, 1)
-	if strings.TrimSpace(in.Audience) != "" {
-		audience = append(audience, strings.TrimSpace(in.Audience))
+	audience := make([]interface{}, 0, len(in.Pin.Audiences))
+	for _, aud := range in.Pin.Audiences {
+		if aud = strings.TrimSpace(aud); aud != "" {
+			audience = append(audience, aud)
+		}
 	}
 	cors := map[string]interface{}{
 		"enabled": true,
@@ -188,20 +175,20 @@ func DesiredAPIConfigurationTrait(in APIConfigurationDesired) (traits []openchor
 			"cors": cors,
 			"jwtAuth": map[string]interface{}{
 				"enabled": true,
-				// jwt-auth v1 accepts `issuers` + `audience` arrays. Empty
-				// issuers means "no per-RestApi filter; trust any cluster-
-				// configured keymanager". BYO-IDP orgs populate this from
-				// the org's IDP profile so each protected API only trusts
-				// its org's IDP.
+				// jwt-auth v1 takes `issuers` as the NAMES of gateway key
+				// managers, not issuer URLs. Empty means "no per-RestApi
+				// filter; accept a token of any key manager the gateway
+				// has". An API behind end-user sign-in names the one key
+				// manager of the environment's IdP.
 				"issuers": issuersIface,
-				// The project's resource-server identifier. It is the DEFAULT
-				// for every operation on this API; the trait falls back to it
-				// whenever an operation names no `audiences` of its own, which
-				// is every operation the projection renders — one component
-				// belongs to one project, so there is one audience to pin and
-				// per-operation pinning would be the same string repeated on
-				// every row. The per-operation override exists for a component
-				// that must mix audiences; nothing projects one today.
+				// The accepted `aud` values; a token passes with any one. It
+				// is the DEFAULT for every operation on this API; the trait
+				// falls back to it whenever an operation names no `audiences`
+				// of its own, which is every operation the projection renders
+				// — one component belongs to one project, so per-operation
+				// pinning would be the same list repeated on every row. The
+				// per-operation override exists for a component that must mix
+				// audiences; nothing projects one today.
 				"audience": audience,
 			},
 		},

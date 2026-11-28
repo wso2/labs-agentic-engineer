@@ -96,8 +96,9 @@ type BuildSecretStager interface {
 // ModelKeyResolver is the narrow port ModelAccessEnvVars needs from the
 // organization domain's ConnectionReader: the org's model connection and its
 // key's stamped reference with its vault path (KeyPathRef).
-// Declared consumer-side (same pattern as OrgIDPProfiles in api_traits.go) so
-// this package takes only the one method it needs, not the whole reader.
+// Declared consumer-side (same pattern as GatewayIDPKeyManagerReader in
+// sign_in_pin.go) so this package takes only the one method it needs, not the
+// whole reader.
 // Returns an *organization.NotFoundError when the org has no active
 // connection — see ModelAccessEnvVars.
 type ModelKeyResolver interface {
@@ -348,7 +349,6 @@ func (s *componentService) EnsureComponent(ctx context.Context, orgName, project
 	desired := DesiredDeploymentFor(DeploymentInputs{
 		Component:       *comp,
 		ComponentName:   k8sName,
-		Audience:        ProjectAudience(orgName, projectName),
 		AutoRCADisabled: s.autoRCADisabled,
 	})
 	if desired.APIOperationsProblem != "" {

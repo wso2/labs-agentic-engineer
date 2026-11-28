@@ -40,8 +40,9 @@ import (
 // ApplyReleaseBinding to promote) and the artifacts store (the REAL
 // spec.NewArtifactStore decorator over a fake service serving a design
 // working-tree, so the frontmatter -> DesignComponent parse is the real one,
-// not a stub). No idp is wired (SetIDPService not called) so the
-// publisher-provisioning branch is skipped.
+// not a stub). The Environment names one key manager for its IdP
+// (newTestDeploymentService), which is what an API behind sign-in is pinned
+// to.
 
 // traitStoreWith wraps the REAL spec.NewArtifactStore over a fake
 // artifact service serving the given design working-tree map. ReadDesign's
@@ -435,6 +436,10 @@ const testWriteTarget = "default"
 func newTestDeploymentService(components openchoreo.ComponentClient, store *spec.ArtifactStore) *DeploymentService {
 	svc := NewDeploymentService(components, store)
 	svc.SetWriteTargets(staticWriteTarget{env: testWriteTarget})
+	// Every Environment of a test names a key manager for its IdP unless the
+	// test says otherwise: a deploy of an API behind sign-in is refused
+	// without one.
+	svc.SetGatewayIDPKeyManagers(&staticKeyManagers{name: testIDPKeyManager})
 	return svc
 }
 
@@ -448,8 +453,9 @@ func (r *recordingAssertions) GetGatewayAssertion(_ context.Context, _, environm
 }
 
 // Every write and read a deploy issues is addressed to the project's resolved
-// write target: the binding, the governance input, the reported outcome and
-// the gateway assertion. One resolve per operation, passed down, so no part of
+// write target: the binding, the governance input, the reported outcome, the
+// gateway assertion and the gateway's key manager for the IdP. One resolve per
+// operation, passed down, so no part of
 // a deploy can land in a different environment from the rest.
 func TestDeploy_WritesIntoTheResolvedWriteTarget(t *testing.T) {
 	t.Parallel()
@@ -465,6 +471,8 @@ func TestDeploy_WritesIntoTheResolvedWriteTarget(t *testing.T) {
 	svc.SetGovernor(g)
 	assertions := &recordingAssertions{}
 	svc.SetGatewayAssertions(assertions)
+	keyManagers := &staticKeyManagers{name: testIDPKeyManager}
+	svc.SetGatewayIDPKeyManagers(keyManagers)
 
 	out, err := svc.Deploy(context.Background(), "acme", "proj", promoting("abc123def456", "api", "web"))
 	if err != nil {
@@ -493,6 +501,9 @@ func TestDeploy_WritesIntoTheResolvedWriteTarget(t *testing.T) {
 	}
 	if len(assertions.asked) != 1 || assertions.asked[0] != "development" {
 		t.Errorf("gateway assertion read for %v, want [development]", assertions.asked)
+	}
+	if len(keyManagers.asked) != 1 || keyManagers.asked[0] != "development" {
+		t.Errorf("gateway IdP key manager read for %v, want [development]", keyManagers.asked)
 	}
 }
 

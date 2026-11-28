@@ -706,16 +706,21 @@ func protectedComponent(t *testing.T) spec.DesignComponent {
 	}
 }
 
-// TestDesiredDeploymentFor_ProjectsOperationsAndAudience — the whole wiring:
-// the contract becomes the trait's operation table (the shape, one value for
-// every environment) and the resource-server identifier becomes the
-// environment's accepted audience.
-func TestDesiredDeploymentFor_ProjectsOperationsAndAudience(t *testing.T) {
+// testSignInPin is the pin a deploy pass resolves for the fixture project.
+func testSignInPin() SignInPin {
+	return SignInPin{KeyManager: testIDPKeyManager, Audiences: []string{testAudience}}
+}
+
+// TestDesiredDeploymentFor_ProjectsOperationsAndPin — the whole wiring: the
+// contract becomes the trait's operation table (the shape, one value for every
+// environment), and the pass's pin becomes the environment's accepted key
+// manager and audience.
+func TestDesiredDeploymentFor_ProjectsOperationsAndPin(t *testing.T) {
 	desired := DesiredDeploymentFor(DeploymentInputs{
 		Component:     protectedComponent(t),
 		ComponentName: "expense-api",
 		Environment:   "default",
-		Audience:      testAudience,
+		SignInPin:     testSignInPin(),
 	})
 	if desired.APIOperationsProblem != "" {
 		t.Fatalf("the fixture contract was refused: %s", desired.APIOperationsProblem)
@@ -733,12 +738,16 @@ func TestDesiredDeploymentFor_ProjectsOperationsAndAudience(t *testing.T) {
 	if want := []interface{}{testAudience}; !reflect.DeepEqual(jwt["audience"], want) {
 		t.Fatalf("jwtAuth.audience = %#v, want %#v", jwt["audience"], want)
 	}
+	if want := []interface{}{testIDPKeyManager}; !reflect.DeepEqual(jwt["issuers"], want) {
+		t.Fatalf("jwtAuth.issuers = %#v, want %#v", jwt["issuers"], want)
+	}
 }
 
 // TestDesiredDeploymentFor_NoSignInKeepsTheDefault — a component with no
-// sign-in dependency keeps the trait's `/*` × six methods default and pins no
-// audience. This is the pre-scopes behaviour, unchanged, and it is what every
-// `service-required` API still runs on.
+// sign-in dependency keeps the trait's `/*` × six methods default and takes
+// nothing of the pass's pin: no key manager and no audience. It is what every
+// `service-required` API runs on, whose callers' tokens the platform does not
+// mint.
 func TestDesiredDeploymentFor_NoSignInKeepsTheDefault(t *testing.T) {
 	component := protectedComponent(t)
 	component.ExposesAPI = &spec.ExposesAPI{Auth: "service-required", Managed: true}
@@ -747,7 +756,7 @@ func TestDesiredDeploymentFor_NoSignInKeepsTheDefault(t *testing.T) {
 		Component:     component,
 		ComponentName: "expense-api",
 		Environment:   "default",
-		Audience:      testAudience,
+		SignInPin:     testSignInPin(),
 	})
 	if ops, ok := apiConfigurationParameters(t, desired)["operations"]; ok {
 		t.Fatalf("a component with no end-user sign-in got an operation table: %#v", ops)
@@ -759,6 +768,9 @@ func TestDesiredDeploymentFor_NoSignInKeepsTheDefault(t *testing.T) {
 	jwt := config["jwtAuth"].(map[string]interface{})
 	if aud := jwt["audience"].([]interface{}); len(aud) != 0 {
 		t.Fatalf("jwtAuth.audience = %#v, want empty for a component with no end-user sign-in", aud)
+	}
+	if iss := jwt["issuers"].([]interface{}); len(iss) != 0 {
+		t.Fatalf("jwtAuth.issuers = %#v, want empty for a component with no end-user sign-in", iss)
 	}
 }
 
@@ -774,7 +786,7 @@ func TestDesiredDeploymentFor_UnreadableContractFallsBackLoudly(t *testing.T) {
 		Component:     component,
 		ComponentName: "expense-api",
 		Environment:   "default",
-		Audience:      testAudience,
+		SignInPin:     testSignInPin(),
 	})
 	if _, ok := apiConfigurationParameters(t, desired)["operations"]; ok {
 		t.Fatal("an unreadable contract still rendered an operation table")
@@ -782,11 +794,15 @@ func TestDesiredDeploymentFor_UnreadableContractFallsBackLoudly(t *testing.T) {
 	if desired.APIOperationsProblem == "" {
 		t.Fatal("an unreadable contract was swallowed silently")
 	}
-	// The audience is a fact about the TOKEN, not about the rows: it is still
-	// pinned, so a token minted for another resource server is still rejected.
+	// The pin is a fact about the TOKEN, not about the rows: it still holds, so
+	// a token of another key manager, or one minted for another resource
+	// server, is still rejected.
 	jwt := desired.Binding.TraitEnvironmentConfigs["expense-api-http"]["jwtAuth"].(map[string]interface{})
 	if want := []interface{}{testAudience}; !reflect.DeepEqual(jwt["audience"], want) {
 		t.Fatalf("jwtAuth.audience = %#v, want %#v", jwt["audience"], want)
+	}
+	if want := []interface{}{testIDPKeyManager}; !reflect.DeepEqual(jwt["issuers"], want) {
+		t.Fatalf("jwtAuth.issuers = %#v, want %#v", jwt["issuers"], want)
 	}
 }
 

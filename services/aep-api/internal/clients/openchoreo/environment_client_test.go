@@ -479,6 +479,69 @@ func TestGatewayAssertionFromAnnotations_CertWithoutIssuerIsAbsent(t *testing.T)
 	}
 }
 
+// ---- the gateway's key manager for the IdP ----------------------------------
+
+// The gateway's installer publishes the NAME of the key manager it gave the
+// gateway for the IdP of generated apps. An API behind end-user sign-in pins
+// its tokens to that name, so the read hands back exactly what was published.
+func TestEnvironmentClient_GetGatewayIDPKeyManager_ReadsTheAnnotation(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		writeJSON(t, w, http.StatusOK, map[string]any{
+			"metadata": map[string]any{
+				"name": "default",
+				"annotations": map[string]string{
+					"aep.wso2.com/gateway-idp-keymanager":   "  ThunderKeyManager ",
+					"aep.wso2.com/gateway-assertion-issuer": "an unrelated annotation",
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	got, err := newTestEnvironmentClient(t, srv).GetGatewayIDPKeyManager(context.Background(), "acme", "default")
+	if err != nil {
+		t.Fatalf("GetGatewayIDPKeyManager: %v", err)
+	}
+	if gotPath != "/api/v1/namespaces/acme/environments/default" {
+		t.Fatalf("path = %q", gotPath)
+	}
+	if got != "ThunderKeyManager" {
+		t.Fatalf("key manager = %q, want the published name", got)
+	}
+}
+
+// An environment that publishes none IS an error, unlike a missing assertion:
+// "" handed to a deploy would compose an API that accepts the tokens of every
+// key manager the gateway has. The error is its own, because the recovery is
+// to run the gateway's installer again, not to retry the read.
+func TestEnvironmentClient_GetGatewayIDPKeyManager_UnpublishedIsAnError(t *testing.T) {
+	for name, annotations := range map[string]map[string]string{
+		"no annotations": nil,
+		"blank value":    {"aep.wso2.com/gateway-idp-keymanager": "  "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				meta := map[string]any{"name": "staging"}
+				if annotations != nil {
+					meta["annotations"] = annotations
+				}
+				writeJSON(t, w, http.StatusOK, map[string]any{"metadata": meta})
+			}))
+			defer srv.Close()
+
+			got, err := newTestEnvironmentClient(t, srv).GetGatewayIDPKeyManager(context.Background(), "acme", "staging")
+			if !errors.Is(err, ErrNoGatewayIDPKeyManager) {
+				t.Fatalf("err = %v, want ErrNoGatewayIDPKeyManager", err)
+			}
+			if got != "" {
+				t.Fatalf("an unpublished key manager must read as no name, got %q", got)
+			}
+		})
+	}
+}
+
 func TestAIGatewayBindingFromAnnotations_ConsoleURL(t *testing.T) {
 	ann := map[string]string{
 		annAIGatewayEndpoint: "http://ai-gateway.amp.localhost:8084",

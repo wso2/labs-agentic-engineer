@@ -582,9 +582,6 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 		Issuer:  cfg.PlatformIDP.Issuer,
 		JWKSURL: cfg.PlatformIDP.JWKSURL,
 	}).WithSecretRefWriter(secretRefWriter).WithOrgSecretRefs(orgSecretRepo)
-	// The deployment projection reads the org's IDP profile (the issuer a
-	// protected API is pinned to); it never writes the publisher client's record.
-	deploymentService.SetIDPService(idpService)
 
 	// asServiceIdentity marks OC API calls made from inside dispatch, webhook
 	// handlers, and the watchers as orchestration / async calls: they
@@ -1472,6 +1469,10 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// Thunder binding arrives on, and the only one this process can see from
 	// outside the cluster.
 	deploymentService.SetGatewayAssertions(environmentClient)
+	// Whose tokens an API behind end-user sign-in accepts: the gateway's key
+	// manager for the environment's IdP, named on the same annotations by the
+	// installer that gave the gateway that key manager.
+	deploymentService.SetGatewayIDPKeyManagers(environmentClient)
 	configService.SetConverger(deploymentService)
 	// The cross-project access grant is the only deploy observer left. The two
 	// that rode beside it — the env-config.js re-emit and the api-configuration
