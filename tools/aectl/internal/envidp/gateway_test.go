@@ -28,6 +28,8 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/wso2/aep/aectl/internal/oidc"
 )
 
 func TestGatewayNaming(t *testing.T) {
@@ -160,7 +162,7 @@ func TestRenderGatewayValues(t *testing.T) {
 	}
 	assert := assertion{issuer: "aep-gateway-default-default", header: "x-jwt-assertion"}
 	cfg := Config{Org: "default", Env: "default"}
-	values, err := renderGatewayValues(cfg, "default-default", inst, assert, "-----BEGIN RSA PRIVATE KEY-----\nABC\n-----END RSA PRIVATE KEY-----\n")
+	values, err := renderGatewayValues(cfg, "default-default", inst, thunderEndpoints(inst.PublicURL), assert, "-----BEGIN RSA PRIVATE KEY-----\nABC\n-----END RSA PRIVATE KEY-----\n")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -183,17 +185,95 @@ func TestRenderGatewayValues(t *testing.T) {
 		t.Error("bootstrap.identityProviders present, want absent when bootstrap.enabled is false")
 	}
 
+	// The three lines an environment ThunderID's key manager had before its
+	// values came from the discovery document: they must not change.
+	if !strings.Contains(values, "- name: ThunderKeyManager\n") {
+		t.Errorf("rendered values missing the IdP key manager's name:\n%s", values)
+	}
 	if !strings.Contains(values, "issuer: http://default-idp.openchoreo.localhost:8080") {
-		t.Errorf("rendered values missing ThunderKeyManager issuer:\n%s", values)
+		t.Errorf("rendered values missing the IdP key manager's issuer:\n%s", values)
 	}
 	if !strings.Contains(values, "uri: http://thunder-default-default-service.thunder-default-default.svc.cluster.local:8090/oauth2/jwks") {
-		t.Errorf("rendered values missing ThunderKeyManager JWKS URI:\n%s", values)
+		t.Errorf("rendered values missing the IdP key manager's JWKS URI:\n%s", values)
 	}
 	if !strings.Contains(values, "issuer: aep-gateway-default-default") {
 		t.Errorf("rendered values missing backend-JWT assertion issuer:\n%s", values)
 	}
 	if !strings.Contains(values, "-----BEGIN RSA PRIVATE KEY-----") {
 		t.Errorf("rendered values missing the indented signing key block:\n%s", values)
+	}
+}
+
+// thunderEndpoints is the discovery document of an environment ThunderID
+// whose issuer is issuer, as read on a live cluster: every endpoint sits
+// under the public issuer, whatever address the document was fetched from.
+func thunderEndpoints(issuer string) oidc.Endpoints {
+	return oidc.Endpoints{Issuer: issuer, JWKSURL: issuer + "/oauth2/jwks", TokenURL: issuer + "/oauth2/token"}
+}
+
+// The key manager takes what the IdP's document names, so an IdP with
+// another URL layout needs no change here: its JWKS path, on the address the
+// gateway's pods reach the IdP at.
+func TestRenderGatewayValues_KeyManagerFollowsTheDiscoveryDocument(t *testing.T) {
+	inst := &ThunderInstance{
+		PublicURL: "https://idp.example/t/acme/oauth2/token",
+		AdminURL:  "http://idp-internal.idp.svc.cluster.local:9443",
+	}
+	idp := oidc.Endpoints{
+		Issuer:   "https://idp.example/t/acme/oauth2/token",
+		JWKSURL:  "https://idp.example/t/acme/oauth2/jwks",
+		TokenURL: "https://idp.example/t/acme/oauth2/token",
+	}
+	values, err := renderGatewayValues(Config{Org: "default", Env: "default"}, "default-default", inst, idp, assertion{}, "k")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(values, "issuer: https://idp.example/t/acme/oauth2/token") {
+		t.Errorf("the key manager's issuer is not the document's:\n%s", values)
+	}
+	if !strings.Contains(values, "uri: http://idp-internal.idp.svc.cluster.local:9443/t/acme/oauth2/jwks") {
+		t.Errorf("the key manager's JWKS address is not the document's path on the in-cluster address:\n%s", values)
+	}
+}
+
+// A gateway rendered without the IdP's endpoints would trust nothing, or an
+// empty issuer: refuse to render it.
+func TestRenderGatewayValues_RefusesUnknownEndpoints(t *testing.T) {
+	inst := &ThunderInstance{PublicURL: "http://default-idp.openchoreo.localhost:8080", AdminURL: "http://thunder.svc:8090"}
+	for name, idp := range map[string]oidc.Endpoints{
+		"none":    {},
+		"no JWKS": {Issuer: inst.PublicURL, TokenURL: inst.PublicURL + "/oauth2/token"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := renderGatewayValues(Config{Org: "default", Env: "default"}, "default-default", inst, idp, assertion{}, "k"); err == nil {
+				t.Fatal("want a refusal, got values")
+			}
+		})
+	}
+}
+
+// aep-api pins a sign-in API to the key manager the Environment names. If
+// the published name were not the name in the gateway's own configuration,
+// every call to such an API would be refused, with nothing wrong in either
+// place alone.
+func TestGatewayAnnotations_NameTheKeyManagerTheGatewayHas(t *testing.T) {
+	inst := &ThunderInstance{PublicURL: "http://default-idp.openchoreo.localhost:8080", AdminURL: "http://thunder.svc:8090"}
+	cfg := Config{Org: "default", Env: "default"}
+	values, err := renderGatewayValues(cfg, "default-default", inst, thunderEndpoints(inst.PublicURL), assertion{}, "k")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var published string
+	for _, a := range gatewayAnnotations(cfg, assertion{}) {
+		if name, ok := strings.CutPrefix(a, "aep.wso2.com/gateway-idp-keymanager="); ok {
+			published = name
+		}
+	}
+	if published == "" {
+		t.Fatal("the gateway's install publishes no key manager name")
+	}
+	if !strings.Contains(values, "- name: "+published+"\n") {
+		t.Errorf("the published key manager %q is not in the gateway's values:\n%s", published, values)
 	}
 }
 
@@ -221,7 +301,7 @@ func TestRenderGatewayValues_RouteHostnameFollowsDomain(t *testing.T) {
 		GatewayBaseDomain: "gateway.10.0.0.5.sslip.io",
 		TLS:               true,
 	}
-	values, err := renderGatewayValues(cfg, "default-development", inst,
+	values, err := renderGatewayValues(cfg, "default-development", inst, thunderEndpoints(inst.PublicURL),
 		assertion{issuer: "aep-gateway-default-development", header: "x-jwt-assertion"},
 		"-----BEGIN RSA PRIVATE KEY-----\nABC\n-----END RSA PRIVATE KEY-----\n")
 	if err != nil {
