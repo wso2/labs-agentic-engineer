@@ -51,6 +51,31 @@ type SignInPin struct {
 	Audiences []string
 }
 
+// AudienceRule says what the IdP of generated apps puts in the `aud` of a
+// signed-in user's token, and so which audiences a sign-in API's pin holds.
+// IdPs differ here and no standard decides, so it is a setting of the install
+// (config.EnvironmentIDPConfig.AudienceRule) and no code asks which IdP it is.
+type AudienceRule string
+
+const (
+	// AudienceResource: the IdP honours the RFC 8707 `resource` parameter the
+	// web app sends, so `aud` is the project's resource-server identifier
+	// (ProjectAudience). The zero value means this rule too.
+	AudienceResource AudienceRule = "resource"
+	// AudienceClientID: the IdP ignores `resource` and puts the OAuth client's
+	// id in `aud`, so the audiences are the ids of the project's sign-in
+	// clients.
+	AudienceClientID AudienceRule = "client-id"
+)
+
+// SignInClientReader names the OAuth clients a project's web apps sign in
+// with, in one environment. Needed only under AudienceClientID. Declared
+// consumer-side; provisioning.Service satisfies it structurally. It must be
+// strict: an id it leaves out is a signed-in user the gateway refuses.
+type SignInClientReader interface {
+	SignInClientIDs(ctx context.Context, orgID, projectID, environment string) ([]string, error)
+}
+
 // GatewayIDPKeyManagerReader is the narrow Environment read a deploy pass
 // needs to pin a sign-in API. Declared consumer-side so this feature depends
 // on the one method it uses; openchoreo's EnvironmentClient satisfies it
@@ -90,14 +115,47 @@ func (s *DeploymentService) resolveSignInPin(ctx context.Context, orgID, project
 	if strings.TrimSpace(keyManager) == "" {
 		return SignInPin{}, fmt.Errorf("deployment: environment %s/%s names an empty gateway key manager for its IdP", orgID, env)
 	}
-	pin := SignInPin{KeyManager: strings.TrimSpace(keyManager)}
-	// The project's resource-server identifier: what a token minted for THIS
-	// project carries as `aud`, and therefore what the gateway checks to
-	// reject one minted for any other.
-	if audience := ProjectAudience(orgID, projectID); audience != "" {
-		pin.Audiences = []string{audience}
+	audiences, err := s.signInAudiences(ctx, orgID, projectID, env)
+	if err != nil {
+		slog.ErrorContext(ctx, "deployment: the sign-in audience is unresolved; the deploy is refused",
+			"orgID", orgID, "projectID", projectID, "environment", env, "rule", string(s.audienceRule), "error", err)
+		return SignInPin{}, err
 	}
-	return pin, nil
+	return SignInPin{KeyManager: strings.TrimSpace(keyManager), Audiences: audiences}, nil
+}
+
+// signInAudiences returns the `aud` values a token of this project's signed-in
+// users carries, by the install's audience rule.
+//
+// Under AudienceResource it is the project's resource-server identifier,
+// derived and never read, and it may be none: a handle that never passed the
+// platform's boundary check yields no audience, which leaves the check off
+// rather than pinning a string nobody can correct (ProjectAudience).
+//
+// Under AudienceClientID it is read, so it can fail, and it fails closed: no
+// audience would leave the API accepting a token minted for ANY client of the
+// IdP, another project's included.
+func (s *DeploymentService) signInAudiences(ctx context.Context, orgID, projectID, env string) ([]string, error) {
+	switch s.audienceRule {
+	case "", AudienceResource:
+		if audience := ProjectAudience(orgID, projectID); audience != "" {
+			return []string{audience}, nil
+		}
+		return nil, nil
+	case AudienceClientID:
+		if s.signInClients == nil {
+			return nil, errors.New("deployment: the project's sign-in clients cannot be read, so its APIs' audience cannot be pinned")
+		}
+		ids, err := s.signInClients.SignInClientIDs(ctx, orgID, projectID, env)
+		if err != nil {
+			return nil, fmt.Errorf("deployment: read the project's sign-in clients: %w", err)
+		}
+		if len(ids) == 0 {
+			return nil, fmt.Errorf("deployment: project %s has an API behind sign-in and no sign-in client to pin its audience to", projectID)
+		}
+		return ids, nil
+	}
+	return nil, fmt.Errorf("deployment: unknown audience rule %q", s.audienceRule)
 }
 
 // designHasSignInAPI reports whether any component's API sits behind end-user

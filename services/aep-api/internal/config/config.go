@@ -140,6 +140,11 @@ type Config struct {
 	// PLATFORM_IDP_CLAIMS_* and PLATFORM_IDP_ORG_*.
 	PlatformIDP PlatformIDPDefaults
 
+	// EnvironmentIDP describes the IdP of the apps the platform builds: the
+	// one their users sign in to and their API tokens come from. It is another
+	// IdP than the platform IdP. Loaded from ENVIRONMENT_IDP_*.
+	EnvironmentIDP EnvironmentIDPConfig
+
 	// AEStudio configures the per-org AE Studio data-plane Resource. Every
 	// field is optional at boot (AE_STUDIO_*); Missing() names what Ensure
 	// needs and lacks, so an unconfigured install fails Ensure loudly instead
@@ -267,6 +272,7 @@ func (c Config) Validate() error {
 	}
 	errs = append(errs, c.PlatformIDP.claimsErrors()...)
 	errs = append(errs, c.PlatformIDP.singleOrgErrors()...)
+	errs = append(errs, c.EnvironmentIDP.errors()...)
 	if len(errs) > 0 {
 		return fmt.Errorf("configuration errors:\n%s", strings.Join(errs, "\n"))
 	}
@@ -291,6 +297,39 @@ type KubeAPIConfig struct {
 	BearerToken string
 	TokenFile   string
 	CAFile      string
+}
+
+// The two values of EnvironmentIDPConfig.AudienceRule.
+const (
+	// AudienceRuleResource: the IdP honours the RFC 8707 `resource` parameter,
+	// so a token's `aud` is the project's own identifier.
+	AudienceRuleResource = "resource"
+	// AudienceRuleClientID: the IdP puts the OAuth client's id in `aud`.
+	AudienceRuleClientID = "client-id"
+)
+
+// EnvironmentIDPConfig says how the IdP of generated apps behaves, where IdPs
+// differ and no standard decides.
+type EnvironmentIDPConfig struct {
+	// AudienceRule says what that IdP puts in the `aud` of a token a signed-in
+	// user gets, and so what the gateway pins on an API behind sign-in:
+	// AudienceRuleResource or AudienceRuleClientID. Read from
+	// ENVIRONMENT_IDP_AUDIENCE_RULE; unset is AudienceRuleResource, which is
+	// what a ThunderID does, and so is the zero value.
+	AudienceRule string
+}
+
+// errors refuses an audience rule this build does not know. A rule taken for
+// another would pin every API behind sign-in to an audience its tokens never
+// carry, and every call would be refused with nothing in the config to say
+// why.
+func (e EnvironmentIDPConfig) errors() []string {
+	switch e.AudienceRule {
+	case "", AudienceRuleResource, AudienceRuleClientID:
+		return nil
+	}
+	return []string{fmt.Sprintf("ENVIRONMENT_IDP_AUDIENCE_RULE must be %q or %q, got %q",
+		AudienceRuleResource, AudienceRuleClientID, e.AudienceRule)}
 }
 
 // PlatformIDPDefaults are the issuer + JWKS URL of the cluster's

@@ -74,6 +74,11 @@ func Load() (Config, error) {
 		ThunderEnvAdminRoute:     r.thunderEnvAdminRoute(),
 		KubeAPI:                  r.kubeAPI(),
 		APIGatewayHost:           r.readOptionalString("API_GATEWAY_HOST", ""),
+		EnvironmentIDP: EnvironmentIDPConfig{
+			// Trimmed, and an empty value is the default too: a chart value
+			// left blank must not read as a third rule.
+			AudienceRule: audienceRuleOrDefault(r.readOptionalString("ENVIRONMENT_IDP_AUDIENCE_RULE", "")),
+		},
 		PlatformIDP: PlatformIDPDefaults{
 			Issuer: r.readOptionalString("PLATFORM_IDP_ISSUER", "http://thunder.openchoreo.localhost:8080"),
 			// The platform IdP's in-cluster JWKS. deployments/scripts/env.sh
@@ -503,6 +508,15 @@ func loadEnvFile(path string) error {
 		}
 	}
 	return scanner.Err()
+}
+
+// audienceRuleOrDefault is the audience rule as configured, or
+// AudienceRuleResource when none is. Validate refuses any other value.
+func audienceRuleOrDefault(raw string) string {
+	if rule := strings.TrimSpace(raw); rule != "" {
+		return rule
+	}
+	return AudienceRuleResource
 }
 
 // idpClaims reads the platform IdP's claim names and values

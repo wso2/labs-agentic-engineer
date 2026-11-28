@@ -52,6 +52,12 @@ type DeploymentService struct {
 	// to. Required for a design that has such an API: without it that deploy is
 	// refused, because the only thing it could compose is an API with no pin.
 	keyManagers GatewayIDPKeyManagerReader
+	// audienceRule says which audiences a sign-in API is pinned to. The zero
+	// value is AudienceResource.
+	audienceRule AudienceRule
+	// signInClients reads the ids of a project's sign-in clients. Used only
+	// under AudienceClientID, where a nil one refuses the deploy.
+	signInClients SignInClientReader
 	// envVars reads the user's component config — the canonical record for
 	// `workloadOverrides.container.env`. Optional: nil leaves that field
 	// unmanaged rather than writing an empty list over the user's values.
@@ -146,6 +152,16 @@ type ComponentEnvVarReader interface {
 // throw on at module load.
 type RuntimeFileProvider interface {
 	FilesForComponent(ctx context.Context, orgID, projectID, componentName string) (files []openchoreo.WorkflowFileVar, ready bool, err error)
+}
+
+// SetAudienceRule sets which audiences an API behind end-user sign-in is
+// pinned to, and the read AudienceClientID needs. Under AudienceResource the
+// reader is not used.
+func (s *DeploymentService) SetAudienceRule(rule AudienceRule, clients SignInClientReader) {
+	if s != nil {
+		s.audienceRule = rule
+		s.signInClients = clients
+	}
 }
 
 // NewDeploymentService wires the deployer. The optional collaborators are set

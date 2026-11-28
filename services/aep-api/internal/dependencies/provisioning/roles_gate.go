@@ -56,8 +56,10 @@ package provisioning
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 
 	"github.com/wso2/aep/aep-api/internal/delivery"
@@ -490,11 +492,10 @@ type SignInClient struct {
 // shorter — and failing the build over a missing convenience would take down
 // projects that never sign anybody in.
 //
-// The dependency is found by MARKER, not by the name `user-auth`: the name is a
-// convention a design is free to break, while the end-user-auth marker is what
-// the platform itself keys the sign-in overlay on (see deriveEndUserAuth). One
-// project has one such resource — every protected component shares it by
-// declaring the same dependency name — so the first match is the answer.
+// The dependency is found by its marker (signInDependencyNames). A project
+// usually has one such resource — every protected component shares it by
+// declaring the same dependency name — and this read answers with the first.
+// SignInClientIDs is the read for a caller that needs every one.
 //
 // The binding lives in the project's write target; an unresolvable one is one
 // more reason to have no client (readTarget logs it).
@@ -502,49 +503,116 @@ func (s *Service) SignInCoordinates(ctx context.Context, orgID, projectID string
 	if s == nil || s.design == nil || s.bindings == nil || s.markers == nil {
 		return SignInClient{}
 	}
-	components, err := s.design.ReadDesignComponents(ctx, orgID, projectID)
+	names, err := s.signInDependencyNames(ctx, orgID, projectID)
 	if err != nil {
-		slog.DebugContext(ctx, "roles gate: no design to find the sign-in client on",
+		slog.DebugContext(ctx, "roles gate: the sign-in client cannot be found",
 			"project", projectID, "error", err)
 		return SignInClient{}
+	}
+	if len(names) == 0 {
+		return SignInClient{}
+	}
+	// Resolved only now, so a project that signs nobody in costs no pipeline
+	// read.
+	env := s.readTarget(ctx, orgID, projectID, "")
+	if env == "" {
+		return SignInClient{}
+	}
+	name := ocname.ExternalResourceBindingName(projectID, names[0], env)
+	binding, berr := s.bindings.GetBinding(ctx, orgID, name)
+	if berr != nil || binding == nil || binding.Status == nil {
+		slog.DebugContext(ctx, "roles gate: the sign-in resource's binding is not readable yet",
+			"project", projectID, "binding", name, "error", berr)
+		return SignInClient{}
+	}
+	var c SignInClient
+	for _, out := range binding.Status.Outputs {
+		switch out.Name {
+		case "client_id":
+			c.ClientID = out.Value
+		case "resource":
+			c.Resource = out.Value
+		case "issuer":
+			c.Issuer = out.Value
+		}
+	}
+	return c
+}
+
+// SignInClientIDs returns the OAuth client id of every sign-in resource the
+// project declares, as its binding in environment publishes it: each once,
+// sorted. A project that declares none has none.
+//
+// STRICT, unlike SignInCoordinates. Its caller pins an API's accepted token
+// audience to these ids, and an id left out is a signed-in user refused, so
+// every step that cannot answer is an error: the design or the marker
+// catalog unreadable, a binding unreadable or not resolved, a binding that
+// publishes no client id.
+func (s *Service) SignInClientIDs(ctx context.Context, orgID, projectID, environment string) ([]string, error) {
+	if s == nil || s.design == nil || s.bindings == nil || s.markers == nil {
+		return nil, errors.New("sign-in clients: the design, the bindings or the marker catalog is not wired")
+	}
+	names, err := s.signInDependencyNames(ctx, orgID, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("sign-in clients of %s: %w", projectID, err)
+	}
+	seen := map[string]bool{}
+	ids := make([]string, 0, len(names))
+	for _, dep := range names {
+		name := ocname.ExternalResourceBindingName(projectID, dep, environment)
+		binding, err := s.bindings.GetBinding(ctx, orgID, name)
+		if err != nil {
+			return nil, fmt.Errorf("sign-in clients of %s: read binding %s: %w", projectID, name, err)
+		}
+		if binding == nil || binding.Status == nil {
+			return nil, fmt.Errorf("sign-in clients of %s: binding %s has not resolved yet", projectID, name)
+		}
+		id := ""
+		for _, out := range binding.Status.Outputs {
+			if out.Name == "client_id" {
+				id = strings.TrimSpace(out.Value)
+			}
+		}
+		if id == "" {
+			return nil, fmt.Errorf("sign-in clients of %s: binding %s publishes no client_id", projectID, name)
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
+// signInDependencyNames returns the names of the project's sign-in resources:
+// the platform-resource dependencies whose type carries the end-user-auth
+// marker, each name once, in design order.
+//
+// The dependency is found by MARKER, not by the name `user-auth`: the name is a
+// convention a design is free to break, while the end-user-auth marker is what
+// the platform itself keys the sign-in overlay on (see deriveEndUserAuth).
+func (s *Service) signInDependencyNames(ctx context.Context, orgID, projectID string) ([]string, error) {
+	components, err := s.design.ReadDesignComponents(ctx, orgID, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("read the design: %w", err)
 	}
 	byName, err := s.markers.MarkersByName(ctx)
 	if err != nil {
-		slog.DebugContext(ctx, "roles gate: no marker catalog to find the sign-in client with",
-			"project", projectID, "error", err)
-		return SignInClient{}
+		return nil, fmt.Errorf("read the resource type markers: %w", err)
 	}
+	seen := map[string]bool{}
+	var names []string
 	for _, comp := range components {
 		for _, dep := range comp.Dependencies {
 			if dep.Kind != spec.DependencyKindPlatformResource || !byName[dep.ResourceType].EndUserAuth {
 				continue
 			}
-			// Resolved only now, so a project that signs nobody in costs no
-			// pipeline read.
-			env := s.readTarget(ctx, orgID, projectID, "")
-			if env == "" {
-				return SignInClient{}
+			if !seen[dep.Name] {
+				seen[dep.Name] = true
+				names = append(names, dep.Name)
 			}
-			name := ocname.ExternalResourceBindingName(projectID, dep.Name, env)
-			binding, berr := s.bindings.GetBinding(ctx, orgID, name)
-			if berr != nil || binding == nil || binding.Status == nil {
-				slog.DebugContext(ctx, "roles gate: the sign-in resource's binding is not readable yet",
-					"project", projectID, "binding", name, "error", berr)
-				return SignInClient{}
-			}
-			var c SignInClient
-			for _, out := range binding.Status.Outputs {
-				switch out.Name {
-				case "client_id":
-					c.ClientID = out.Value
-				case "resource":
-					c.Resource = out.Value
-				case "issuer":
-					c.Issuer = out.Value
-				}
-			}
-			return c
 		}
 	}
-	return SignInClient{}
+	return names, nil
 }

@@ -392,3 +392,38 @@ func setIDPClaimsEnv(t *testing.T) {
 	t.Setenv("PLATFORM_IDP_CLAIMS_CALLER_TYPE_MACHINE", "APPLICATION")
 	t.Setenv("PLATFORM_IDP_CLAIMS_CALLER_TYPE_USER", "APPLICATION_USER")
 }
+
+// The audience rule says what the IdP of generated apps puts in a token's
+// `aud`. A ThunderID's is the default, so an install that sets nothing keeps
+// what it had; a rule this build does not know stops the boot and names the
+// variable, because a rule taken for another pins every API behind sign-in to
+// an audience its tokens never carry.
+func TestLoad_EnvironmentIDPAudienceRule(t *testing.T) {
+	for name, tc := range map[string]struct{ env, want string }{
+		"unset is resource":  {"", AudienceRuleResource},
+		"blank is resource":  {"   ", AudienceRuleResource},
+		"resource":           {"resource", AudienceRuleResource},
+		"client-id":          {"client-id", AudienceRuleClientID},
+		"client-id, trimmed": {" client-id ", AudienceRuleClientID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setMinimalEnv(t)
+			t.Setenv("ENVIRONMENT_IDP_AUDIENCE_RULE", tc.env)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.EnvironmentIDP.AudienceRule != tc.want {
+				t.Fatalf("AudienceRule = %q, want %q", cfg.EnvironmentIDP.AudienceRule, tc.want)
+			}
+		})
+	}
+	t.Run("an unknown rule is refused by name", func(t *testing.T) {
+		setMinimalEnv(t)
+		t.Setenv("ENVIRONMENT_IDP_AUDIENCE_RULE", "client_id")
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_AUDIENCE_RULE") {
+			t.Fatalf("Load error = %v, want one naming ENVIRONMENT_IDP_AUDIENCE_RULE", err)
+		}
+	})
+}

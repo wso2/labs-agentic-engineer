@@ -241,3 +241,126 @@ func TestDeploy_UnreadableKeyManagerRefusesBeforeGovernance(t *testing.T) {
 		t.Fatalf("governor saw %d targets; the pin must refuse the deploy first", len(g.seen))
 	}
 }
+
+// staticSignInClients answers every project with one list of client ids, or
+// one error, and records which environments were asked for.
+type staticSignInClients struct {
+	ids   []string
+	err   error
+	asked []string
+}
+
+func (s *staticSignInClients) SignInClientIDs(_ context.Context, _, _, environment string) ([]string, error) {
+	s.asked = append(s.asked, environment)
+	return s.ids, s.err
+}
+
+// Under the `client-id` rule the IdP puts the OAuth client's id in `aud`, so a
+// sign-in API accepts the ids of the project's sign-in clients, read for the
+// environment the deploy writes into, and not the project's identifier, which
+// no token of that IdP carries.
+func TestDeploy_ClientIDRulePinsTheSignInClients(t *testing.T) {
+	t.Parallel()
+	for name, ids := range map[string][]string{
+		"one client":  {"aep-ns-web"},
+		"two clients": {"aep-ns-admin", "aep-ns-web"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{
+				spec.DesignRootFile:          traitRootMd(),
+				"components/api/design.json": endUserServiceMd("api"),
+			}
+			oc := ocDeployments(map[string]string{})
+			svc := newTestDeploymentService(oc, traitStoreWith(files))
+			clients := &staticSignInClients{ids: ids}
+			svc.SetAudienceRule(AudienceClientID, clients)
+
+			if _, err := svc.Deploy(context.Background(), "acme", "proj", promoting("abc123def456", "api")); err != nil {
+				t.Fatalf("Deploy: %v", err)
+			}
+			if len(clients.asked) != 1 || clients.asked[0] != testWriteTarget {
+				t.Fatalf("sign-in clients read for %v; want one read, for the write target %q", clients.asked, testWriteTarget)
+			}
+			calls := oc.ApplyReleaseBindingCalls()
+			if len(calls) != 1 {
+				t.Fatalf("want one binding write, got %d", len(calls))
+			}
+			jwt := jwtAuthOf(t, calls[0].In, "api")
+			if got := stringsOf(t, jwt["audience"]); strings.Join(got, ",") != strings.Join(ids, ",") {
+				t.Errorf("jwtAuth.audience = %v, want the sign-in clients %v", got, ids)
+			}
+			if got := stringsOf(t, jwt["issuers"]); len(got) != 1 || got[0] != testIDPKeyManager {
+				t.Errorf("jwtAuth.issuers = %v, want the key manager whatever the rule", got)
+			}
+		})
+	}
+}
+
+// Under `client-id` the audience is READ, so it can be missing, and a sign-in
+// API with no audience would accept a token minted for any client of the IdP,
+// another project's included. The deploy is refused, retryably, and writes
+// nothing.
+func TestDeploy_ClientIDRuleWithoutAClientFailsRetryablyAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		rule    AudienceRule
+		clients SignInClientReader
+		want    string
+	}{
+		"the read fails":          {AudienceClientID, &staticSignInClients{err: errors.New("binding has not resolved yet")}, "has not resolved yet"},
+		"the project has none":    {AudienceClientID, &staticSignInClients{}, "no sign-in client"},
+		"no reader is wired":      {AudienceClientID, nil, "cannot be read"},
+		"the rule is not a known": {AudienceRule("client_id"), &staticSignInClients{ids: []string{"x"}}, "unknown audience rule"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{
+				spec.DesignRootFile:          traitRootMd(),
+				"components/api/design.json": endUserServiceMd("api"),
+			}
+			oc := ocDeployments(map[string]string{})
+			svc := newTestDeploymentService(oc, traitStoreWith(files))
+			svc.SetAudienceRule(tc.rule, tc.clients)
+
+			_, err := svc.Deploy(context.Background(), "acme", "proj", promoting("abc123def456", "api"))
+			if err == nil {
+				t.Fatal("Deploy succeeded with no audience to pin; want the deploy refused")
+			}
+			if errors.Is(err, delivery.ErrDeployPermanent) {
+				t.Fatalf("Deploy error is permanent (%v); the read must be retried", err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error %q does not say %q", err, tc.want)
+			}
+			if n := len(oc.EnsureReleaseCalls()) + len(oc.ApplyReleaseBindingCalls()) + len(oc.ApplyComponentSpecCalls()); n != 0 {
+				t.Fatalf("%d OpenChoreo writes; want none", n)
+			}
+		})
+	}
+}
+
+// The default rule reads no client: the audience is the project's own
+// identifier, derived, so a reader that cannot answer does not matter.
+func TestDeploy_ResourceRuleReadsNoSignInClient(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		spec.DesignRootFile:          traitRootMd(),
+		"components/api/design.json": endUserServiceMd("api"),
+	}
+	oc := ocDeployments(map[string]string{})
+	svc := newTestDeploymentService(oc, traitStoreWith(files))
+	clients := &staticSignInClients{err: errors.New("connection refused")}
+	svc.SetAudienceRule(AudienceResource, clients)
+
+	if _, err := svc.Deploy(context.Background(), "acme", "proj", promoting("abc123def456", "api")); err != nil {
+		t.Fatalf("Deploy: %v", err)
+	}
+	if len(clients.asked) != 0 {
+		t.Fatalf("sign-in clients read %d times under the resource rule", len(clients.asked))
+	}
+	jwt := jwtAuthOf(t, oc.ApplyReleaseBindingCalls()[0].In, "api")
+	if got := stringsOf(t, jwt["audience"]); len(got) != 1 || got[0] != ProjectAudience("acme", "proj") {
+		t.Errorf("jwtAuth.audience = %v, want the project's audience", got)
+	}
+}
