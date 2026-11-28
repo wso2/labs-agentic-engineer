@@ -368,6 +368,10 @@ func TestSignInClientIDs_IsStrict(t *testing.T) {
 			Deps{Design: fakeDesign{err: errors.New("git: 503")}, Bindings: &fakeBindings{}, Markers: endUserAuthMarkers()},
 			"read the design",
 		},
+		"the marker catalog is unreadable": {
+			Deps{Design: design, Bindings: &fakeBindings{}, Markers: &fakeMarkers{err: errors.New("openchoreo: 503")}},
+			"read the resource type markers",
+		},
 		"the binding does not exist": {
 			Deps{Design: design, Bindings: &fakeBindings{}, Markers: endUserAuthMarkers()},
 			"has not resolved yet",

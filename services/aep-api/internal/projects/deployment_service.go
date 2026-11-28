@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/delivery"
 	"github.com/wso2/aep/aep-api/internal/platform/k8sname"
 	"github.com/wso2/aep/aep-api/internal/spec"
@@ -52,11 +53,12 @@ type DeploymentService struct {
 	// to. Required for a design that has such an API: without it that deploy is
 	// refused, because the only thing it could compose is an API with no pin.
 	keyManagers GatewayIDPKeyManagerReader
-	// audienceRule says which audiences a sign-in API is pinned to. The zero
-	// value is AudienceResource.
-	audienceRule AudienceRule
+	// audienceRule says which audiences a sign-in API is pinned to. Required
+	// for a design that has such an API: the zero value is no rule, and that
+	// deploy is refused.
+	audienceRule config.AudienceRule
 	// signInClients reads the ids of a project's sign-in clients. Used only
-	// under AudienceClientID, where a nil one refuses the deploy.
+	// under config.AudienceRuleClientID, where a nil one refuses the deploy.
 	signInClients SignInClientReader
 	// envVars reads the user's component config — the canonical record for
 	// `workloadOverrides.container.env`. Optional: nil leaves that field
@@ -121,9 +123,12 @@ type GatewayAssertionReader interface {
 }
 
 // envAuth is what a deploy pass resolves ONCE and every component in it shares:
-// whose tokens the gateway trusts, and how a service proves a request came
-// through that gateway. Both are properties of the (org, environment), so
-// asking per component would issue the same reads N times for the same answer.
+// whose tokens the gateway accepts at an API behind sign-in, and how a service
+// proves a request came through that gateway. The key manager and the
+// assertion are facts of the (org, environment), and the pin's audiences are
+// facts of the project there; none differs between the components of one
+// pass, so asking per component would issue the same reads N times for the
+// same answer.
 type envAuth struct {
 	Pin       SignInPin
 	Assertion openchoreo.GatewayAssertion
@@ -154,10 +159,11 @@ type RuntimeFileProvider interface {
 	FilesForComponent(ctx context.Context, orgID, projectID, componentName string) (files []openchoreo.WorkflowFileVar, ready bool, err error)
 }
 
-// SetAudienceRule sets which audiences an API behind end-user sign-in is
-// pinned to, and the read AudienceClientID needs. Under AudienceResource the
-// reader is not used.
-func (s *DeploymentService) SetAudienceRule(rule AudienceRule, clients SignInClientReader) {
+// SetSignInAudience sets which audiences an API behind end-user sign-in is
+// pinned to: the install's audience rule, and the read of the project's
+// sign-in clients that config.AudienceRuleClientID needs. Under
+// config.AudienceRuleResource the reader is not used.
+func (s *DeploymentService) SetSignInAudience(rule config.AudienceRule, clients SignInClientReader) {
 	if s != nil {
 		s.audienceRule = rule
 		s.signInClients = clients
@@ -344,8 +350,9 @@ func (s *DeploymentService) deploy(ctx context.Context, orgID, projectID, env st
 		return nil, err
 	}
 
-	// Resolved ONCE for the pass: both are (org, environment) facts, and asking
-	// per component would issue the same reads N times for the same answer.
+	// Resolved ONCE for the pass: neither differs between its components, and
+	// asking per component would issue the same reads N times for the same
+	// answer.
 	auth := envAuth{
 		Pin:       pin,
 		Assertion: s.resolveGatewayAssertion(ctx, orgID, env, design),

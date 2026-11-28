@@ -299,24 +299,31 @@ type KubeAPIConfig struct {
 	CAFile      string
 }
 
-// The two values of EnvironmentIDPConfig.AudienceRule.
+// AudienceRule says what the IdP of generated apps puts in the `aud` of a
+// signed-in user's token, and so which audiences the gateway pins on an API
+// behind sign-in. IdPs differ here and no standard decides, so it is a
+// setting of the install and no code asks which IdP it is. This is the one
+// spelling of its values: the deployer (projects) acts on this type.
+type AudienceRule string
+
 const (
-	// AudienceRuleResource: the IdP honours the RFC 8707 `resource` parameter,
-	// so a token's `aud` is the project's own identifier.
-	AudienceRuleResource = "resource"
-	// AudienceRuleClientID: the IdP puts the OAuth client's id in `aud`.
-	AudienceRuleClientID = "client-id"
+	// AudienceRuleResource: the IdP honours the RFC 8707 `resource` parameter
+	// the web app sends, so `aud` is the project's resource-server identifier.
+	// A ThunderID does this.
+	AudienceRuleResource AudienceRule = "resource"
+	// AudienceRuleClientID: the IdP ignores `resource` and puts the OAuth
+	// client's id in `aud`, so the audiences are the ids of the project's
+	// sign-in clients.
+	AudienceRuleClientID AudienceRule = "client-id"
 )
 
 // EnvironmentIDPConfig says how the IdP of generated apps behaves, where IdPs
 // differ and no standard decides.
 type EnvironmentIDPConfig struct {
-	// AudienceRule says what that IdP puts in the `aud` of a token a signed-in
-	// user gets, and so what the gateway pins on an API behind sign-in:
-	// AudienceRuleResource or AudienceRuleClientID. Read from
-	// ENVIRONMENT_IDP_AUDIENCE_RULE; unset is AudienceRuleResource, which is
-	// what a ThunderID does, and so is the zero value.
-	AudienceRule string
+	// AudienceRule is read from ENVIRONMENT_IDP_AUDIENCE_RULE. Unset is
+	// AudienceRuleResource, and Load is the one place that says so: Validate
+	// and the deployer both refuse a value that is not one of the two.
+	AudienceRule AudienceRule
 }
 
 // errors refuses an audience rule this build does not know. A rule taken for
@@ -325,7 +332,7 @@ type EnvironmentIDPConfig struct {
 // why.
 func (e EnvironmentIDPConfig) errors() []string {
 	switch e.AudienceRule {
-	case "", AudienceRuleResource, AudienceRuleClientID:
+	case AudienceRuleResource, AudienceRuleClientID:
 		return nil
 	}
 	return []string{fmt.Sprintf("ENVIRONMENT_IDP_AUDIENCE_RULE must be %q or %q, got %q",

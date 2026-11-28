@@ -92,8 +92,10 @@ const (
 // annGatewayIDPKeyManager names the environment gateway's key manager for the
 // IdP of generated apps: the entry of the gateway's `jwtauth_v1.keymanagers`
 // that holds that IdP's issuer and signing keys. Written by the gateway's
-// installer (aectl's envidp, idpKeyManagerAnnotation), which also wrote the
-// entry, so the name is read here and derived nowhere.
+// installer (aectl's envidp, idpKeyManagerAnnotation), so the name is read
+// here and derived nowhere. The installer also wrote the entry when it
+// rendered the gateway; over a gateway it found deployed it publishes the
+// name it renders with, and renders nothing.
 const annGatewayIDPKeyManager = "aep.wso2.com/gateway-idp-keymanager"
 
 // ErrNoGatewayIDPKeyManager is the answer for an environment whose gateway

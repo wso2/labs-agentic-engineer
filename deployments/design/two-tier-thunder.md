@@ -81,8 +81,10 @@ same at both tiers, and every one of them exists because breaking it is silent:
   one.** Both provisioning scripts have a CREATE mode and a BIND mode, decided
   by whether the release already exists; the removal script has the same guard
   in reverse.
-- **Bind to what exists, do not re-derive it.** The gateway reads its issuer out
-  of the binding record, not out of a name.
+- **Bind to what exists, do not re-derive it.** The gateway's key manager takes
+  its issuer and its JWKS address from the IdP's own discovery document, which
+  must name the issuer the binding record carries. Neither comes out of a name
+  or a path.
 - **Always send the resource indicator.** See below.
 - **Register by handle, not by URL.** `amp-api`'s URL-registration path is
   SSRF-hardened and rejects `*.localhost`, so the local flow registers the

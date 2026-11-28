@@ -511,10 +511,11 @@ func loadEnvFile(path string) error {
 }
 
 // audienceRuleOrDefault is the audience rule as configured, or
-// AudienceRuleResource when none is. Validate refuses any other value.
-func audienceRuleOrDefault(raw string) string {
+// AudienceRuleResource when none is. It is the only place the default is
+// decided; Validate refuses any value that is not a rule.
+func audienceRuleOrDefault(raw string) AudienceRule {
 	if rule := strings.TrimSpace(raw); rule != "" {
-		return rule
+		return AudienceRule(rule)
 	}
 	return AudienceRuleResource
 }

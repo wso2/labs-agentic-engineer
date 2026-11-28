@@ -28,6 +28,8 @@ import (
 	"testing"
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
+	"github.com/wso2/aep/aep-api/internal/clients/openchoreo/mocks"
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/delivery"
 	"github.com/wso2/aep/aep-api/internal/spec"
 )
@@ -274,7 +276,7 @@ func TestDeploy_ClientIDRulePinsTheSignInClients(t *testing.T) {
 			oc := ocDeployments(map[string]string{})
 			svc := newTestDeploymentService(oc, traitStoreWith(files))
 			clients := &staticSignInClients{ids: ids}
-			svc.SetAudienceRule(AudienceClientID, clients)
+			svc.SetSignInAudience(config.AudienceRuleClientID, clients)
 
 			if _, err := svc.Deploy(context.Background(), "acme", "proj", promoting("abc123def456", "api")); err != nil {
 				t.Fatalf("Deploy: %v", err)
@@ -304,14 +306,18 @@ func TestDeploy_ClientIDRulePinsTheSignInClients(t *testing.T) {
 func TestDeploy_ClientIDRuleWithoutAClientFailsRetryablyAndWritesNothing(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		rule    AudienceRule
+		rule    config.AudienceRule
 		clients SignInClientReader
 		want    string
 	}{
-		"the read fails":          {AudienceClientID, &staticSignInClients{err: errors.New("binding has not resolved yet")}, "has not resolved yet"},
-		"the project has none":    {AudienceClientID, &staticSignInClients{}, "no sign-in client"},
-		"no reader is wired":      {AudienceClientID, nil, "cannot be read"},
-		"the rule is not a known": {AudienceRule("client_id"), &staticSignInClients{ids: []string{"x"}}, "unknown audience rule"},
+		"the read fails":       {config.AudienceRuleClientID, &staticSignInClients{err: errors.New("binding has not resolved yet")}, "has not resolved yet"},
+		"the project has none": {config.AudienceRuleClientID, &staticSignInClients{}, "no sign-in client"},
+		"only blank ids":       {config.AudienceRuleClientID, &staticSignInClients{ids: []string{"", "  "}}, "no sign-in client"},
+		"no reader is wired":   {config.AudienceRuleClientID, nil, "cannot be read"},
+		// A deployer nobody gave a rule to, or one given a value the config
+		// would have refused, must not guess: both refuse.
+		"no rule is set":      {"", &staticSignInClients{ids: []string{"x"}}, "no known audience rule"},
+		"the rule is unknown": {config.AudienceRule("client_id"), &staticSignInClients{ids: []string{"x"}}, "no known audience rule"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -321,7 +327,7 @@ func TestDeploy_ClientIDRuleWithoutAClientFailsRetryablyAndWritesNothing(t *test
 			}
 			oc := ocDeployments(map[string]string{})
 			svc := newTestDeploymentService(oc, traitStoreWith(files))
-			svc.SetAudienceRule(tc.rule, tc.clients)
+			svc.SetSignInAudience(tc.rule, tc.clients)
 
 			_, err := svc.Deploy(context.Background(), "acme", "proj", promoting("abc123def456", "api"))
 			if err == nil {
@@ -351,7 +357,7 @@ func TestDeploy_ResourceRuleReadsNoSignInClient(t *testing.T) {
 	oc := ocDeployments(map[string]string{})
 	svc := newTestDeploymentService(oc, traitStoreWith(files))
 	clients := &staticSignInClients{err: errors.New("connection refused")}
-	svc.SetAudienceRule(AudienceResource, clients)
+	svc.SetSignInAudience(config.AudienceRuleResource, clients)
 
 	if _, err := svc.Deploy(context.Background(), "acme", "proj", promoting("abc123def456", "api")); err != nil {
 		t.Fatalf("Deploy: %v", err)
@@ -362,5 +368,64 @@ func TestDeploy_ResourceRuleReadsNoSignInClient(t *testing.T) {
 	jwt := jwtAuthOf(t, oc.ApplyReleaseBindingCalls()[0].In, "api")
 	if got := stringsOf(t, jwt["audience"]); len(got) != 1 || got[0] != ProjectAudience("acme", "proj") {
 		t.Errorf("jwtAuth.audience = %v, want the project's audience", got)
+	}
+}
+
+// convergingOC is an OpenChoreo whose one component already has a live
+// binding, which is the only kind a converge pass writes.
+func convergingOC() *mocks.ComponentClientMock {
+	oc := ocDeployments(map[string]string{})
+	oc.GetReleaseBindingStatusFunc = func(context.Context, string, string, string, string) (*openchoreo.ReleaseBindingSummary, error) {
+		return &openchoreo.ReleaseBindingSummary{ReadyStatus: "True"}, nil
+	}
+	return oc
+}
+
+// The pin reaches an app that is already deployed with no new build: a
+// converge pass composes the live binding again, through the same pin.
+func TestConverge_PinsALiveSignInAPI(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		spec.DesignRootFile:          traitRootMd(),
+		"components/api/design.json": endUserServiceMd("api"),
+	}
+	oc := convergingOC()
+	svc := newTestDeploymentService(oc, traitStoreWith(files))
+	keyManagers := &staticKeyManagers{name: "ThunderKeyManager"}
+	svc.SetGatewayIDPKeyManagers(keyManagers)
+
+	if err := svc.Converge(context.Background(), "acme", "proj", []string{"api"}); err != nil {
+		t.Fatalf("Converge: %v", err)
+	}
+	calls := oc.ApplyReleaseBindingCalls()
+	if len(calls) != 1 {
+		t.Fatalf("want one binding write, got %d", len(calls))
+	}
+	jwt := jwtAuthOf(t, calls[0].In, "api")
+	if got := stringsOf(t, jwt["issuers"]); len(got) != 1 || got[0] != "ThunderKeyManager" {
+		t.Errorf("jwtAuth.issuers = %v, want the key manager on the converged binding", got)
+	}
+	if got := stringsOf(t, jwt["audience"]); len(got) != 1 || got[0] != ProjectAudience("acme", "proj") {
+		t.Errorf("jwtAuth.audience = %v, want the project's audience", got)
+	}
+}
+
+// A converge pass that cannot read the pin writes nothing either: it must not
+// replace a pinned live binding with an unpinned one.
+func TestConverge_UnreadableKeyManagerWritesNothing(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		spec.DesignRootFile:          traitRootMd(),
+		"components/api/design.json": endUserServiceMd("api"),
+	}
+	oc := convergingOC()
+	svc := newTestDeploymentService(oc, traitStoreWith(files))
+	svc.SetGatewayIDPKeyManagers(&staticKeyManagers{err: errors.New("connection refused")})
+
+	if err := svc.Converge(context.Background(), "acme", "proj", []string{"api"}); err == nil {
+		t.Fatal("Converge succeeded with an unreadable key manager; want it refused")
+	}
+	if n := len(oc.ApplyReleaseBindingCalls()); n != 0 {
+		t.Fatalf("%d bindings written; want none", n)
 	}
 }

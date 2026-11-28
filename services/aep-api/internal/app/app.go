@@ -1161,7 +1161,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// refused any rule this build does not know; under `client-id` the ids
 	// come from the bindings of the project's sign-in resources, which
 	// provisioning owns.
-	deploymentService.SetAudienceRule(projects.AudienceRule(cfg.EnvironmentIDP.AudienceRule), provisioningSvc)
+	deploymentService.SetSignInAudience(cfg.EnvironmentIDP.AudienceRule, provisioningSvc)
 	// The build provisions every platform resource preflight would report, so
 	// it reads "already provisioned or in flight" through the same adapter.
 	buildInputs.SetProvisionStatus(buildProvisionStatus{svc: provisioningSvc})

@@ -53,9 +53,12 @@ func APIConfigurationInstanceName(componentName, endpointName string) string {
 	return componentName + "-" + endpointName
 }
 
-// ProjectAudience is the token audience a project's managed APIs accept: the
-// project's resource-server identifier, derived rather than read, so the
-// deployment projection needs no directory round trip and stays pure.
+// ProjectAudience is the token audience a project's sign-in APIs accept under
+// the audience rule `resource`, which is every install's unless it says
+// otherwise: the project's resource-server identifier, derived rather than
+// read, so the deployment projection needs no directory round trip and stays
+// pure. Under the rule `client-id` the audiences are read instead
+// (signInAudiences).
 //
 // identity.ResourceServerIdentifier is the ONE authority for the string; this
 // wrapper only decides when to ask for it. It PANICS on a handle that is not a
@@ -157,9 +160,9 @@ func DesiredAPIConfigurationTrait(in APIConfigurationDesired) (traits []openchor
 		Name:         "api-configuration",
 		Parameters:   parameters,
 	}}
-	issuersIface := make([]interface{}, 0, 1)
+	keyManagers := make([]interface{}, 0, 1)
 	if keyManager := strings.TrimSpace(in.Pin.KeyManager); keyManager != "" {
-		issuersIface = append(issuersIface, keyManager)
+		keyManagers = append(keyManagers, keyManager)
 	}
 	audience := make([]interface{}, 0, len(in.Pin.Audiences))
 	for _, aud := range in.Pin.Audiences {
@@ -180,7 +183,7 @@ func DesiredAPIConfigurationTrait(in APIConfigurationDesired) (traits []openchor
 				// filter; accept a token of any key manager the gateway
 				// has". An API behind end-user sign-in names the one key
 				// manager of the environment's IdP.
-				"issuers": issuersIface,
+				"issuers": keyManagers,
 				// The accepted `aud` values; a token passes with any one. It
 				// is the DEFAULT for every operation on this API; the trait
 				// falls back to it whenever an operation names no `audiences`

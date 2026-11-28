@@ -3,7 +3,11 @@
 **Status:** Accepted · 2026-11-11 · rewritten 2026-11-19 · the value
 `platform.idp.clients: asgardeo` added 2026-11-20 · `aectl`'s block renamed
 from `idp.*` to `platform.idp.*` 2026-11-28 (the chart's values keep
-`idp.*`). The first version
+`idp.*`) · decision 7 still holds on every install, and is being opened
+2026-11-28: aep-api no longer assumes how the IdP of generated apps fills a
+token's `aud` (`ENVIRONMENT_IDP_AUDIENCE_RULE`), though nothing installs
+another IdP there yet. The ADR for that work, written when it ships, replaces
+decision 7. The first version
 chose the IdP by a kind (`idp.kind`: `thunder` or `asgardeo`) that code
 branched on
 **Amends:** [ADR-0027](ADR-0027-one-cluster-one-platform-idp.md) ("installed

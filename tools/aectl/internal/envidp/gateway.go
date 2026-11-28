@@ -46,6 +46,13 @@ import (
 // name, not by issuer URL), so the install publishes it on the Environment
 // as idpKeyManagerAnnotation and aep-api reads it there. Nothing else may
 // spell it.
+//
+// One limit: over a gateway release that is already deployed the install
+// renders nothing, and still publishes this name. It is the name every
+// gateway this package rendered has. A release another installer made, with
+// a key manager of another name, would have its sign-in APIs pinned to a key
+// manager it lacks, and every call to them refused. The value is the
+// chart's own default name and does not change in this step.
 const idpKeyManagerName = "ThunderKeyManager"
 
 // idpKeyManagerAnnotation is the Environment annotation that carries
@@ -118,10 +125,9 @@ type assertion struct {
 // that is deployed renders nothing and so reads no document.
 //
 // bootstrap.enabled is always false here: this package never registers with
-// Agent Manager (no amp-api call), matching
-// setup-environment-gateway.sh's own behavior when amp-api does not answer —
-// confirmed to still install and serve correctly, since Agent Manager
-// registration is an addition to the release, not a precondition of it.
+// Agent Manager (no amp-api call). A gateway installed that way serves
+// correctly, since Agent Manager registration is an addition to the release,
+// not a precondition of it.
 func installGateway(ctx context.Context, c clients, cfg Config, inst *ThunderInstance) error {
 	namespace := gatewayNamespace(cfg.Org, cfg.Env)
 	release := gatewayRelease(cfg.Org, cfg.Env)
@@ -387,9 +393,9 @@ type gatewayValuesData struct {
 	SigningKeyIndented                   string
 }
 
-// renderGatewayValues builds the values file setup-environment-gateway.sh
-// itself builds — same shape, always the no-Agent-Manager branch
-// (bootstrap.enabled: false, no identityProviders block).
+// renderGatewayValues builds the gateway chart's values file, always in the
+// no-Agent-Manager shape (bootstrap.enabled: false, no identityProviders
+// block).
 //
 // idp is the environment IdP's discovery document. The key manager's issuer
 // is the document's, and its JWKS address is the document's path on the

@@ -28,6 +28,7 @@ import (
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo/mocks"
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/delivery"
 	"github.com/wso2/aep/aep-api/internal/spec"
 	"github.com/wso2/aep/aep-api/internal/spec/artifactstest"
@@ -440,6 +441,9 @@ func newTestDeploymentService(components openchoreo.ComponentClient, store *spec
 	// test says otherwise: a deploy of an API behind sign-in is refused
 	// without one.
 	svc.SetGatewayIDPKeyManagers(&staticKeyManagers{name: testIDPKeyManager})
+	// And every install of a test has the default audience rule, as Load
+	// gives every real one: a deployer with no rule refuses the same deploy.
+	svc.SetSignInAudience(config.AudienceRuleResource, nil)
 	return svc
 }
 
@@ -473,6 +477,7 @@ func TestDeploy_WritesIntoTheResolvedWriteTarget(t *testing.T) {
 	svc.SetGatewayAssertions(assertions)
 	keyManagers := &staticKeyManagers{name: testIDPKeyManager}
 	svc.SetGatewayIDPKeyManagers(keyManagers)
+	svc.SetSignInAudience(config.AudienceRuleResource, nil)
 
 	out, err := svc.Deploy(context.Background(), "acme", "proj", promoting("abc123def456", "api", "web"))
 	if err != nil {
