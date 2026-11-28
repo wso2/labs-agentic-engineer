@@ -100,6 +100,7 @@ actually reach. None of them can read the others.
 | `Secret thunder-binding-<org>-<env>` | `thunder-app-operator-system` | `thunder-app` — its Secret informer and RBAC are restricted to its own namespace, deliberately, so the credential has to be delivered there |
 | OpenChoreo secret `thunder-binding-<org>-<env>` (`clientId`, `clientSecret`) | the org's namespace, through OpenChoreo's Secret API | `aep-api`, through OpenChoreo's Secret API (its access also allows reading other secrets' values). Stored by `aectl` as its own client, `aectl-openchoreo-client`; the `Environment`'s `aep.wso2.com/thunder-secret-ref` names it |
 | `aep.wso2.com/thunder-*` annotations | the OpenChoreo `Environment` | `aep-api` again — it sees the OpenChoreo API and nothing else |
+| `aep.wso2.com/gateway-idp-keymanager` annotation | the OpenChoreo `Environment` | `aep-api`, at each deploy: the NAME of the gateway's key manager for this environment's IdP. An API behind end-user sign-in is pinned to it (the gateway's jwt-auth policy takes `issuers` as key manager names). Written by the gateway's install (`aectl`, `internal/envidp/gateway.go`), which also gave the gateway that key manager, with the `gateway-assertion-*` annotations |
 
 The ConfigMap is the authority: it names the release, the issuer, the in-cluster
 admin URL, the System resource-server identifier, the trusted-issuer triple, and
@@ -258,8 +259,9 @@ has no command in this repository today.
   names is deployed; the five `Environment` annotations equal the ConfigMap; the
   OpenChoreo secret that `thunder-secret-ref` names exists; and the credential in the
   mirrored Secret mints `scope=system` and reaches `GET <issuer>/users` with 200.
-- **12** — each gateway's *rendered* `ThunderKeyManager` issuer equals its
-  binding's. The rendered config, not the values file: it is what the controller
+- **12** — each gateway's *rendered* key manager for the IdP (the one the
+  `Environment`'s `gateway-idp-keymanager` annotation names) has its binding's
+  issuer. The rendered config, not the values file: it is what the controller
   actually loaded, and these scripts never upgrade a release in place, so a
   gateway that outlives a re-provisioned Thunder keeps trusting the old issuer.
 - **13** — in the platform IdP's merged bootstrap ConfigMap, each server_config
