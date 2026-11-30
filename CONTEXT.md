@@ -651,6 +651,14 @@ its **SecretReference**, and a recorded name means the secret is set. The two
 client secrets belong to the org's **Publisher client** and its `ae-studio` client.
 _Avoid_: credential (too broad), key (only two of the six hold an LLM credential).
 
+**Platform secret**:
+A secret the platform itself needs to run, not any organization's: the
+database password, the secrets of the platform IdP's clients, the webhook relay
+seed. The installer writes each one once into the platform's own secret
+source; the vault holds a copy.
+_Avoid_: org secret (that is an organization's), vault secret (the vault holds
+only the copy).
+
 ## Requirements model (`skills/prd-contract`, `services/aep-api/internal/platform/reqspec`)
 
 **Feature**:
