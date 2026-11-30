@@ -579,8 +579,8 @@ func TestAEStudioOverrides_WebhookRelaySwitch(t *testing.T) {
 // the paths whose absence means a wiped store: an install that predates the
 // relay is not "wiped".
 func TestWebhookRelaySeed_GeneratedNotRequired(t *testing.T) {
-	if slices.Contains(requiredOpenBaoPaths(), webhookRelaySeedPath) {
-		t.Error("aep/webhook-relay-seed must not be in requiredOpenBaoPaths")
+	if slices.Contains(requiredPlatformPaths(), webhookRelaySeedPath) {
+		t.Error("aep/webhook-relay-seed must not be in requiredPlatformPaths")
 	}
 	seed, err := webhookRelaySeed()
 	if err != nil {
@@ -633,8 +633,8 @@ func TestReuseSecrets_TopsUpTheRelaySeed(t *testing.T) {
 // aep/task-signing-key: a store without it is not "wiped", which keeps an
 // existing install's --reuse-secrets working either way.
 func TestTaskSigningKey_NotRequired(t *testing.T) {
-	if slices.Contains(requiredOpenBaoPaths(), "aep/task-signing-key") {
-		t.Error("aep/task-signing-key must not be in requiredOpenBaoPaths")
+	if slices.Contains(requiredPlatformPaths(), "aep/task-signing-key") {
+		t.Error("aep/task-signing-key must not be in requiredPlatformPaths")
 	}
 }
 
@@ -642,8 +642,8 @@ func TestTaskSigningKey_NotRequired(t *testing.T) {
 // aep/openbao-token: a store without it is not "wiped", and a store that still
 // has it fails nothing.
 func TestOpenBaoToken_NotRequired(t *testing.T) {
-	if slices.Contains(requiredOpenBaoPaths(), "aep/openbao-token") {
-		t.Error("aep/openbao-token must not be in requiredOpenBaoPaths")
+	if slices.Contains(requiredPlatformPaths(), "aep/openbao-token") {
+		t.Error("aep/openbao-token must not be in requiredPlatformPaths")
 	}
 }
 
@@ -651,7 +651,7 @@ func TestOpenBaoToken_NotRequired(t *testing.T) {
 // neither asks for nor pushes aep/anthropic-api-key.
 func TestAnthropicKey_NotAPlatformSecret(t *testing.T) {
 	t.Cleanup(viper.Reset)
-	for _, list := range [][]string{platformInputPaths(), requiredOpenBaoPaths(), platformSecretPaths()} {
+	for _, list := range [][]string{platformInputPaths(), requiredPlatformPaths(), platformSecretPaths()} {
 		if slices.Contains(list, "aep/anthropic-api-key") {
 			t.Errorf("aep/anthropic-api-key in %v", list)
 		}

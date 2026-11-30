@@ -170,7 +170,7 @@ func clientSecretNames(skip map[string]string) []string {
 const (
 	thunderSecretsName = "aep-idp-client-secrets"
 	// aeStudioInternalSecretsName holds only the AE-only client secret, so a
-	// missing vault key degrades nothing else.
+	// missing key degrades nothing else.
 	aeStudioInternalSecretsName = "aep-ae-studio-internal-secrets"
 	// orgClientSecretsName holds the secrets of the org's two clients, which
 	// aep-api reads (the chart's ExternalSecret of the same name).
@@ -317,7 +317,7 @@ func waitForClientSecrets(ctx context.Context, k8sClient *kubernetes.Clientset, 
 	}
 	sp.Success("IdP client secrets ready")
 	for _, name := range skippedSecrets {
-		ui.Warn(fmt.Sprintf("Secret %s/%s is not available: skipping the clients that read it (seed its vault key, then re-run)", platformNamespace, name))
+		ui.Warn(fmt.Sprintf("Secret %s/%s is not available: skipping the clients that read it (write its secret with 'aectl platform install' or 'aectl platform secret import', then re-run)", platformNamespace, name))
 	}
 	return secretsByName, nil
 }

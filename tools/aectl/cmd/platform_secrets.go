@@ -257,7 +257,7 @@ type externalSecretLister interface {
 }
 
 // externalSecretRef is one key of an ExternalSecret: the Secret key it fills
-// from an OpenBao path's "value" property.
+// from a store path's "value" property.
 type externalSecretRef struct {
 	namespace, externalSecret, secret, key, path string
 }

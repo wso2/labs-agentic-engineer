@@ -29,7 +29,7 @@ import (
 
 // webhookRelaySeedPath keys every org's AE Studio relay channel (aep-api's
 // AE_STUDIO_WEBHOOK_RELAY_SEED). Seeded with the install's secrets but not in
-// requiredOpenBaoPaths: turning the relay on later is topped up by
+// requiredPlatformPaths: turning the relay on later is topped up by
 // `platform update` (topUpWebhookRelaySeed).
 const webhookRelaySeedPath = "aep/webhook-relay-seed"
 

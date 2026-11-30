@@ -48,7 +48,7 @@ var sreUninstallCmd = &cobra.Command{
   4. Deletes the observability namespace and all namespaced resources inside it
      (ESO SecretStore/ExternalSecrets, synced Secrets, ConfigMaps, etc.)
 
-The AEP platform namespace (wso2-aep), OpenBao, the ESO controller, and all
+The AEP platform namespace (wso2-aep), the platform's secrets, the ESO controller, and all
 AEP platform resources are not affected. Only ESO SecretStore and ExternalSecret
 resources in the observability namespace are removed as part of step 4.`,
 	RunE: runSreUninstall,
@@ -63,7 +63,7 @@ func init() {
 func runSreUninstall(cmd *cobra.Command, args []string) error {
 	if !sreUninstallYes {
 		ui.Warn(fmt.Sprintf("This will permanently remove the SRE observability plane from namespace %q.", sreUninstallObsNamespace))
-		ui.Detail("The AEP platform, OpenBao, and ESO will NOT be affected.")
+		ui.Detail("The AEP platform, its secrets, and ESO will NOT be affected.")
 		fmt.Print("  Type \"yes\" to confirm: ")
 		scanner := bufio.NewScanner(os.Stdin)
 		scanner.Scan()
@@ -133,6 +133,6 @@ func runSreUninstall(cmd *cobra.Command, args []string) error {
 	} else {
 		ui.Success("SRE observability plane removed")
 	}
-	ui.Detail("AEP platform, OpenBao, and the ESO controller are still running.")
+	ui.Detail("The AEP platform, its secrets, and the ESO controller are untouched.")
 	return nil
 }

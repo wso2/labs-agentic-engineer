@@ -1,4 +1,3 @@
-{{- if not .Values.localSecrets.enabled }}
 {{- /*
   Allow ESO's controller SA to create tokens for the external-secrets-openbao SA
   in the openbao namespace. This lets the SecretStore authenticate to OC's
@@ -32,4 +31,3 @@ subjects:
 - kind: ServiceAccount
   name: external-secrets
   namespace: external-secrets
-{{- end }}

@@ -45,7 +45,7 @@ const (
 	// defaultObsNamespace is where OpenChoreo's observability plane installs.
 	defaultObsNamespace = "openchoreo-observability-plane"
 	// defaultPlatformSecretStore is the ClusterSecretStore the platform chart
-	// installs for the aep/* OpenBao paths.
+	// installs for the aep/* paths.
 	defaultPlatformSecretStore = "aep-platform"
 
 	observerReaderClientID   = "openchoreo-observer-resource-reader-client"

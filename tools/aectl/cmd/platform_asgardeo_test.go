@@ -203,7 +203,7 @@ func TestPlatformSecrets_ByWhoCreatesTheClients(t *testing.T) {
 		if got := strings.Join(platformInputPaths(), " "); !strings.Contains(got, "aep/thunder-admin/client-secret") {
 			t.Errorf("no Thunder admin input: %s", got)
 		}
-		if got := strings.Join(requiredOpenBaoPaths(), " "); !strings.Contains(got, "aep/thunder-admin/client-id") {
+		if got := strings.Join(requiredPlatformPaths(), " "); !strings.Contains(got, "aep/thunder-admin/client-id") {
 			t.Errorf("the Thunder admin credentials are not required: %s", got)
 		}
 		if got := strings.Join(importedSecretPaths(), " "); strings.Contains(got, "org-publisher") {
@@ -226,7 +226,7 @@ func TestPlatformSecrets_ByWhoCreatesTheClients(t *testing.T) {
 		if got := strings.Join(platformInputPaths(), " "); strings.Contains(got, "thunder") {
 			t.Errorf("a Thunder input on Asgardeo: %s", got)
 		}
-		if got := strings.Join(requiredOpenBaoPaths(), " "); strings.Contains(got, "thunder-admin") || !strings.Contains(got, "aep/postgres-password") {
+		if got := strings.Join(requiredPlatformPaths(), " "); strings.Contains(got, "thunder-admin") || !strings.Contains(got, "aep/postgres-password") {
 			t.Errorf("required paths: %s", got)
 		}
 		got := paths(importedClientSecrets())

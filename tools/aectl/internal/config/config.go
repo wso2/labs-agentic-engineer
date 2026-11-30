@@ -49,7 +49,8 @@ const ThunderAdminCredsSecretKey = "client-secret"
 
 // ConfigMapKeys is the canonical list of non-sensitive viper keys stored in
 // ConfigMapName. thunder.admin_client_secret is intentionally absent — it is
-// managed by OpenBao/ESO and read from the ThunderAdminCredsSecret instead.
+// one of the platform's secrets and read from the ThunderAdminCredsSecret
+// instead.
 var ConfigMapKeys = []string{
 	"thunder.namespace",
 	"thunder.url",

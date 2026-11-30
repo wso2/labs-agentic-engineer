@@ -17,9 +17,9 @@
 package cmd
 
 // Manifest + Helm-values templates for `aectl sre install`. Rendered against
-// sreParams. Secrets are pulled from OpenBao via ESO (never plaintext), through
-// the platform chart's ClusterSecretStore (aep-platform), which reads the
-// aep/* paths `aectl platform install` seeds.
+// sreParams. Secrets are pulled from the secret store via ESO (never
+// plaintext), through the platform chart's ClusterSecretStore (aep-platform),
+// which reads the aep/* paths the chart's PushSecret pushes.
 
 // The SRE agent's own ExternalSecret, sourced from secret/data/aep/*. Applied
 // whether or not aectl installs the plane itself. Carries only the OAuth

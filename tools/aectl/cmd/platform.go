@@ -310,7 +310,7 @@ organization, with the credential of the organization's admin application
 (--idp-admin-client-id-file, --idp-admin-client-secret-file). It reads the
 credential for this run and never stores it. It checks the credential before
 it changes the cluster. It does not change an application that exists: a
-wrong setting, or a secret that is not the one in this install's vault, stops
+wrong setting, or a secret that is not the one in this install's secrets, stops
 the install after the chart is installed. --replace-client-secrets has
 Asgardeo issue a new secret in the second case.
 
@@ -968,11 +968,11 @@ func reconcileReusedPlatformSecrets(ctx context.Context, s *platformsecrets.Stor
 	return topUpWebhookRelaySeed(st)
 }
 
-// requiredOpenBaoPaths are the secrets an install writes that aectl does not
+// requiredPlatformPaths are the secrets an install writes that aectl does not
 // generate on top-up. Missing any of them means the source Secret was lost
 // (or never written), not that it predates one Thunder client. The Thunder
 // admin credentials are among them only where the IdP is Thunder.
-func requiredOpenBaoPaths() []string {
+func requiredPlatformPaths() []string {
 	paths := []string{
 		"aep/postgres-password",
 		"aep/opensearch-username",
@@ -987,10 +987,10 @@ func requiredOpenBaoPaths() []string {
 	)
 }
 
-// missingRequiredPaths returns the requiredOpenBaoPaths absent from st.
+// missingRequiredPaths returns the requiredPlatformPaths absent from st.
 func missingRequiredPaths(st seedStore) ([]string, error) {
 	var missing []string
-	for _, path := range requiredOpenBaoPaths() {
+	for _, path := range requiredPlatformPaths() {
 		ok, err := st.exists(path)
 		if err != nil {
 			return nil, fmt.Errorf("check secret %s: %w", path, err)
@@ -1084,21 +1084,14 @@ func provisionPlatformSecrets(ctx context.Context, s *platformsecrets.Store, thu
 // by legacy setup scripts (setup-aep.sh) without Helm ownership labels. Helm
 // refuses to adopt them on install, so we delete and let the chart recreate.
 func deleteOrphanedResources(ctx context.Context) error {
-	// cluster-scoped: clusterauthzrolebinding, clustertrait
-	// namespaced:     secretstore (lives in initPlatformNamespace)
 	resources := []struct {
-		kind, name, namespace string
+		kind, name string
 	}{
-		{"clusterauthzrolebinding", "aep-api-client-binding", ""},
-		{"clustertrait", "api-configuration", ""},
-		// Old namespaced SecretStore replaced by ClusterSecretStore aep-platform.
-		{"secretstore", "openbao", initPlatformNamespace},
+		{"clusterauthzrolebinding", "aep-api-client-binding"},
+		{"clustertrait", "api-configuration"},
 	}
 	for _, r := range resources {
 		args := []string{"delete", r.kind, r.name, "--ignore-not-found"}
-		if r.namespace != "" {
-			args = append(args, "-n", r.namespace)
-		}
 		if kubeconfig != "" {
 			args = append([]string{"--kubeconfig", kubeconfig}, args...)
 		}

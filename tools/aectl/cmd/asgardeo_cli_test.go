@@ -114,7 +114,7 @@ func TestPlatformSecrets_AsgardeoClientsAreGenerated(t *testing.T) {
 			t.Errorf("platformSecretPaths lacks %s, so its Secret is not synced before it is read", p)
 		}
 	}
-	for _, list := range [][]string{platformInputPaths(), requiredOpenBaoPaths()} {
+	for _, list := range [][]string{platformInputPaths(), requiredPlatformPaths()} {
 		if got := strings.Join(list, " "); strings.Contains(got, "thunder") {
 			t.Errorf("a ThunderID path under asgardeo: %s", got)
 		}

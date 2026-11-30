@@ -60,7 +60,7 @@ func (r *syncRecorder) steps(missing []string, seeded []seededSecret, unsynced m
 	}
 }
 
-// ESO is always made to re-read OpenBao before anything reads a Secret, even
+// ESO is always made to push and pull before anything reads a Secret, even
 // with nothing seeded: a Secret may hold a value ESO is about to replace.
 func TestSyncClients_SyncsSecretsBeforeReadersEvenWithNothingSeeded(t *testing.T) {
 	r := &syncRecorder{}
