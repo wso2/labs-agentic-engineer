@@ -168,6 +168,13 @@ function user(): MockUser {
  */
 export { scopesFromToken };
 
+/**
+ * The real session's `SCOPE_PREFIX`, which ./gates reads from whichever session
+ * module is in play. Mock mode has no IdP, so its tokens carry the handles
+ * bare and there is no prefix to take off.
+ */
+export const SCOPE_PREFIX = "";
+
 // Signed in already, unless ?auth=out says otherwise — in which case this is
 // the redirect coming back: drop the parameter and reload, and the caller finds
 // a session where a moment ago there was none.

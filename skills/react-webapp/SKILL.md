@@ -115,7 +115,7 @@ is `undefined` at module load. Use these exact spellings:
 | Key | Set when | Meaning |
 |---|---|---|
 | `<NAME>_URL` | `dependencies` include an `external`-kind entry `<name>` | URL of that **external** upstream (browser may call it). Not used for a sibling `component`-kind service. |
-| `<DEP>_*` | this web-app declares an auth `platform-resource` dependency named `<dep>` | OIDC config — `<DEP>_CLIENT_ID`, `<DEP>_ISSUER`, `<DEP>_JWKS_URL`, `<DEP>_SCOPES` and **`<DEP>_RESOURCE`** (the project's resource-server identifier, the RFC 8707 `resource` indicator the SPA must send or every `/api` call 401s). `<DEP>` = UPPER_SNAKE of the dependency name (`user-auth` → `USER_AUTH_*`) — owned by `idp-authentication` |
+| `<DEP>_*` | this web-app declares an auth `platform-resource` dependency named `<dep>` | OIDC config — `<DEP>_CLIENT_ID`, `<DEP>_ISSUER`, `<DEP>_JWKS_URL`, `<DEP>_SCOPES`, **`<DEP>_RESOURCE`** (the project's resource-server identifier, the RFC 8707 `resource` indicator the SPA must send or every `/api` call 401s) and the optional `<DEP>_SCOPE_PREFIX`. `<DEP>` = UPPER_SNAKE of the dependency name (`user-auth` → `USER_AUTH_*`) — owned by `idp-authentication` |
 | `<NAME>` (any) | you declared it in `workload.yaml` `configurations.env` | app-config default, per-env override possible |
 
 There is **no** `API_BASE_URL` and **no** `<UPSTREAM>_URL` in `window._env_` for
@@ -348,15 +348,17 @@ external-kind URLs). Example with no browser API URL:
 
 ```ts
 type Env = {
-  // Only if this SPA declares an auth dependency named `user-auth`. All four,
-  // and RESOURCE is not optional: without it the token's `aud` is wrong and
-  // every /api call 401s while sign-in looks healthy. The dependency also emits
-  // <DEP>_JWKS_URL; it is NOT here, because the browser never validates a token
-  // — the API gateway does — so no asset reads it.
+  // Only if this SPA declares an auth dependency named `user-auth`. All five.
+  // RESOURCE is not optional: without it the token's `aud` is wrong and every
+  // /api call 401s while sign-in looks healthy. SCOPE_PREFIX is optional
+  // (`idp-authentication` says when the platform sets it). The
+  // dependency also emits <DEP>_JWKS_URL; it is NOT here, because the browser
+  // never validates a token — the API gateway does — so no asset reads it.
   // USER_AUTH_CLIENT_ID: string;
   // USER_AUTH_ISSUER: string;
   // USER_AUTH_SCOPES: string;
   // USER_AUTH_RESOURCE: string;
+  // USER_AUTH_SCOPE_PREFIX?: string;
 };
 
 declare global {

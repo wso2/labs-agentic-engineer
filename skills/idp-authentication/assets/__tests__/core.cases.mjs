@@ -63,6 +63,60 @@ test("parseScopes treats a missing or empty claim as no scopes", () => {
   assert.equal(parseScopes("   ").size, 0);
 });
 
+// --- parseScopes, on an IdP that names scopes with a prefix -----------------
+// Some IdPs need a scope's name to be unique beyond one project, so the
+// platform has a prefix before each permission scope there and tells the app
+// what it is. The app's own code still asks about the handle the contract
+// declares, on every install, so the prefix comes off here and nowhere else.
+
+const PREFIX = "ae1:claims:";
+
+test("parseScopes takes the prefix off, so a handle reads as the contract spells it", () => {
+  const scopes = parseScopes(
+    "openid profile email ae1:claims:claims:read ae1:claims:claims:submit",
+    PREFIX,
+  );
+  assert.equal(granted(scopes, "claims:read"), true);
+  assert.equal(granted(scopes, "claims:submit"), true);
+  assert.equal(granted(scopes, "claims:approve"), false);
+});
+
+test("with a prefix set, the prefixed name itself is not a handle", () => {
+  const scopes = parseScopes("ae1:claims:claims:read", PREFIX);
+  assert.equal(granted(scopes, "ae1:claims:claims:read"), false);
+});
+
+test("with a prefix set, a scope without it is not a project handle", () => {
+  // A bare `claims:read-all` is not this project's on such an IdP: its own
+  // scopes all carry the prefix. Counting it would open a screen, or name a
+  // role, for a scope some other source put on the token.
+  const scopes = parseScopes("openid claims:read-all other:claims:read ae1:claims:claims:read", PREFIX);
+  assert.deepEqual([...scopes], ["claims:read"]);
+  assert.equal(granted(scopes, "claims:read-all"), false);
+  assert.equal(granted(scopes, "openid"), false);
+});
+
+test("a scope that is the prefix and nothing else is no handle", () => {
+  assert.equal(parseScopes(PREFIX, PREFIX).size, 0);
+});
+
+test("no prefix, written as an empty string, reads as no second argument does", () => {
+  assert.deepEqual(
+    [...parseScopes("openid claims:read claims:submit", "")],
+    [...parseScopes("openid claims:read claims:submit")],
+  );
+});
+
+test("roles are derived from the handles under the prefix", () => {
+  const all = [...new Set(Object.values(ROLE_GRANTS).flat())];
+  assert.ok(all.length > 0, "the fixture grants no handle; the test proves nothing");
+  const claim = all.map((handle) => PREFIX + handle).join(" ");
+  assert.deepEqual(
+    heldRoles(parseScopes(claim, PREFIX), ROLE_GRANTS),
+    heldRoles(parseScopes(all.join(" ")), ROLE_GRANTS),
+  );
+});
+
 test("the OIDC scopes being present is NOT being authorized", () => {
   // The one confusion the header table warns about: a token always carries
   // openid/profile/email/group/ou, so "the token has scopes" is never "the

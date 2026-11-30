@@ -31,6 +31,15 @@
 //   GATEWAY_ASSERTION_ISSUER       the `iss` every assertion carries
 //   GATEWAY_ASSERTION_HEADER       the header it arrives in
 //
+// One more variable is optional and stands apart from those three:
+//
+//   GATEWAY_SCOPE_PREFIX           what the identity provider has before each
+//                                  of the project's scopes
+//
+// The platform sets it only where the provider names a scope with a prefix.
+// This file takes the prefix off (`handlesOf`), so `GatewayCaller.scopes`
+// holds the handles the contract declares on every platform.
+//
 // ┌─────────────────────────────────────────────────────────────────────────┐
 // │ ⚠️  TEMPORARY FALLBACK — READ THIS BEFORE RELYING ON THIS SERVICE       │
 // │                                                                         │
@@ -211,8 +220,16 @@ public isolated service class AssertionInterceptor {
     private final string certificate;
     private final string issuer;
     private final string header;
+    # What the identity provider has before each of this project's permission
+    # scopes. Empty on a platform whose provider has none.
+    private final string scopePrefix;
 
     public isolated function init() {
+        // The optional variable, and not one of the three below. It is read
+        // in the fallback mode too: the platform sets it wherever the
+        // identity provider names a scope with a prefix, so its absence means
+        // "no prefix" and is never a broken deployment.
+        self.scopePrefix = os:getEnv("GATEWAY_SCOPE_PREFIX").trim();
         string cert = os:getEnv("GATEWAY_ASSERTION_CERTIFICATE");
         string iss = os:getEnv("GATEWAY_ASSERTION_ISSUER");
         string hdr = os:getEnv("GATEWAY_ASSERTION_HEADER");
@@ -293,7 +310,7 @@ public isolated service class AssertionInterceptor {
         GatewayCaller caller = {
             userId: subject,
             username: username is string ? username : "",
-            scopes: splitScopes(payload["scope"]),
+            scopes: handlesOf(splitScopes(payload["scope"]), self.scopePrefix),
             orgHandle: orgHandle is string ? orgHandle : ""
         };
         ctx.set(CALLER_CTX_KEY, caller);
@@ -349,7 +366,7 @@ public isolated service class AssertionInterceptor {
         GatewayCaller caller = {
             userId: subject,
             username: username,
-            scopes: scopes,
+            scopes: handlesOf(scopes, self.scopePrefix),
             orgHandle: orgHandle
         };
         ctx.set(CALLER_CTX_KEY, caller);
@@ -390,4 +407,30 @@ isolated function splitScopes(anydata raw) returns string[] {
     return from string s in regexp:split(re `\s+`, raw.trim())
         where s != ""
         select s;
+}
+
+# Turns the scopes a caller's token carries into the handles the contract
+# declares.
+#
+# Some identity providers need a scope's name to be unique beyond one project.
+# There the platform names each of the project's scopes with a prefix, and the
+# caller's token carries `<prefix>claims:read`. This is the ONE place the
+# prefix comes off, so `hasScope` and every reader of `GatewayCaller.scopes`
+# see `claims:read`.
+#
+# With a prefix, a scope is a handle only if it carries the prefix: an entry
+# without it is left out. The project's own scopes all carry it there, so a
+# bare `claims:read` came from somewhere else and is not one the caller holds.
+# With no prefix the scopes are the handles, as they stand.
+#
+# + scopes - the scopes as the token carried them
+# + prefix - what the identity provider has before each of the project's scopes; empty for none
+# + return - the handles the caller holds
+isolated function handlesOf(string[] scopes, string prefix) returns string[] {
+    if prefix == "" {
+        return scopes;
+    }
+    return from string s in scopes
+        where s.startsWith(prefix) && s.length() > prefix.length()
+        select s.substring(prefix.length());
 }

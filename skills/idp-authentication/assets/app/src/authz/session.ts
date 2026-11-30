@@ -48,6 +48,21 @@ import { sessionAction, tokenIsValid as expiryIsValid } from "./core";
 // like every other 401, on a sign-in that looked perfectly healthy.
 const RESOURCE = env.USER_AUTH_RESOURCE;
 
+/**
+ * What the IdP has before each of the project's permission scopes. Empty on a
+ * platform whose IdP has none, which is most of them.
+ *
+ * Some IdPs need a scope's name to be unique beyond one project. There the
+ * platform names each handle with a prefix: `USER_AUTH_SCOPES` above already
+ * holds the prefixed names, so the request needs nothing, and the token comes
+ * back carrying them. `parseScopes` in ./core takes this off, which is why no
+ * screen, gate or call site ever spells a prefix.
+ *
+ * `src/env.ts` declares the key optional (`USER_AUTH_SCOPE_PREFIX?: string`):
+ * the platform sets it only where there is a prefix.
+ */
+export const SCOPE_PREFIX: string = (env.USER_AUTH_SCOPE_PREFIX ?? "").trim();
+
 // MEASURED against oidc-client-ts 3.5.0, not assumed. `resource` rides exactly
 // ONE of the three legs by itself, so all three are set here:
 //
