@@ -29,7 +29,7 @@ The marker vocabulary:
 
 | Marker | Kind | Meaning |
 |---|---|---|
-| `aep.wso2.com/role: end-user-auth` | label | A `service` component that declares a dependency of this type gets `exposesAPI.auth: end-user-required` stamped automatically at design save. An explicit, conflicting `exposesAPI.auth: service-required` on such a component is rejected as a validation error, not silently overridden. |
+| `aep.wso2.com/role: end-user-auth` | label | A `service` component that declares a dependency of this type gets `exposesAPI.auth: end-user-required` stamped automatically at design save. An explicit, conflicting `exposesAPI.auth: service-required` on such a component is rejected as a validation error, not silently overridden. On an install with a scope prefix, aep-api also adds `<DEP>_SCOPE_PREFIX` to the runtime config of a web app that depends on the type (see the amendment of 2026-11-29). |
 | `aep.wso2.com/consumer-url-env-config: <key>` | annotation | aep-api writes the consuming web-apps' `<spaOrigin><consumer-url-path>` into this key on the dependency's dev `ResourceReleaseBinding` environment configs, as each origin resolves. The value is a SET — several web apps can declare one dependency — see the 2026-09-19 amendment. |
 | `aep.wso2.com/consumer-url-path: <path>` | annotation | Path appended to the consumer's origin for the patch above. Defaults to `/callback` when the env-config annotation is present without it. |
 | `aep.wso2.com/skill: <skill-name>` | annotation | Design save ensures the named skill is present in the design's `skillsPinned` whenever a dependency of this type exists. |
@@ -169,3 +169,34 @@ from one component to all of them.
 
 See [ADR-0006](ADR-0006-auth-as-platform-resource.md)'s amendment of the same
 date for the sign-in-specific consequence.
+
+## Amended 2026-11-29 — one key of the SPA's runtime config is the platform's
+
+The decision says the SPA's runtime config holds a dependency's binding
+outputs and no key the platform emits. One key is now the platform's:
+`<DEP>_SCOPE_PREFIX`.
+
+An identity provider whose scope names must be unique beyond one project has
+a text before each permission scope of a project (aep-api's
+`ENVIRONMENT_IDP_SCOPE_PREFIX`). A web app that signs users in must know that
+text, to read a token's scopes as the handles its contract declares. The
+text belongs to the install's identity provider, not to the sign-in resource,
+and most installs have none.
+
+It cannot be a binding output. OpenChoreo refuses a binding whose output has
+an empty value (`exactly one of value, secretKeyRef, or configMapKeyRef must
+be set`), and the binding then never becomes Ready, so an output cannot say
+"none". Measured on 2026-11-29: a type with such an output gave no binding
+status with the parameter empty, and a Ready binding with it set.
+
+So aep-api adds the key itself when it writes `window._env_`, under two
+conditions: the dependency's type carries the `end-user-auth` marker, and the
+install has a prefix. The rule of this decision holds: the behavior keys on
+the marker, never on a type's name, and the key is spelled by the same
+`EnvVarName` helper as an output's. What changes is that the SPA's key set is
+no longer the binding's outputs alone, and that this one key has no twin in a
+pod's environment: a service is told the same text by the `api-configuration`
+trait, as `GATEWAY_SCOPE_PREFIX`.
+
+An install with no prefix emits no such key, so its runtime config is the
+binding's outputs and nothing else.
