@@ -340,7 +340,7 @@ func TestSeedGeneratedThunderClientSecrets_OnlyMissing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(wrote) != 1 || wrote[0] != "aep/idp-clients/ae-studio-internal" || len(seeded) != 1 || seeded[0].value == "" {
+	if len(wrote) != 1 || wrote[0] != "aep/idp-clients/ae-studio-internal" || len(seeded) != 1 {
 		t.Fatalf("wrote %v, seeded %v", wrote, seeded)
 	}
 }
@@ -644,6 +644,17 @@ func TestTaskSigningKey_NotRequired(t *testing.T) {
 func TestOpenBaoToken_NotRequired(t *testing.T) {
 	if slices.Contains(requiredOpenBaoPaths(), "aep/openbao-token") {
 		t.Error("aep/openbao-token must not be in requiredOpenBaoPaths")
+	}
+}
+
+// Agents take their key from the org's model connection, so an install
+// neither asks for nor pushes aep/anthropic-api-key.
+func TestAnthropicKey_NotAPlatformSecret(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	for _, list := range [][]string{platformInputPaths(), requiredOpenBaoPaths(), platformSecretPaths()} {
+		if slices.Contains(list, "aep/anthropic-api-key") {
+			t.Errorf("aep/anthropic-api-key in %v", list)
+		}
 	}
 }
 

@@ -325,29 +325,6 @@ func doAsgardeoSetup(ctx context.Context, k8sClient *kubernetes.Clientset, platf
 	return err
 }
 
-// lazyVaultPut is a vaultPut that connects to OpenBao at its first write, for
-// a command that has no session open, and the function that closes the
-// connection.
-func lazyVaultPut() (put vaultPut, stop func()) {
-	var session *openBaoSession
-	put = func(ctx context.Context, vaultPath, value string) error {
-		if session == nil {
-			s, err := openOpenBaoSession(ctx)
-			if err != nil {
-				return fmt.Errorf("connect to OpenBao: %w", err)
-			}
-			session = s
-		}
-		return session.put(ctx, vaultPath, value)
-	}
-	stop = func() {
-		if session != nil {
-			session.stop()
-		}
-	}
-	return put, stop
-}
-
 // orgClientIDs is the client ids of the org's clients among defs.
 func orgClientIDs(defs []idpClientDef) []string {
 	var ids []string

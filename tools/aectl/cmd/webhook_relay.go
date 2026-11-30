@@ -29,8 +29,8 @@ import (
 
 // webhookRelaySeedPath keys every org's AE Studio relay channel (aep-api's
 // AE_STUDIO_WEBHOOK_RELAY_SEED). Seeded with the install's secrets but not in
-// requiredOpenBaoPaths: an install that predates the relay is topped up by
-// `platform update` (topUpWebhookRelaySeed), it is not a wiped store.
+// requiredOpenBaoPaths: turning the relay on later is topped up by
+// `platform update` (topUpWebhookRelaySeed).
 const webhookRelaySeedPath = "aep/webhook-relay-seed"
 
 // webhookRelaySeed is 32 random bytes as hex text: `platform secret import`
@@ -57,30 +57,23 @@ func webhookRelayEnabled() bool {
 	return enabled
 }
 
-// ensureWebhookRelaySeed tops up aep/webhook-relay-seed in OpenBao for an
-// install that predates the relay, or whose in-memory OpenBao restarted
-// (create-only), before the chart's ExternalSecret for it is rendered.
-func ensureWebhookRelaySeed(ctx context.Context, platformNamespace string) error {
+// ensureWebhookRelaySeed tops up aep/webhook-relay-seed in the source Secret
+// (create-only) before the chart's PushSecret for it is rendered.
+func ensureWebhookRelaySeed(ctx context.Context) error {
 	if !webhookRelayEnabled() {
 		return nil
 	}
-	s, err := openOpenBaoSession(ctx)
-	if err != nil {
-		return fmt.Errorf("connect to OpenBao: %w", err)
-	}
-	defer s.stop()
-	recover, err := newClusterSecretRecovery(ctx, platformNamespace)
+	s, err := openPlatformSecrets()
 	if err != nil {
 		return err
 	}
-	return topUpWebhookRelaySeed(s.seedStore(ctx, recover))
+	return topUpWebhookRelaySeed(sourceSeedStore(ctx, s))
 }
 
 // topUpWebhookRelaySeed seeds aep/webhook-relay-seed create-only when the
-// relay is enabled: the seed the cluster's Secret still holds when there is
-// one (a new seed moves every org's channel off the URL its hooks deliver to),
-// a fresh one otherwise. It says what it wrote, never the value. With the
-// relay off it does not touch the store.
+// relay is enabled: a seed that exists is kept (a new seed moves every org's
+// channel off the URL its hooks deliver to). It says what it wrote, never
+// the value. With the relay off it does not touch the store.
 func topUpWebhookRelaySeed(st seedStore) error {
 	if !webhookRelayEnabled() {
 		return nil

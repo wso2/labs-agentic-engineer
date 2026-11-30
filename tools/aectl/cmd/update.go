@@ -212,6 +212,7 @@ func helmUpgradeArgs(cfg platformUpdateConfig) ([]string, error) {
 	// upgrade. Before --set so an explicit override still wins.
 	helmArgs = append(helmArgs, aeStudioOverrides(cfg.Namespace)...)
 	helmArgs = append(helmArgs, platformIDPOverrides(cfg.IDP)...)
+	helmArgs = append(helmArgs, platformSecretsOverrides()...)
 
 	// Arbitrary --set overrides.
 	for _, s := range cfg.HelmSets {
@@ -250,9 +251,9 @@ func platformUpdate(ctx context.Context, cfg platformUpdateConfig) error {
 		return err
 	}
 
-	// Before the upgrade renders the relay's ExternalSecret, so it syncs the
-	// seed on its first reconcile.
-	if err := ensureWebhookRelaySeed(ctx, cfg.Namespace); err != nil {
+	// Before the upgrade renders the relay's push and pull, so they sync the
+	// seed on their first reconcile.
+	if err := ensureWebhookRelaySeed(ctx); err != nil {
 		return fmt.Errorf("webhook relay seed: %w", err)
 	}
 
