@@ -227,8 +227,9 @@ Studio existed therefore picks them up on its next `make dev-update` or
 `aectl platform update`; no existing secret is read or regenerated (the one
 secret it may write, create-only, is the relay seed below). `aectl platform
 install` on an existing install gets them too: it keeps every generated
-secret and writes again only its inputs, the Thunder admin credentials
-(`--reuse-secrets` asks for none and writes no input).
+secret and writes again only its inputs, `aep/opensearch-username` and the
+Thunder admin credentials (`--reuse-secrets` asks for none and writes no
+input).
 
 **Upgrading an install that used the install-wide smee client.** The per-org
 webhook relay (a `gosmee` container in each org's `ae-studio` pod) replaces the
@@ -892,10 +893,12 @@ Never put a value on a command line (no `echo`, no literal value).
    came from. The imported copy's length:
 
    ```bash
-   kubectl get secret aep-platform-secrets -n aep-kv -o jsonpath='{.data.<path without aep/, "/" as "-">}' | base64 -d | wc -c
+   kubectl get secret aep-platform-secrets -n aep-kv -o jsonpath='{.data.<path without aep/, "/" as ".">}' | base64 -d | wc -c
    ```
-3. **Install.** Run `aectl platform install` (or `make dev-env`). It keeps
-   every key it finds and generates only the ones still missing.
+3. **Install.** Run `aectl platform install --reuse-secrets`. It keeps every
+   key it finds and generates only the ones still missing. A plain
+   `aectl platform install` (or `make dev-env`) writes its inputs again:
+   `aep/opensearch-username` and the Thunder admin credentials.
 
 ## Upgrading to write-only secrets
 

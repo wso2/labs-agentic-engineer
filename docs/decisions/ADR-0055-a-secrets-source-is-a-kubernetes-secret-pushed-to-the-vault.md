@@ -30,7 +30,7 @@ as its source, and an ESO PushSecret copies it to the vault.**
    in ADR-0047 decision 2; the rest of that decision holds.
 2. **The platform's own secrets are one Secret that aectl writes.**
    `aep-platform-secrets` in `aep-kv` (`platform_secrets.namespace`) holds one
-   key per vault path: the path without `aep/`, `/` as `-`. aectl creates the
+   key per vault path: the path without `aep/`, `/` as `.`. aectl creates the
    namespace; Helm owns neither, so uninstalling the chart keeps them.
 3. **The chart pushes it.** One PushSecret (`updatePolicy: Replace`,
    `deletionPolicy: None`) copies each key to its path in the

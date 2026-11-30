@@ -61,6 +61,9 @@ func init() {
 }
 
 func runSreUninstall(cmd *cobra.Command, args []string) error {
+	if sreUninstallObsNamespace == platformSecretsNamespace() {
+		return fmt.Errorf("namespace %s holds the platform's secrets (platform_secrets.namespace); refusing to delete it", sreUninstallObsNamespace)
+	}
 	if !sreUninstallYes {
 		ui.Warn(fmt.Sprintf("This will permanently remove the SRE observability plane from namespace %q.", sreUninstallObsNamespace))
 		ui.Detail("The AEP platform, its secrets, and ESO will NOT be affected.")

@@ -32,8 +32,9 @@ import (
 func TestKey(t *testing.T) {
 	for path, want := range map[string]string{
 		"aep/postgres-password":          "postgres-password",
-		"aep/idp-clients/aep-api-client": "idp-clients-aep-api-client",
-		"aep/thunder-admin/client-id":    "thunder-admin-client-id",
+		"aep/postgres/password":          "postgres.password",
+		"aep/idp-clients/aep-api-client": "idp-clients.aep-api-client",
+		"aep/thunder-admin/client-id":    "thunder-admin.client-id",
 	} {
 		if got := Key(path); got != want {
 			t.Errorf("Key(%q) = %q, want %q", path, got, want)
@@ -45,7 +46,7 @@ func TestValidatePath(t *testing.T) {
 	if err := ValidatePath("aep/idp-clients/org-studio"); err != nil {
 		t.Errorf("valid path refused: %v", err)
 	}
-	for _, bad := range []string{"secret/aep/x", "aep/has space", "aep/"} {
+	for _, bad := range []string{"secret/aep/x", "aep/has space", "aep/", "aep/a.b"} {
 		if err := ValidatePath(bad); err == nil {
 			t.Errorf("ValidatePath(%q) accepted", bad)
 		}

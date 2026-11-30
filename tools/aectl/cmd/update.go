@@ -216,6 +216,9 @@ func helmUpgradeArgs(cfg platformUpdateConfig) ([]string, error) {
 
 	// Arbitrary --set overrides.
 	for _, s := range cfg.HelmSets {
+		if ns, ok := strings.CutPrefix(s, "platformSecrets.namespace="); ok && ns != platformSecretsNamespace() {
+			return nil, fmt.Errorf("--set %s: aectl writes the platform's secrets to %s; set platform_secrets.namespace in the aectl config instead", s, platformSecretsNamespace())
+		}
 		helmArgs = append(helmArgs, "--set", s)
 	}
 	return helmArgs, nil

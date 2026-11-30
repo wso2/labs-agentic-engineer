@@ -124,7 +124,7 @@ aectl does not talk to the vault
   `aep-platform-secrets`, in the namespace `platform_secrets.namespace`
   (default `aep-kv`, passed as the chart value `platformSecrets.namespace`)
   (`internal/platformsecrets`). Each key is a vault path without `aep/`,
-  with `/` as `-`. aectl creates the namespace. Helm owns neither.
+  with `/` as `.`. aectl creates the namespace. Helm owns neither.
 - **Push and pull.** The chart's PushSecret `aep-platform-secrets`
   (`templates/external-secrets/push-secret.yaml`) pushes each key to its
   path in the `aep-platform` ClusterSecretStore. The chart's ExternalSecrets

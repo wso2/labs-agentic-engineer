@@ -219,15 +219,35 @@ func (f *fakeES) Patch(_ context.Context, _, _, ns, name string, _ types.PatchTy
 	return nil
 }
 
-func setStatus(obj *unstructured.Unstructured, refreshed time.Time, ready string) {
-	_ = unstructured.SetNestedField(obj.Object, refreshed.UTC().Format(time.RFC3339), "status", "refreshTime")
+const (
+	stale  = "1-before"
+	synced = "1-after" // ESO's version once it has synced the nudged object
+)
+
+func setStatus(obj *unstructured.Unstructured, version, ready string) {
+	_ = unstructured.SetNestedField(obj.Object, time.Now().UTC().Format(time.RFC3339), "status", "refreshTime")
+	_ = unstructured.SetNestedField(obj.Object, version, "status", "syncedResourceVersion")
 	_ = unstructured.SetNestedSlice(obj.Object, []interface{}{map[string]interface{}{"type": "Ready", "status": ready}}, "status", "conditions")
+}
+
+// A Ready status refreshed in the same second as the nudge, but of the
+// object before it, is not a sync of the nudge.
+func TestForceSync_WaitsForASyncOfTheNudgedObject(t *testing.T) {
+	es := &fakeES{items: []unstructured.Unstructured{pushSecretObject("aep-kv")}}
+	setStatus(&es.items[0], stale, "True")
+	failed, err := forceSync(context.Background(), es, pushSecretAPIVersion, "PushSecret", "aep-kv",
+		[]string{platformPushSecretName}, 50*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed[platformPushSecretName] == "" {
+		t.Fatalf("a status from before the nudge counted as synced: %v", failed)
+	}
 }
 
 // Only ExternalSecrets that read a platform path are nudged; one that syncs
 // after the nudge is in sync, one that does not is reported by its Secret.
 func TestSyncExternalSecretsNow(t *testing.T) {
-	stale := time.Now().Add(-time.Hour)
 	es := &fakeES{items: []unstructured.Unstructured{
 		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", "aep/postgres-password", "value"}),
 		esObject("wso2-aep", "aep-idp-client-secrets", "", [3]string{"AEP_API_CLIENT_SECRET", "aep/idp-clients/aep-api-client", "value"}),
@@ -238,7 +258,7 @@ func TestSyncExternalSecretsNow(t *testing.T) {
 	}
 	es.onPatch = func(obj *unstructured.Unstructured) {
 		if obj.GetName() == "postgres-secrets" {
-			setStatus(obj, time.Now(), "True") // ESO re-read it
+			setStatus(obj, synced, "True") // ESO re-read it
 		}
 	}
 	unsynced, err := syncExternalSecretsNow(context.Background(), es, "wso2-aep",
@@ -270,7 +290,6 @@ func pushSecretObject(ns string) unstructured.Unstructured {
 // The push runs first; once it has pushed, the pull of the platform's
 // ExternalSecrets follows.
 func TestSyncPlatformSecretsNow_PushesThenPulls(t *testing.T) {
-	stale := time.Now().Add(-time.Hour)
 	es := &fakeES{items: []unstructured.Unstructured{
 		pushSecretObject("aep-kv"),
 		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", "aep/postgres-password", "value"}),
@@ -278,7 +297,7 @@ func TestSyncPlatformSecretsNow_PushesThenPulls(t *testing.T) {
 	for i := range es.items {
 		setStatus(&es.items[i], stale, "True")
 	}
-	es.onPatch = func(obj *unstructured.Unstructured) { setStatus(obj, time.Now(), "True") }
+	es.onPatch = func(obj *unstructured.Unstructured) { setStatus(obj, synced, "True") }
 	unsynced, err := syncPlatformSecretsNow(context.Background(), es, "wso2-aep", "aep-kv",
 		[]string{"aep/postgres-password"}, 50*time.Millisecond)
 	if err != nil {
@@ -295,7 +314,6 @@ func TestSyncPlatformSecretsNow_PushesThenPulls(t *testing.T) {
 // A push that does not complete leaves every target unsynced, and nothing is
 // pulled: the store still holds the previous values.
 func TestSyncPlatformSecretsNow_FailedPushPullsNothing(t *testing.T) {
-	stale := time.Now().Add(-time.Hour)
 	es := &fakeES{items: []unstructured.Unstructured{
 		pushSecretObject("aep-kv"),
 		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", "aep/postgres-password", "value"}),
@@ -313,6 +331,17 @@ func TestSyncPlatformSecretsNow_FailedPushPullsNothing(t *testing.T) {
 	}
 	if slices.Contains(es.patched, "postgres-secrets") {
 		t.Error("an ExternalSecret was pulled after a failed push")
+	}
+}
+
+// A failed push is an error even when no ExternalSecret reads the paths.
+func TestSyncPlatformSecretsNow_FailedPushWithNoTargets(t *testing.T) {
+	es := &fakeES{items: []unstructured.Unstructured{pushSecretObject("aep-kv")}}
+	setStatus(&es.items[0], stale, "True")
+	_, err := syncPlatformSecretsNow(context.Background(), es, "other-ns", "aep-kv",
+		[]string{"aep/postgres-password"}, 50*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "push to the store") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

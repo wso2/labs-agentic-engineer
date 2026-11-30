@@ -50,15 +50,19 @@ var labels = map[string]string{
 }
 
 // Key is the Secret key of a vault path: the path without "aep/", with "/"
-// as "-". The chart's PushSecret derives its keys by the same rule.
+// as ".". The chart's PushSecret derives its keys by the same rule.
 func Key(path string) string {
-	return strings.ReplaceAll(strings.TrimPrefix(path, "aep/"), "/", "-")
+	return strings.ReplaceAll(strings.TrimPrefix(path, "aep/"), "/", ".")
 }
 
-// ValidatePath refuses a path whose key is not a valid Secret key.
+// ValidatePath refuses a path whose key is not a valid Secret key, and a
+// path with a ".", whose key another path could share.
 func ValidatePath(path string) error {
 	if !strings.HasPrefix(path, "aep/") {
 		return fmt.Errorf("path %q must start with aep/", path)
+	}
+	if strings.Contains(path, ".") {
+		return fmt.Errorf("path %q must not contain \".\"", path)
 	}
 	if errs := validation.IsConfigMapKey(Key(path)); len(errs) > 0 {
 		return fmt.Errorf("path %q: %s", path, strings.Join(errs, "; "))

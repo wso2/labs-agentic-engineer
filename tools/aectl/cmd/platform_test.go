@@ -555,6 +555,20 @@ func TestHelmUpgradeArgs_UserSetOverridesAEStudio(t *testing.T) {
 	}
 }
 
+// The chart's PushSecret must read the namespace aectl writes to: a --set of
+// another namespace is refused, a matching one is kept.
+func TestHelmUpgradeArgs_PlatformSecretsNamespaceSet(t *testing.T) {
+	setValidUpdateConfig(t)
+	updateHelmSets = []string{"platformSecrets.namespace=custom-kv"}
+	if _, err := helmUpgradeArgs(updateConfigFromFlags()); err == nil || !strings.Contains(err.Error(), "platform_secrets.namespace") {
+		t.Fatalf("conflicting namespace: err = %v", err)
+	}
+	updateHelmSets = []string{"platformSecrets.namespace=" + platformSecretsNamespace()}
+	if _, err := helmUpgradeArgs(updateConfigFromFlags()); err != nil {
+		t.Fatalf("matching namespace refused: %v", err)
+	}
+}
+
 func TestAEStudioOverrides_EmptyGatewayHostOmitted(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	if got := strings.Join(aeStudioOverrides("wso2-aep"), " "); strings.Contains(got, "gatewayHost") {

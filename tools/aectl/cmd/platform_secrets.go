@@ -333,27 +333,35 @@ const platformPushSecretName = platformsecrets.SecretName
 const externalSecretSyncTimeout = 90 * time.Second
 
 // forceSync annotates each named ESO object so ESO reconciles it now, and
-// waits until each is Ready with a refresh since. It returns the ones that
-// did not (name -> reason).
+// waits until each is Ready with a sync of the annotated object. It returns
+// the ones that did not (name -> reason).
+//
+// ESO records the synced object's generation and a hash of its annotations
+// in status.syncedResourceVersion, so a version other than the one read
+// before the nudge is a sync after it.
 func forceSync(ctx context.Context, es externalSecretLister, apiVersion, kind, namespace string, names []string, timeout time.Duration) (map[string]string, error) {
-	// Second resolution: a sync in the same second as the nudge counts.
-	since := time.Now().UTC().Truncate(time.Second)
 	patch := fmt.Sprintf(`{"metadata":{"annotations":{"force-sync":%q}}}`, strconv.FormatInt(time.Now().UnixNano(), 10))
 	failed := map[string]string{}
-	pending := map[string]bool{}
+	pending := map[string]string{} // name -> syncedResourceVersion before the nudge
 	for _, name := range names {
+		obj, err := es.Get(ctx, apiVersion, kind, namespace, name)
+		if err != nil || obj == nil {
+			failed[name] = fmt.Sprintf("could not read %s %s/%s: %v", kind, namespace, name, err)
+			continue
+		}
+		before, _, _ := unstructured.NestedString(obj.Object, "status", "syncedResourceVersion")
 		if err := es.Patch(ctx, apiVersion, kind, namespace, name, types.MergePatchType, []byte(patch)); err != nil {
 			failed[name] = fmt.Sprintf("could not nudge %s %s/%s: %v", kind, namespace, name, err)
 			continue
 		}
-		pending[name] = true
+		pending[name] = before
 	}
 
 	deadline := time.Now().Add(timeout)
 	for len(pending) > 0 {
-		for name := range pending {
+		for name, before := range pending {
 			obj, err := es.Get(ctx, apiVersion, kind, namespace, name)
-			if err == nil && obj != nil && syncedSince(obj, since) {
+			if err == nil && obj != nil && syncedAfter(obj, before) {
 				delete(pending, name)
 			}
 		}
@@ -433,6 +441,9 @@ func syncPlatformSecretsNow(ctx context.Context, es externalSecretLister, platfo
 	if err != nil {
 		return nil, err
 	}
+	if len(targets) == 0 {
+		return nil, fmt.Errorf("push to the store: %s", reason)
+	}
 	unsynced := map[string]string{}
 	for _, secret := range targets {
 		unsynced[secret] = "not pushed to the store: " + reason
@@ -440,11 +451,11 @@ func syncPlatformSecretsNow(ctx context.Context, es externalSecretLister, platfo
 	return unsynced, nil
 }
 
-// syncedSince reports an ESO object Ready with a refresh at or after t.
-func syncedSince(es *unstructured.Unstructured, t time.Time) bool {
-	refreshed, _, _ := unstructured.NestedString(es.Object, "status", "refreshTime")
-	at, err := time.Parse(time.RFC3339, refreshed)
-	if err != nil || at.Before(t) {
+// syncedAfter reports an ESO object Ready with a synced version other than
+// before.
+func syncedAfter(es *unstructured.Unstructured, before string) bool {
+	synced, _, _ := unstructured.NestedString(es.Object, "status", "syncedResourceVersion")
+	if synced == "" || synced == before {
 		return false
 	}
 	conds, _, _ := unstructured.NestedSlice(es.Object, "status", "conditions")

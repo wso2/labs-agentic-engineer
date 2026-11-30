@@ -41,7 +41,7 @@ var secretImportCmd = &cobra.Command{
 	Short: "Write a secret into the platform's secrets",
 	Long: `Writes a single secret value into the aep-platform-secrets Secret
 (namespace platform_secrets.namespace, default aep-kv), under the key of its
-path: the path without "aep/", with "/" as "-". The chart's PushSecret pushes
+path: the path without "aep/", with "/" as ".". The chart's PushSecret pushes
 it to the store at <path>, property "value", where the platform's
 ExternalSecrets read it.
 
@@ -115,7 +115,10 @@ func syncImportedSecret(ctx context.Context, path string) error {
 		return fmt.Errorf("connect to cluster: %w", err)
 	}
 	ok, err := a.Exists(ctx, pushSecretAPIVersion, "PushSecret", platformSecretsNamespace(), platformPushSecretName)
-	if err != nil || !ok {
+	if err != nil {
+		return fmt.Errorf("look up PushSecret %s/%s: %w", platformSecretsNamespace(), platformPushSecretName, err)
+	}
+	if !ok {
 		ui.Detail("The platform is not installed yet: its install pushes the secret")
 		return nil
 	}
