@@ -311,6 +311,34 @@ environmentIdp:
   #              does this.
   # Any other value stops aep-api at start.
   audienceRule: "resource"
+  # What the IdP puts before each permission scope of a project
+  # (ENVIRONMENT_IDP_SCOPE_PREFIX). A project's design names a scope by its
+  # handle (`claims:read`); on the IdP the scope is this prefix followed by
+  # the handle. Set it for an IdP whose scope names must be unique beyond one
+  # project: in an Asgardeo organization a scope's name is unique in the
+  # whole tenant. A ThunderID needs none, because a scope there belongs to
+  # its project's own resource server.
+  #   ""                no prefix                       claims:read
+  #   "{project}:"      the project's name              notes:claims:read
+  #   "ae1:{project}:"  a label of this install first   ae1:notes:claims:read
+  # Add a label only when several installs share one IdP tenant.
+  # A set value must hold `{project}` once. One of : / . _ must come right
+  # after it, and right before it when a label comes first: a project's name
+  # cannot hold those, so they mark where it starts and ends. Use `:`, the
+  # one an Asgardeo organization has been seen to accept in a scope's name;
+  # the other three are untested there. Beside those the value may hold
+  # letters, digits and `-`. Anything else stops aep-api at start. Quote the
+  # value: a YAML value that starts with `{` is a mapping otherwise. On the
+  # command line write the braces as `\{project\}`: `--set` and
+  # `--set-string` read a bare `{…}` as a list.
+  # Set it when the install is made, before any project exists. A project's
+  # sign-in client and the gateway's policy are written with the prefix of
+  # their time, and a release keeps the policy it was cut with, so a change
+  # on a running install makes every existing project refuse its users until
+  # each of its components is built again. On a ThunderID it must stay empty:
+  # ThunderID cannot issue a prefixed scope, so every scoped operation would
+  # be refused.
+  scopePrefix: ""
 
 openbao:
   # Address of OpenChoreo's built-in OpenBao service.
