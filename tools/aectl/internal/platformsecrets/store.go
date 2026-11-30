@@ -16,7 +16,7 @@
 
 // Package platformsecrets is the source copy of the platform's secrets: one
 // Kubernetes Secret that aectl writes and the platform chart's PushSecret
-// pushes to the store, one key per vault path.
+// pushes to the store, one key per store path.
 package platformsecrets
 
 import (
@@ -49,7 +49,7 @@ var labels = map[string]string{
 	"app.kubernetes.io/managed-by": "aectl",
 }
 
-// Key is the Secret key of a vault path: the path without "aep/", with "/"
+// Key is the Secret key of a store path: the path without "aep/", with "/"
 // as ".". The chart's PushSecret derives its keys by the same rule.
 func Key(path string) string {
 	return strings.ReplaceAll(strings.TrimPrefix(path, "aep/"), "/", ".")

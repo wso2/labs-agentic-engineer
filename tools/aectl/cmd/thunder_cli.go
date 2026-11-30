@@ -57,9 +57,9 @@ type idpClientDef struct {
 	// optional: a missing Secret skips this client with a warning instead of
 	// failing the run, so its absence degrades nothing else.
 	optional bool
-	// vaultName is the generated vault key aep/idp-clients/<vaultName>
+	// pathName names the generated secret's store path aep/idp-clients/<pathName>
 	// the ExternalSecret syncs into secretKey (empty: not a generated key).
-	vaultName string
+	pathName string
 	// orgOUHandle marks one of the org's own clients: on ThunderID it is
 	// registered under the organization unit with this handle
 	// (thunder.DesiredApp.OrgOUHandle).
@@ -73,16 +73,16 @@ type idpClientDef struct {
 // shared aep-idp-client-secrets unless the client names its own (secretName).
 // Public (PKCE) clients use the redirect URIs supplied at registration time.
 var aepThunderClients = []idpClientDef{
-	{clientID: "openchoreo-workload-publisher-client", clientType: "confidential", vaultName: "oc-workload-publisher", secretKey: "OC_WORKLOAD_PUBLISHER_SECRET"},
-	{clientID: observerReaderClientID, clientType: "confidential", vaultName: "oc-observer-reader", secretKey: "OC_OBSERVER_READER_SECRET"},
-	{clientID: "aep-api-client", clientType: "confidential", vaultName: "aep-api-client", secretKey: "AEP_API_CLIENT_SECRET"},
-	{clientID: "bff-git-service", clientType: "confidential", vaultName: "bff-git-service", secretKey: "BFF_TO_GIT_SERVICE_SECRET"},
-	{clientID: "bff-remote-worker", clientType: "confidential", vaultName: "bff-remote-worker", secretKey: "BFF_TO_REMOTE_WORKER_SECRET"},
-	{clientID: "local-dev-seeder", clientType: "confidential", vaultName: "local-dev-seeder", secretKey: "LOCAL_DEV_SEEDER_SECRET"},
-	{clientID: "openchoreo-rca-agent", clientType: "confidential", vaultName: "openchoreo-rca-agent", secretKey: "OC_RCA_AGENT_SECRET"},
-	{clientID: "ae-studio-internal-client", clientType: "confidential", secretKey: "AE_STUDIO_INTERNAL_CLIENT_SECRET", secretName: aeStudioInternalSecretsName, noUserAttributes: true, optional: true, vaultName: "ae-studio-internal"},
+	{clientID: "openchoreo-workload-publisher-client", clientType: "confidential", pathName: "oc-workload-publisher", secretKey: "OC_WORKLOAD_PUBLISHER_SECRET"},
+	{clientID: observerReaderClientID, clientType: "confidential", pathName: "oc-observer-reader", secretKey: "OC_OBSERVER_READER_SECRET"},
+	{clientID: "aep-api-client", clientType: "confidential", pathName: "aep-api-client", secretKey: "AEP_API_CLIENT_SECRET"},
+	{clientID: "bff-git-service", clientType: "confidential", pathName: "bff-git-service", secretKey: "BFF_TO_GIT_SERVICE_SECRET"},
+	{clientID: "bff-remote-worker", clientType: "confidential", pathName: "bff-remote-worker", secretKey: "BFF_TO_REMOTE_WORKER_SECRET"},
+	{clientID: "local-dev-seeder", clientType: "confidential", pathName: "local-dev-seeder", secretKey: "LOCAL_DEV_SEEDER_SECRET"},
+	{clientID: "openchoreo-rca-agent", clientType: "confidential", pathName: "openchoreo-rca-agent", secretKey: "OC_RCA_AGENT_SECRET"},
+	{clientID: "ae-studio-internal-client", clientType: "confidential", secretKey: "AE_STUDIO_INTERNAL_CLIENT_SECRET", secretName: aeStudioInternalSecretsName, noUserAttributes: true, optional: true, pathName: "ae-studio-internal"},
 	// aectl's own client: it calls OpenChoreo's Secret API with it
-	{clientID: aectlOpenChoreoClientID, clientType: "confidential", secretKey: "AECTL_OPENCHOREO_CLIENT_SECRET", secretName: aectlClientSecretsName, noUserAttributes: true, vaultName: "aectl-openchoreo"},
+	{clientID: aectlOpenChoreoClientID, clientType: "confidential", secretKey: "AECTL_OPENCHOREO_CLIENT_SECRET", secretName: aectlClientSecretsName, noUserAttributes: true, pathName: "aectl-openchoreo"},
 	// Public PKCE clients — redirect URIs are filled in by doThunderSetup.
 	{clientID: "aep-console-client", clientType: "public"},
 	{clientID: "aep-cli-client", clientType: "public", redirectURIs: []string{"http://localhost", "http://127.0.0.1"}},
@@ -97,8 +97,8 @@ var aepThunderClients = []idpClientDef{
 func orgClients() []idpClientDef {
 	org, handle := ocOrgNamespace(), viper.GetString("idp.org_handle")
 	return []idpClientDef{
-		{clientID: "aep-publisher-" + org, clientType: "confidential", vaultName: "org-publisher", secretKey: "PLATFORM_IDP_ORG_PUBLISHER_SECRET", secretName: orgClientSecretsName, orgOUHandle: handle},
-		{clientID: "ae-studio-" + org, clientType: "confidential", vaultName: "org-studio", secretKey: "PLATFORM_IDP_ORG_STUDIO_SECRET", secretName: orgClientSecretsName, orgOUHandle: handle},
+		{clientID: "aep-publisher-" + org, clientType: "confidential", pathName: "org-publisher", secretKey: "PLATFORM_IDP_ORG_PUBLISHER_SECRET", secretName: orgClientSecretsName, orgOUHandle: handle},
+		{clientID: "ae-studio-" + org, clientType: "confidential", pathName: "org-studio", secretKey: "PLATFORM_IDP_ORG_STUDIO_SECRET", secretName: orgClientSecretsName, orgOUHandle: handle},
 	}
 }
 
@@ -108,8 +108,8 @@ func thunderClients() []idpClientDef {
 	return append(slices.Clone(aepThunderClients), orgClients()...)
 }
 
-// vaultPath is the vault path of the client's generated secret.
-func (d idpClientDef) vaultPath() string { return "aep/idp-clients/" + d.vaultName }
+// storePath is the store path of the client's generated secret.
+func (d idpClientDef) storePath() string { return "aep/idp-clients/" + d.pathName }
 
 func (d idpClientDef) secretNameOrDefault() string {
 	if d.secretName != "" {

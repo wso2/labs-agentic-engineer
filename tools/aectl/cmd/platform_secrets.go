@@ -152,7 +152,7 @@ func generatedAsgardeoClientSecrets() []generatedSecret {
 			continue
 		}
 		out = append(out, generatedSecret{
-			path:     d.vaultPath(),
+			path:     d.storePath(),
 			generate: func() (string, error) { return bootstrap.GenerateHex(32) },
 		})
 	}
@@ -292,7 +292,7 @@ func externalSecretRefs(items []unstructured.Unstructured) []externalSecretRef {
 	return refs
 }
 
-// platformSecretPaths is every vault path the chart's PushSecret pushes for
+// platformSecretPaths is every store path the chart's PushSecret pushes for
 // this config (templates/external-secrets/push-secret.yaml lists the same):
 // the install's inputs, the generated secrets (the relay seed with the relay
 // on), and the imported ones. Each must be in the source Secret before Helm,
@@ -515,9 +515,9 @@ func clientsReadingUnsynced(unsynced map[string]string) map[string]string {
 	return skip
 }
 
-// orgClientVaultPaths are the vault paths of the org's two client secrets
+// orgClientStorePaths are the store paths of the org's two client secrets
 // (orgClients).
-var orgClientVaultPaths = []string{"aep/idp-clients/org-publisher", "aep/idp-clients/org-studio"}
+var orgClientStorePaths = []string{"aep/idp-clients/org-publisher", "aep/idp-clients/org-studio"}
 
 // regeneratedOrgClientSecrets lists the org's client secrets that a seed run
 // generated. aep-api stores these two in the org's references when the org
@@ -526,7 +526,7 @@ var orgClientVaultPaths = []string{"aep/idp-clients/org-publisher", "aep/idp-cli
 func regeneratedOrgClientSecrets(seeded []seededSecret) []string {
 	var paths []string
 	for _, s := range seeded {
-		if slices.Contains(orgClientVaultPaths, s.path) {
+		if slices.Contains(orgClientStorePaths, s.path) {
 			paths = append(paths, s.path)
 		}
 	}

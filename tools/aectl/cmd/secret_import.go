@@ -59,7 +59,7 @@ Example:
 
 func init() {
 	secretCmd.AddCommand(secretImportCmd)
-	secretImportCmd.Flags().StringVar(&secretImportPath, "path", "", "Vault path of the secret (e.g. aep/jev-api-key)")
+	secretImportCmd.Flags().StringVar(&secretImportPath, "path", "", "Store path of the secret (e.g. aep/jev-api-key)")
 	secretImportCmd.Flags().StringVar(&secretImportValueFile, "value-file", "", "File containing the secret value (for non-interactive use)")
 	secretImportCmd.Flags().StringVar(&secretImportNamespace, "namespace", "wso2-aep", "Kubernetes namespace of the platform release")
 	_ = secretImportCmd.MarkFlagRequired("path")

@@ -46,7 +46,7 @@ func (f *fakeExternalSecrets) ApplyYAML(_ context.Context, _, _ string, manifest
 }
 
 // observerExternalSecret is observer-secret as an installer left it, reading
-// the given vault key through the given store.
+// the given store path through the given store.
 func observerExternalSecret(store, key string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "external-secrets.io/v1",
@@ -107,7 +107,7 @@ func TestPointObserverAtReaderSecret_OldKey_PatchedToTheAEPKey(t *testing.T) {
 // A store mismatch is as wrong as a key mismatch: the AEP key lives only
 // behind the platform's store.
 func TestPointObserverAtReaderSecret_RightKeyWrongStore_Patched(t *testing.T) {
-	es := &fakeExternalSecrets{obj: observerExternalSecret("default", observerReaderVaultKey)}
+	es := &fakeExternalSecrets{obj: observerExternalSecret("default", observerReaderStorePath)}
 	changed, err := pointObserverAtReaderSecret(context.Background(), es, defaultObsNamespace, defaultPlatformSecretStore, testForceSync)
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -118,7 +118,7 @@ func TestPointObserverAtReaderSecret_RightKeyWrongStore_Patched(t *testing.T) {
 }
 
 func TestPointObserverAtReaderSecret_AlreadyCorrect_NoWrite(t *testing.T) {
-	es := &fakeExternalSecrets{obj: observerExternalSecret(defaultPlatformSecretStore, observerReaderVaultKey)}
+	es := &fakeExternalSecrets{obj: observerExternalSecret(defaultPlatformSecretStore, observerReaderStorePath)}
 	changed, err := pointObserverAtReaderSecret(context.Background(), es, defaultObsNamespace, defaultPlatformSecretStore, testForceSync)
 	if err != nil {
 		t.Fatalf("err: %v", err)

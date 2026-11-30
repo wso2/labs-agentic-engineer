@@ -257,15 +257,15 @@ func TestReportInstallOutcome(t *testing.T) {
 	}
 }
 
-func TestGeneratedNamesMatchClientVaultNames(t *testing.T) {
+func TestGeneratedNamesMatchClientPathNames(t *testing.T) {
 	have := map[string]bool{}
 	for _, d := range thunderClients() {
-		if d.vaultName != "" {
-			have[d.vaultName] = true
+		if d.pathName != "" {
+			have[d.pathName] = true
 		}
 	}
 	if len(have) != len(generatedThunderClientNames) {
-		t.Fatalf("%d vaultNames vs %d generated names", len(have), len(generatedThunderClientNames))
+		t.Fatalf("%d pathNames vs %d generated names", len(have), len(generatedThunderClientNames))
 	}
 	for _, n := range generatedThunderClientNames {
 		if !have[n] {
@@ -286,7 +286,7 @@ func TestOrgClients(t *testing.T) {
 	for _, d := range orgClients() {
 		got[d.clientID] = d
 	}
-	for id, want := range map[string]struct{ vaultName, secretKey string }{
+	for id, want := range map[string]struct{ pathName, secretKey string }{
 		"aep-publisher-acme": {"org-publisher", "PLATFORM_IDP_ORG_PUBLISHER_SECRET"},
 		"ae-studio-acme":     {"org-studio", "PLATFORM_IDP_ORG_STUDIO_SECRET"},
 	} {
@@ -297,8 +297,8 @@ func TestOrgClients(t *testing.T) {
 		if d.clientType != "confidential" || d.orgOUHandle != "acme-unit" {
 			t.Errorf("%s: type %q under OU handle %q, want confidential under acme-unit", id, d.clientType, d.orgOUHandle)
 		}
-		if d.vaultName != want.vaultName || d.secretKey != want.secretKey || d.secretName != orgClientSecretsName {
-			t.Errorf("%s: vault name %q, key %q in %q", id, d.vaultName, d.secretKey, d.secretName)
+		if d.pathName != want.pathName || d.secretKey != want.secretKey || d.secretName != orgClientSecretsName {
+			t.Errorf("%s: path name %q, key %q in %q", id, d.pathName, d.secretKey, d.secretName)
 		}
 	}
 	if len(got) != 2 {

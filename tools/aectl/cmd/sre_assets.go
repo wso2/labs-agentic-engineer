@@ -21,7 +21,7 @@ package cmd
 // plaintext), through the platform chart's ClusterSecretStore (aep-platform),
 // which reads the aep/* paths the chart's PushSecret pushes.
 
-// The SRE agent's own ExternalSecret, sourced from secret/data/aep/*. Applied
+// The SRE agent's own ExternalSecret, sourced from the aep/* store paths. Applied
 // whether or not aectl installs the plane itself. Carries only the OAuth
 // client secret the chart's rca.secretName requires; the agent's LLM key,
 // model and handoff token come from the AE-owned sre-agent-aep Secret

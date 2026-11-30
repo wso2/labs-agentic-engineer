@@ -88,7 +88,7 @@ var asgardeoPlatformClientIDs = []string{"aep-console-client", "aep-api-client",
 // asgardeoClients is the six clients aectl creates in an Asgardeo
 // organization: the console's, aep-api's own, the AE-only client, aectl's
 // own, and the org's two. Each is the definition the ThunderID list holds, so
-// a client reads the same K8s Secret and vault path on both IdPs.
+// a client reads the same K8s Secret and store path on both IdPs.
 func asgardeoClients() []idpClientDef {
 	var out []idpClientDef
 	for _, d := range aepThunderClients {
@@ -186,8 +186,8 @@ type asgardeoAdmin interface {
 	RegenerateSecret(ctx context.Context, appID string) (string, error)
 }
 
-// vaultPut writes a value over a vault path.
-type vaultPut func(ctx context.Context, vaultPath, value string) error
+// storePut writes a value over a store path.
+type storePut func(ctx context.Context, storePath, value string) error
 
 // asgardeoApp is def as the organization holds it.
 func asgardeoApp(def idpClientDef, consoleURL string) asgardeo.App {
@@ -205,7 +205,7 @@ func asgardeoApp(def idpClientDef, consoleURL string) asgardeo.App {
 //     wrong one is a failure;
 //   - a confidential one that exists must accept its secret. If it does not,
 //     and replace is set, Asgardeo issues a new secret, which store writes
-//     over the client's vault path. Without replace it is a failure.
+//     over the client's store path. Without replace it is a failure.
 //
 // Every client is tried. The failures come back as one error that names each
 // client and what to do. replaced is the clients whose secret was replaced,
@@ -213,7 +213,7 @@ func asgardeoApp(def idpClientDef, consoleURL string) asgardeo.App {
 func ensureAsgardeoClients(
 	ctx context.Context, admin asgardeoAdmin, defs []idpClientDef,
 	secretsByName map[string]map[string]string, consoleURL string, replace bool,
-	store vaultPut, report func(clientID, state string),
+	store storePut, report func(clientID, state string),
 ) (replaced []idpClientDef, err error) {
 	var failures []string
 	fail := func(def idpClientDef, problems ...string) {
@@ -260,7 +260,7 @@ func ensureAsgardeoClients(
 				return replaced, err
 			}
 			if !works && !replace {
-				fail(def, fmt.Sprintf("the secret in this install's vault is not the application's secret. Run the command again with --replace-client-secrets: Asgardeo then issues a new secret, and the old one stops working at once. If another install uses this organization, import the secret that install holds instead (aectl platform secret import --path %s)", def.vaultPath()))
+				fail(def, fmt.Sprintf("the secret in this install's store is not the application's secret. Run the command again with --replace-client-secrets: Asgardeo then issues a new secret, and the old one stops working at once. If another install uses this organization, import the secret that install holds instead (aectl platform secret import --path %s)", def.storePath()))
 				continue
 			}
 			if !works {
@@ -270,7 +270,7 @@ func ensureAsgardeoClients(
 				}
 				// Asgardeo holds the new secret from here on, and nothing
 				// else does: a failed write leaves the client without one.
-				if err := store(ctx, def.vaultPath(), fresh); err != nil {
+				if err := store(ctx, def.storePath(), fresh); err != nil {
 					return replaced, fmt.Errorf("%s: Asgardeo issued a new secret, but it could not be written to the platform's secrets (%w). Run the command again with --replace-client-secrets", def.clientID, err)
 				}
 				replaced = append(replaced, def)
@@ -293,7 +293,7 @@ func ensureAsgardeoClients(
 // It ends by bringing the Deployments in line with the client Secrets
 // (reconcileClientSecretReaders), whether or not the clients were set up.
 // rolloutTimeout bounds its wait for their restart.
-func doAsgardeoSetup(ctx context.Context, k8sClient *kubernetes.Clientset, platformNamespace, consoleURL string, admin asgardeoAdmin, store vaultPut, skipClients map[string]string, rolloutTimeout time.Duration) error {
+func doAsgardeoSetup(ctx context.Context, k8sClient *kubernetes.Clientset, platformNamespace, consoleURL string, admin asgardeoAdmin, store storePut, skipClients map[string]string, rolloutTimeout time.Duration) error {
 	secretsByName, err := waitForClientSecrets(ctx, k8sClient, platformNamespace, skipClients)
 	if err != nil {
 		return err
@@ -329,7 +329,7 @@ func doAsgardeoSetup(ctx context.Context, k8sClient *kubernetes.Clientset, platf
 func orgClientIDs(defs []idpClientDef) []string {
 	var ids []string
 	for _, def := range defs {
-		if slices.Contains(orgClientVaultPaths, def.vaultPath()) {
+		if slices.Contains(orgClientStorePaths, def.storePath()) {
 			ids = append(ids, def.clientID)
 		}
 	}

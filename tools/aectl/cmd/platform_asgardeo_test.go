@@ -170,7 +170,7 @@ func TestAEStudioExtraEgress_AsgardeoOpensNoIDPNamespace(t *testing.T) {
 	}
 }
 
-// What the vault holds by who creates the clients. With imported clients
+// What the store holds by who creates the clients. With imported clients
 // aectl generates no client secret and writes no Thunder admin input; the four client secrets are the admin's
 // to import, and are restored from the cluster like any imported key.
 func TestPlatformSecrets_ByWhoCreatesTheClients(t *testing.T) {
@@ -249,13 +249,13 @@ func TestPlatformSecrets_ByWhoCreatesTheClients(t *testing.T) {
 
 // memSeedStore is the source Secret in memory.
 type memSeedStore struct {
-	vault map[string]string
+	values map[string]string
 }
 
 func (m *memSeedStore) store() seedStore {
 	return seedStore{
-		exists: func(path string) (bool, error) { _, ok := m.vault[path]; return ok, nil },
-		put:    func(path, value string) error { m.vault[path] = value; return nil },
+		exists: func(path string) (bool, error) { _, ok := m.values[path]; return ok, nil },
+		put:    func(path, value string) error { m.values[path] = value; return nil },
 	}
 }
 
@@ -282,20 +282,20 @@ func TestRequireImportedSecrets_Clients(t *testing.T) {
 		return out
 	}
 
-	m := &memSeedStore{vault: copyOf(all)}
+	m := &memSeedStore{values: copyOf(all)}
 	if err := requireImportedSecrets(m.store()); err != nil {
 		t.Fatalf("all imported: err %v", err)
 	}
 
 	// aectl's own client was never imported: it stops, naming its import.
-	m = &memSeedStore{vault: copyOf(all, "aep/idp-clients/aectl-openchoreo")}
+	m = &memSeedStore{values: copyOf(all, "aep/idp-clients/aectl-openchoreo")}
 	if err := requireImportedSecrets(m.store()); err == nil ||
 		!strings.Contains(err.Error(), "aectl platform secret import --path aep/idp-clients/aectl-openchoreo") {
 		t.Fatalf("a missing aectl-openchoreo import: err = %v", err)
 	}
 
 	// Two were never imported.
-	m = &memSeedStore{vault: copyOf(all, "aep/idp-clients/org-publisher", "aep/idp-clients/aep-api-client")}
+	m = &memSeedStore{values: copyOf(all, "aep/idp-clients/org-publisher", "aep/idp-clients/aep-api-client")}
 	err := requireImportedSecrets(m.store())
 	if err == nil {
 		t.Fatal("two missing imports were accepted")
@@ -313,7 +313,7 @@ func TestRequireImportedSecrets_Clients(t *testing.T) {
 	if strings.Contains(msg, "org-studio") || strings.Contains(msg, "s1") {
 		t.Errorf("error names a present secret or a value: %s", msg)
 	}
-	if _, generated := m.vault["aep/idp-clients/org-publisher"]; generated {
+	if _, generated := m.values["aep/idp-clients/org-publisher"]; generated {
 		t.Error("a missing imported secret was generated")
 	}
 }
@@ -322,7 +322,7 @@ func TestRequireImportedSecrets_Clients(t *testing.T) {
 // is required.
 func TestRequireImportedSecrets_ThunderRequiresNone(t *testing.T) {
 	t.Cleanup(viper.Reset)
-	m := &memSeedStore{vault: map[string]string{}}
+	m := &memSeedStore{values: map[string]string{}}
 	if err := requireImportedSecrets(m.store()); err != nil {
 		t.Fatalf("err %v", err)
 	}
