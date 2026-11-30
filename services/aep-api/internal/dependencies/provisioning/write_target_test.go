@@ -254,20 +254,30 @@ func TestSignInCoordinates_ReadsTheWriteTargetsBinding(t *testing.T) {
 		{Kind: spec.DependencyKindPlatformResource, Name: "user-auth", ResourceType: "idp-app"},
 	}}}}
 	binding := &openchoreo.ResourceReleaseBinding{Status: &openchoreo.ResourceReleaseBindingStatus{
-		Outputs: []openchoreo.ResolvedOutput{{Name: "client_id", Value: "cid"}},
+		Outputs: []openchoreo.ResolvedOutput{
+			{Name: "client_id", Value: "cid"},
+			{Name: "scopes", Value: "openid  ae1:proj:claims:read ae1:proj:claims:approve"},
+		},
 	}}
 	bindings := &fakeBindings{byName: map[string]*openchoreo.ResourceReleaseBinding{
 		ocname.ExternalResourceBindingName("proj", "user-auth", resolvedEnv): binding,
 	}}
 	svc := NewService(Deps{Design: design, Bindings: bindings, Markers: endUserAuthMarkers(),
 		WriteTargets: staticWriteTarget{env: resolvedEnv}})
+	// The scopes are the binding's own list, split and otherwise untouched: a
+	// reader that signs in from outside asks for a scope under its name on the
+	// IdP, and only the binding knows that name.
+	wantScopes := []string{"openid", "ae1:proj:claims:read", "ae1:proj:claims:approve"}
+	if got := svc.SignInCoordinates(context.Background(), "acme", "proj").Scopes; !reflect.DeepEqual(got, wantScopes) {
+		t.Fatalf("SignInCoordinates.Scopes = %#v, want %#v", got, wantScopes)
+	}
 	if got := svc.SignInCoordinates(context.Background(), "acme", "proj"); got.ClientID != "cid" {
 		t.Fatalf("SignInCoordinates = %+v, want client cid from the %s binding", got, resolvedEnv)
 	}
 
 	svc = NewService(Deps{Design: design, Bindings: bindings, Markers: endUserAuthMarkers(),
 		WriteTargets: staticWriteTarget{err: noWriteTarget()}})
-	if got := svc.SignInCoordinates(context.Background(), "acme", "proj"); got != (SignInClient{}) {
+	if got := svc.SignInCoordinates(context.Background(), "acme", "proj"); !reflect.DeepEqual(got, SignInClient{}) {
 		t.Fatalf("no write target must read as no client, got %+v", got)
 	}
 }

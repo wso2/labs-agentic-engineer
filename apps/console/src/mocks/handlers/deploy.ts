@@ -64,7 +64,11 @@ const design: ComponentDependencies[] = [
 
 const roles: ProjectRolesView = {
   directoryAvailable: true,
-  signIn: { issuer: "http://localhost:8097", clientId: "acme-expenses-public" },
+  signIn: {
+    issuer: "http://localhost:8097",
+    clientId: "acme-expenses-public",
+    scopes: ["openid", "profile", "email", "group", "ou", "expenses:write", "expenses:approve"],
+  },
   resourceServer: "https://api.acme-expenses.example",
   testUsers: [
     { username: "jane", owned: true, exists: true, supplied: false, roles: ["Employee"], scopes: ["expenses:write"] },

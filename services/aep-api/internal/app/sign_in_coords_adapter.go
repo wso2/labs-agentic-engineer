@@ -35,5 +35,5 @@ func (l *lateSignInCoords) SignInCoordinates(ctx context.Context, orgID, project
 		return identity.SignInCoords{}, nil
 	}
 	c := l.svc.SignInCoordinates(ctx, orgID, projectID)
-	return identity.SignInCoords{ClientID: c.ClientID, Resource: c.Resource, Issuer: c.Issuer}, nil
+	return identity.SignInCoords{ClientID: c.ClientID, Resource: c.Resource, Issuer: c.Issuer, Scopes: c.Scopes}, nil
 }

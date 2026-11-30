@@ -35,7 +35,11 @@ const component = (over: Partial<ColumnComponent>): ColumnComponent => ({
 
 const view: ProjectRolesView = {
   directoryAvailable: true,
-  signIn: { issuer: "https://idp.example", clientId: "acme-public" },
+  signIn: {
+    issuer: "https://idp.example",
+    clientId: "acme-public",
+    scopes: ["openid", "profile", "email", "ae1:acme:expenses:write", "ae1:acme:expenses:approve"],
+  },
   resourceServer: "https://api.acme.example",
   testUsers: [
     { username: "jane", owned: true, exists: true, supplied: false, roles: ["Employee"], scopes: ["expenses:write"] },
@@ -67,16 +71,25 @@ describe("testLogins", () => {
 });
 
 describe("agentLaunch", () => {
-  it("opens the agent in the test app, signed in on the project's identity provider with every test user's grants", () => {
+  it("opens the agent in the test app, signed in on the project's identity provider with the sign-in client's scopes", () => {
     const launch = agentLaunch("acme-expenses", component({}), view);
+    // The scopes are the client's own, under their names on the identity
+    // provider. The test users' scopes are handles of the design, and a handle
+    // is not always that name, so none of them is asked for.
     expect(launch).toMatchObject({
       issuer: "https://idp.example",
       clientId: "acme-public",
       resource: "https://api.acme.example",
       endpoint: "https://expense-agent.example",
-      scopes: ["openid", "profile", "email", "expenses:write", "expenses:approve"],
+      scopes: ["openid", "profile", "email", "ae1:acme:expenses:write", "ae1:acme:expenses:approve"],
     });
+    expect(launch!.scopes).not.toContain("expenses:write");
     expect(tryItAppUrl("http://tryit.example/", launch!)).toMatch(/^http:\/\/tryit\.example\/#\/agent\?project=acme-expenses&component=expense-agent&/);
+  });
+
+  it("asks for enough to sign in when the sign-in client publishes no scopes", () => {
+    const bare: ProjectRolesView = { ...view, signIn: { ...view.signIn!, scopes: [] } };
+    expect(agentLaunch("acme-expenses", component({}), bare)!.scopes).toEqual(["openid", "profile", "email"]);
   });
 
   it("has no launch without a sign-in client or a test user to sign in as", () => {

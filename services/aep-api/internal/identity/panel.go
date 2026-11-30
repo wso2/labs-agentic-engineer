@@ -216,7 +216,7 @@ func (s *PanelService) signIn(ctx context.Context, scope Scope, orgID, projectID
 	if c.ClientID == "" || issuer == "" {
 		return nil
 	}
-	return &SignInInfo{Issuer: issuer, ClientID: c.ClientID}
+	return &SignInInfo{Issuer: issuer, ClientID: c.ClientID, Scopes: c.Scopes}
 }
 
 // PasswordDisclosure is what reveal and rotate answer with. It is the only shape
@@ -241,6 +241,8 @@ type PanelService struct {
 type SignInInfo struct {
 	Issuer   string
 	ClientID string
+	// Scopes are the scopes to ask for, under their names on the IdP.
+	Scopes []string
 }
 
 // SetSignInCoordinates wires the reader of the project's sign-in client.

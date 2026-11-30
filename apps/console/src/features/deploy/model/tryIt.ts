@@ -99,6 +99,9 @@ export interface TryItLaunch {
   endpoint: string;
 }
 
+/** What to ask for when the sign-in client publishes no list: enough to sign in and to show who did. */
+const OIDC_SCOPES = ["openid", "profile", "email"];
+
 /**
  * The test app's launch for an agent, when the project can be signed in to
  * from outside: a sign-in client, the resource server its grants are on, and
@@ -113,14 +116,17 @@ export function agentLaunch(
   // The view's own answer, else any of the project's roles' (they all carry the same one).
   const resource = view?.resourceServer || view?.projectRoles?.find((r) => r.resourceServer)?.resourceServer;
   if (!view?.signIn || !resource || !component.url || logins.length === 0) return null;
+  // An aep-api older than this console sends no list; ask for enough to sign in.
+  const clientScopes: readonly string[] = view.signIn.scopes ?? [];
   return {
     project,
     component: component.name,
     issuer: view.signIn.issuer,
     clientId: view.signIn.clientId,
     resource,
-    // profile and email so the test app can show who is signed in.
-    scopes: ["openid", "profile", "email", ...new Set(logins.flatMap((l) => l.scopes))],
+    // The sign-in client's own list, passed on as it is: a permission scope's
+    // name on the identity provider is not always its handle in the design.
+    scopes: clientScopes.length > 0 ? [...clientScopes] : OIDC_SCOPES,
     endpoint: component.url,
   };
 }

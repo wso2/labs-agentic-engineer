@@ -5991,14 +5991,23 @@ components:
     ProjectSignIn:
       additionalProperties: false
       description: How a client outside a project's own components signs in to it - the issuer to
-        sign in AT and the public OAuth client to sign in AS. Both are public. Absent from a view
-        when the project declares no sign-in resource or its binding has not resolved yet.
+        sign in AT, the public OAuth client to sign in AS and the scopes to ask for. All are
+        public. Absent from a view when the project declares no sign-in resource or its binding
+        has not resolved yet.
       properties:
         issuer:
           type: string
         clientId:
           type: string
-      required: [issuer, clientId]
+        scopes:
+          description: The scopes the client asks for, each under its name on the identity
+            provider - the OIDC scopes and the project's permission scopes. A permission scope's
+            name there can differ from its handle in the design, so a caller passes these on as
+            they are and builds none from a handle.
+          items:
+            type: string
+          type: array
+      required: [issuer, clientId, scopes]
       type: object
     ProjectRolesView:
       additionalProperties: false
