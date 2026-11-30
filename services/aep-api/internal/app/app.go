@@ -1132,6 +1132,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	catalogValuePlane := provisioning.NewMemoryValuePlane()
 	provisioningSvc := provisioning.NewService(provisioning.Deps{
 		TryItCallbackURL:  cfg.TryItCallbackURL,
+		ScopePrefix:       cfg.EnvironmentIDP.ScopePrefix,
 		Issues:            issueService,
 		Execs:             executionRepo,
 		Design:            designComponents{store: artifactStore},
@@ -1162,6 +1163,19 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// come from the bindings of the project's sign-in resources, which
 	// provisioning owns.
 	deploymentService.SetSignInAudience(cfg.EnvironmentIDP.AudienceRule, provisioningSvc)
+	// How the IdP of generated apps names a project's permission scopes. One
+	// value of the install, handed to each part that names or reads a scope:
+	// the sign-in client's scope list (provisioning, above), each operation's
+	// scope on the gateway (the component service, with the trait's shape),
+	// the service's copy (the deployer, on the binding) and the web app's
+	// copy (the runtime config, below). No prefix is the default, a
+	// ThunderID's.
+	deploymentService.SetScopePrefix(cfg.EnvironmentIDP.ScopePrefix)
+	scopePrefixed, ok := componentService.(projects.ScopePrefixSetter)
+	if !ok {
+		return nil, fmt.Errorf("component service does not take the scope prefix (projects.ScopePrefixSetter)")
+	}
+	scopePrefixed.SetScopePrefix(cfg.EnvironmentIDP.ScopePrefix)
 	// The build provisions every platform resource preflight would report, so
 	// it reads "already provisioned or in flight" through the same adapter.
 	buildInputs.SetProvisionStatus(buildProvisionStatus{svc: provisioningSvc})
@@ -1330,6 +1344,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// The platform tester's callback rides the same patch as the SPAs' own
 	// callbacks, and is what lets an agent-only project be signed in to at all.
 	runtimeConfigSvc.SetTryItCallbackURL(cfg.TryItCallbackURL)
+	runtimeConfigSvc.SetScopePrefix(cfg.EnvironmentIDP.ScopePrefix)
 	// The bindings whose outputs drive window._env_ live in the project's write
 	// target, resolved per emission pass.
 	runtimeConfigSvc.SetWriteTargets(writeTargets)

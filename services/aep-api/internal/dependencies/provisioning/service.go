@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/contracts/taskmeta"
 	"github.com/wso2/aep/aep-api/internal/delivery"
 	"github.com/wso2/aep/aep-api/internal/dependencies"
@@ -102,6 +103,9 @@ type Service struct {
 	// the roles gate beside the logins so a reader knows which redirect_uri to
 	// ask for. Empty omits the line.
 	tryItCallbackURL string
+	// scopePrefix is what the IdP of generated apps puts before each
+	// permission scope of a project (see Deps.ScopePrefix).
+	scopePrefix config.ScopePrefix
 }
 
 // OrgPublishMarker persists a provider component's deliberate publish decision.
@@ -168,6 +172,10 @@ type Deps struct {
 	// ProjectNames resolves the project's display name for the end-user-auth
 	// overlay. Nil falls back to the project id.
 	ProjectNames ProjectNamer
+	// ScopePrefix is the install's scope prefix on the IdP of generated apps.
+	// The end-user-auth overlay writes the sign-in client's scope list with
+	// it. The zero value is no prefix, which is an install on a ThunderID.
+	ScopePrefix config.ScopePrefix
 }
 
 // NewService wires the provisioning service from its collaborator set.
@@ -197,6 +205,7 @@ func NewService(d Deps) *Service {
 		securityJSON:      d.SecurityJSON,
 		projectNames:      d.ProjectNames,
 		tryItCallbackURL:  strings.TrimSpace(d.TryItCallbackURL),
+		scopePrefix:       d.ScopePrefix,
 	}
 }
 

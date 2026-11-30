@@ -22,6 +22,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/dependencies"
 	"github.com/wso2/aep/aep-api/internal/platform/securityspec"
 	"github.com/wso2/aep/aep-api/internal/spec"
@@ -403,5 +404,40 @@ func TestProvision_NonEndUserAuthGetsNoResource(t *testing.T) {
 	}
 	if got, set := plat.params["resource"]; set {
 		t.Fatalf("a non-end-user-auth type must not be given a resource indicator, got %v", got)
+	}
+}
+
+// On an IdP that needs unique scope names, the client asks for each handle
+// under its name there, from the install's one rule. The overlay writes no
+// other parameter for it.
+func TestProvision_ScopesCarryTheInstallsScopePrefix(t *testing.T) {
+	plat := &fakePlatProv{}
+	svc := NewService(Deps{
+		WriteTargets: staticWriteTarget{env: testWriteTarget},
+		Issues:       newFakeIssues(nil),
+		Execs:        &fakeExecStore{},
+		Design:       fakeDesign{comps: designWithIDPApp(nil)},
+		Repos:        fakeRepos{},
+		PlatProv:     plat,
+		Markers:      endUserAuthMarkers(),
+		SecurityJSON: &fakeSecurityJSON{raw: securityJSONV2(t)},
+		ProjectNames: fakeProjectNames{display: "Expense Tracker"},
+		ScopePrefix:  config.ScopePrefix("ae1:{project}:"),
+	})
+	if err := svc.Provision(context.Background(), "org", "proj", "idp", nil, nil); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	doc, err := securityspec.Parse(securityJSONV2(t))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if want := securityspec.ClientScopes(doc, "ae1:proj:"); plat.params["scopes"] != want {
+		t.Fatalf("scopes = %v, want %q", plat.params["scopes"], want)
+	}
+	if plat.params["scopes"] == wantScopes {
+		t.Fatal("scopes are the bare handles; the prefix did not reach them")
+	}
+	if got, set := plat.params["scopePrefix"]; set {
+		t.Fatalf("scopePrefix = %v, want no such parameter", got)
 	}
 }

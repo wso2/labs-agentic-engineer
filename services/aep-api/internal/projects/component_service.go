@@ -27,6 +27,7 @@ import (
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
 	"github.com/wso2/aep/aep-api/internal/clients/secretmanagersvc"
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/organization"
 	"github.com/wso2/aep/aep-api/internal/platform/k8sname"
 	"github.com/wso2/aep/aep-api/internal/platform/modelconn"
@@ -220,6 +221,26 @@ type componentService struct {
 	// autoRCADisabled turns the default auto-RCA alert rule off for this
 	// deployment (no SRE handoff configured). Zero value = on.
 	autoRCADisabled bool
+	// scopePrefix is what the IdP of generated apps has before each
+	// permission scope of a project. The zero value is no prefix.
+	scopePrefix config.ScopePrefix
+}
+
+// ScopePrefixSetter is how the composition root hands the component service
+// the install's scope prefix. A port of its own for the reason AutoRCASwitch
+// is one: ComponentService is what the HTTP handlers hold.
+type ScopePrefixSetter interface {
+	SetScopePrefix(prefix config.ScopePrefix)
+}
+
+var _ ScopePrefixSetter = (*componentService)(nil)
+
+// SetScopePrefix sets the prefix EnsureComponent writes each operation's
+// scope with. The operation table is part of the trait's shape, written here
+// before a build. DeploymentService takes the same value for the service's
+// copy, on the binding.
+func (s *componentService) SetScopePrefix(prefix config.ScopePrefix) {
+	s.scopePrefix = prefix
 }
 
 // AutoRCASwitch is how the composition root hands the component service the
@@ -347,9 +368,10 @@ func (s *componentService) EnsureComponent(ctx context.Context, orgName, project
 	// for every environment), so it is written HERE, before the build cuts the
 	// release that freezes the Component's trait list.
 	desired := DesiredDeploymentFor(DeploymentInputs{
-		Component:       *comp,
-		ComponentName:   k8sName,
-		AutoRCADisabled: s.autoRCADisabled,
+		Component:          *comp,
+		ComponentName:      k8sName,
+		ProjectScopePrefix: s.scopePrefix.For(projectName),
+		AutoRCADisabled:    s.autoRCADisabled,
 	})
 	if desired.APIOperationsProblem != "" {
 		slog.WarnContext(ctx, "ensure component: OpenAPI contract not projected onto gateway operations; "+

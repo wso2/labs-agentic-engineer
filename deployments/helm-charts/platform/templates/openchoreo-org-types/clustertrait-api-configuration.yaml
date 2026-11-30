@@ -280,6 +280,21 @@ spec:
                 header — a handler that reads `Authorization` naively then gets
                 a token instead of nothing, which is the failure this default
                 prevents.
+            # What the IdP of generated apps has before each permission scope
+            # of this project, on an install whose IdP needs scope names that
+            # are unique beyond one project (aep-api's
+            # ENVIRONMENT_IDP_SCOPE_PREFIX, with the project's name in it).
+            # aep-api writes each operation's scope with it already, so this
+            # field is not for the policy. It is for the service: the caller's
+            # scopes reach it as the IdP named them, and with the prefix it
+            # reads them as the handles its contract declares (see the
+            # Deployment patch at the bottom of this file).
+            #
+            # Empty is an install with no prefix, a ThunderID's case: nothing
+            # is delivered and the service reads the scopes as they are.
+            scopePrefix:
+              type: string
+              default: ""
 
         # --- backend-jwt policy ---
         # MEASURED 2026-09-15, and the reason the composition below is per
@@ -774,3 +789,22 @@ spec:
           value:
             name: GATEWAY_ASSERTION_HEADER
             value: ${environmentConfigs.backendJwt.header}
+
+    # --- Patch Deployment: name the prefix of the caller's scopes ---
+    # Its own patch, because its gate is its own: the variable is delivered
+    # only for a prefix that is set, so a service can tell "no prefix" from a
+    # prefix it was never told. It does not wait for the certificate above. A
+    # service reads the caller's scopes from the assertion when the gateway
+    # has a keypair and from the forwarded token when it has none, and they
+    # carry the IdP's names in both.
+    - target:
+        group: apps
+        version: v1
+        kind: Deployment
+        where: '${environmentConfigs.jwtAuth.enabled && environmentConfigs.jwtAuth.scopePrefix != ""}'
+      operations:
+        - op: add
+          path: /spec/template/spec/containers/0/env/-
+          value:
+            name: GATEWAY_SCOPE_PREFIX
+            value: ${environmentConfigs.jwtAuth.scopePrefix}

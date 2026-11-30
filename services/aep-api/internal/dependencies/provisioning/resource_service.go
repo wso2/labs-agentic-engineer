@@ -145,7 +145,9 @@ func (s *Service) provisionResource(ctx context.Context, orgID, projectID, env, 
 //     (the Test tab and the validation agent sign in with it), which is why the
 //     name cannot come from a web app.
 //   - `scopes` is the OIDC scopes every access token carries plus every catalog
-//     handle, space-joined. It is a truthful RECORD of what the client is
+//     handle, space-joined. A handle goes in under its name on the IdP
+//     (securityspec.ScopeName): the project's scope prefix first, where the
+//     install has one. It is a truthful RECORD of what the client is
 //     expected to ask for, not a gate: ThunderID 1.0.0 stores the list and
 //     never enforces it, silently dropping an unknown or ungranted scope, so
 //     the write gate is what keeps a stale handle out.
@@ -194,7 +196,7 @@ func (s *Service) overlayThunderParams(ctx context.Context, orgID, projectID, ta
 		return nil, fmt.Errorf("provisioning: parse security.json: %w", err)
 	}
 	merged["displayName"] = s.clientDisplayName(ctx, orgID, projectID, depName)
-	merged["scopes"] = securityspec.ClientScopes(doc)
+	merged["scopes"] = securityspec.ClientScopes(doc, s.scopePrefix.For(projectID))
 	merged["resource"] = identity.ResourceServerIdentifier(orgID, projectID)
 	return merged, nil
 }

@@ -21,6 +21,7 @@ import (
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
 	"github.com/wso2/aep/aep-api/internal/identity"
+	"github.com/wso2/aep/aep-api/internal/platform/securityspec"
 	"github.com/wso2/aep/aep-api/internal/platform/validate"
 	"github.com/wso2/aep/aep-api/internal/spec"
 )
@@ -97,6 +98,12 @@ type APIConfigurationDesired struct {
 	// default (six methods on `/*`) in place: one API-level jwt-auth and no
 	// per-operation scope.
 	Operations []Operation
+	// ProjectScopePrefix is what the IdP of generated apps has before each of
+	// this project's permission scopes (config.ScopePrefix.For), empty for
+	// none. Every scope an operation asks for is written under its name on the
+	// IdP, and the service is told the prefix so that the caller's scopes read
+	// as the handles its contract declares.
+	ProjectScopePrefix string
 	// Assertion is the environment gateway's signed-assertion contract — the
 	// certificate a service verifies against, the issuer it pins and the header
 	// it reads. An unconfigured one turns the whole feature off for this
@@ -152,7 +159,7 @@ func DesiredAPIConfigurationTrait(in APIConfigurationDesired) (traits []openchor
 	// declares no operation at all — every path 404s — while an absent one
 	// takes the trait's `/*` default.
 	if len(in.Operations) > 0 {
-		parameters["operations"] = renderOperations(in.Operations)
+		parameters["operations"] = renderOperations(in.Operations, in.ProjectScopePrefix)
 	}
 	traits = []openchoreo.ComponentTrait{{
 		InstanceName: inst,
@@ -173,27 +180,37 @@ func DesiredAPIConfigurationTrait(in APIConfigurationDesired) (traits []openchor
 	cors := map[string]interface{}{
 		"enabled": true,
 	}
+	jwtAuth := map[string]interface{}{
+		"enabled": true,
+		// jwt-auth v1 takes `issuers` as the NAMES of gateway key
+		// managers, not issuer URLs. Empty means "no per-RestApi
+		// filter; accept a token of any key manager the gateway
+		// has". An API behind end-user sign-in names the one key
+		// manager of the environment's IdP.
+		"issuers": keyManagers,
+		// The accepted `aud` values; a token passes with any one. It
+		// is the DEFAULT for every operation on this API; the trait
+		// falls back to it whenever an operation names no `audiences`
+		// of its own, which is every operation the projection renders
+		// — one component belongs to one project, so per-operation
+		// pinning would be the same list repeated on every row. The
+		// per-operation override exists for a component that must mix
+		// audiences; the projection renders none.
+		"audience": audience,
+	}
+	// The caller's scopes reach the service as the IdP named them. The key is
+	// left out for no prefix and never emitted empty: the trait hands the
+	// service the variable only for a value that is set. It rides this block,
+	// with the rest of what the environment says about a signed-in user's
+	// token, and not the assertion's: a service reads the caller's scopes with
+	// or without one.
+	if in.ProjectScopePrefix != "" {
+		jwtAuth["scopePrefix"] = in.ProjectScopePrefix
+	}
 	configs = map[string]map[string]interface{}{
 		inst: {
-			"cors": cors,
-			"jwtAuth": map[string]interface{}{
-				"enabled": true,
-				// jwt-auth v1 takes `issuers` as the NAMES of gateway key
-				// managers, not issuer URLs. Empty means "no per-RestApi
-				// filter; accept a token of any key manager the gateway
-				// has". An API behind end-user sign-in names the one key
-				// manager of the environment's IdP.
-				"issuers": keyManagers,
-				// The accepted `aud` values; a token passes with any one. It
-				// is the DEFAULT for every operation on this API; the trait
-				// falls back to it whenever an operation names no `audiences`
-				// of its own, which is every operation the projection renders
-				// — one component belongs to one project, so per-operation
-				// pinning would be the same list repeated on every row. The
-				// per-operation override exists for a component that must mix
-				// audiences; nothing projects one today.
-				"audience": audience,
-			},
+			"cors":    cors,
+			"jwtAuth": jwtAuth,
 		},
 	}
 	// The gateway-signed assertion, and with it the verification half the trait
@@ -237,7 +254,10 @@ const (
 // invents does not fail — it vanishes, and the operation is served without the
 // policy it was supposed to carry (api_operations_test.go asserts the rendered
 // keys against the trait yaml for exactly this reason).
-func renderOperations(ops []Operation) []interface{} {
+//
+// A scope is written as the IdP names it (securityspec.ScopeName), because the
+// gateway compares it with the token's own scope as a whole string.
+func renderOperations(ops []Operation, projectScopePrefix string) []interface{} {
 	out := make([]interface{}, 0, len(ops))
 	for _, op := range ops {
 		row := map[string]interface{}{
@@ -261,7 +281,7 @@ func renderOperations(ops []Operation) []interface{} {
 				// default — emitting an empty list would be a second way to
 				// say the same nothing.
 				"scopes": map[string]interface{}{
-					"anyOf": []interface{}{op.Requirement.Scope},
+					"anyOf": []interface{}{securityspec.ScopeName(projectScopePrefix, op.Requirement.Scope)},
 				},
 			})}
 		default:
