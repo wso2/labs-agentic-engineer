@@ -196,8 +196,8 @@ type ExternalResourceConfigKey struct {
 // values live in a single SM-API secret addressed by SecretStorePathField,
 // read per-property by the ExternalSecret.
 const (
-	// SecretStorePathField is the environmentConfig holding the SM-API/OpenBao
-	// KV path where this external resource's secret values live for the
+	// SecretStorePathField is the environmentConfig holding the secret
+	// store key where this external resource's secret values live for the
 	// environment.
 	SecretStorePathField = "secretStorePath"
 	// extResourceConfigMapID / extResourceSecretID are the ResourceType

@@ -495,7 +495,7 @@ obs-status:
 # with `aectl platform update` (helm upgrade --reset-then-reuse-values) — a
 # plain CLI flag skaffold's own v4beta11 HelmRelease schema has no field for
 # (see skaffold.yaml's header), and load-bearing: it keeps every value
-# `aectl platform install` set (Thunder/OpenBao URLs, etc.) while rendering on
+# `aectl platform install` set (IdP URLs, the secret store, etc.) while rendering on
 # the current chart's defaults, so a default the chart gained since the
 # install (aeStudio.webhookRelay.image) applies. Plain --reuse-values would
 # keep the install-time chart's defaults instead.

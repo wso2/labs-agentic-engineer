@@ -152,7 +152,7 @@ func (s *OrgDisconnectService) Disconnect(ctx context.Context, ocOrgID, cause st
 		return err
 	}
 
-	// Phase D — finalize on git-service: status flip + OpenBao GC.
+	// Phase D — the credential row's status flip.
 	if err := s.credSvc.Disconnect(ctx, ocOrgID); err != nil {
 		var nfe *NotFoundError
 		if errors.As(err, &nfe) {
