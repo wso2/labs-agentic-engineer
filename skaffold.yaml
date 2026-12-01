@@ -23,7 +23,7 @@
 # Why no `deploy:` here: this v4beta11 HelmRelease schema has no field for
 # passing `--reset-then-reuse-values` (or any other raw CLI flag) to `helm upgrade` —
 # skaffold's own helm deploy would otherwise reset every value `aectl platform
-# install` set (Thunder/OpenBao URLs, etc.) back to chart defaults on
+# install` set (IdP URLs, the secret store, etc.) back to chart defaults on
 # every redeploy. An upgrade run directly has no
 # such restriction, so that step lives in the Makefile instead.
 #

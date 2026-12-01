@@ -64,11 +64,13 @@ type StoredKeyResolver interface {
 // SecretsClient performs secret operations on a backend.
 // This interface follows the external-secrets SecretsClient pattern.
 // Each provider interprets the SecretLocation according to its storage model:
-//   - OpenBao: constructs KV path from location segments (org/project/env/entity)
+//   - OpenChoreo's Secret API: a SecretReference named from the location, in
+//     the location's control-plane namespace
 //   - Cloud Secret Manager API: uses location fields as labels for secret organization
 type SecretsClient interface {
 	// PushSecret writes a secret to the backend, replacing all existing data.
-	// Returns the secret reference (KV path for OpenBao, secret ID for cloud).
+	// Returns the secret reference (the SecretReference name for OpenChoreo,
+	// the secret ID for cloud).
 	// If the secret already exists, it will be fully replaced.
 	// Metadata is used for ownership tracking (managed-by).
 	//
@@ -83,7 +85,8 @@ type SecretsClient interface {
 
 	// PatchSecret merges data with an existing secret (server-side merge).
 	// Keys in value are added/updated, keys set to null are deleted, omitted keys are preserved.
-	// Returns the secret reference (KV path for OpenBao, secret ID for cloud).
+	// Returns the secret reference (the SecretReference name for OpenChoreo,
+	// the secret ID for cloud).
 	// Returns ErrSecretNotFound if the secret doesn't exist.
 	PatchSecret(ctx context.Context, location SecretLocation, value []byte, metadata *SecretMetadata) (string, error)
 

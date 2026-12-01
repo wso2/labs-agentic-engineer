@@ -75,9 +75,12 @@ Detects the observability plane (looks for the `sre-agent` Deployment, or
 `ai-rca-agent` on older chart versions, in the obs namespace); warns if
 absent, then installs/upgrades (idempotent). It then:
 
-1. Creates the obs-namespace `SecretStore` (OpenBao) + `ExternalSecret`s:
-   `rca-agent-secret`, `opensearch-admin-credentials`, `observer-secret`.
-   All sourced from `secret/data/aep/*` — **no plaintext secret is handled
+1. Creates the obs-namespace `ExternalSecret`s `rca-agent-secret`,
+   `opensearch-admin-credentials` and `observer-secret`, on the
+   `ClusterSecretStore` the platform's secrets are pushed to
+   (`--platform-secret-store`, default: the one the OpenChoreo plane
+   `oc.secret_target_plane` names). All read the platform's store keys
+   (`<platform_secrets.key_prefix>/...`) — **no plaintext secret is handled
    by the command**. Every `ExternalSecret` aectl renders carries a
    per-run `force-sync` annotation, so a re-run's apply always changes the
    spec and ESO syncs immediately rather than waiting out its
@@ -142,21 +145,20 @@ holds; a first install without them leaves the agent at 0 replicas.
 
 ### Prerequisite
 
-`aectl init` must run first. It registers the `openchoreo-rca-agent` Thunder
-confidential client and seeds OpenBao — including the OpenSearch admin
-credentials (`aep/opensearch-username` / `-password`), which must be written
-while the OpenBao root token is still held (init revokes it at the end).
+`aectl platform install` must run first. It registers the
+`openchoreo-rca-agent` Thunder confidential client and writes the platform's
+secrets, the OpenSearch admin credentials (`aep/opensearch-username` /
+`-password`) among them, which the chart's PushSecret pushes to the store.
 
-### Secret model (why it works with no OpenBao role change)
+### Secret model
 
-The platform `SecretStore` sets no `serviceAccountRef`, so ESO authenticates
-to OpenBao as its controller SA (`external-secrets/external-secrets`) — the
-single SA bound to the `eso-reader` role. That SA serves ExternalSecrets in
-*any* namespace, so the obs-namespace `SecretStore` reads `secret/data/aep/*`
-directly. The `aep-secret-reader` policy already covers the `aep/opensearch-*`
-paths. The `sre-agent-aep` and `sre-handoff` Secrets are separate from all
-of this: aectl writes them over the Kubernetes API from its own flags and the
-key it generates, never through ESO.
+The platform's secrets live in OpenChoreo's `ClusterSecretStore` (the one
+the plane `oc.secret_target_plane` names), so an `ExternalSecret` in any
+namespace can read their keys through it: the obs namespace needs no store of
+its own. The `sre-agent-aep` and
+`sre-handoff` Secrets are separate from all of this: aectl writes them over
+the Kubernetes API from its own flags and the key it generates, never
+through ESO.
 
 ## Reaching aep-api's handoff over https
 
@@ -183,7 +185,7 @@ chart's own `cluster-gateway-selfsigned-issuer` (CA-backed off
 |---|---|
 | `AEP_MCP_URL` | `https://<sreAgent.mcpHostname>[:port]/internal/v1/sre-handoff/mcp` (gateway route) |
 | `SSL_CERT_FILE` | `/opt/aep/ca/ca-bundle.crt` (built in-pod, see above) |
-| RCA/observer/opensearch secrets | OpenBao → ESO in the obs namespace |
+| RCA/observer/opensearch secrets | OpenChoreo's store → ESO in the obs namespace |
 | SRE agent's model/key/handoff key | `sre-agent-aep`, written by aectl |
 
 ## Local k3d prerequisite: `/etc/machine-id`

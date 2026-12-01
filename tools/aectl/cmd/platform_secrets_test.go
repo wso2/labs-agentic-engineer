@@ -20,136 +20,91 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/spf13/viper"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/wso2/aep/aectl/internal/platformsecrets"
 )
 
-// fakeKV is a KV v2 store under /v1/secret/data/, with check-and-set: a PUT
-// carrying options.cas=0 is refused when the key exists, as OpenBao does.
-type fakeKV struct {
-	mu   sync.Mutex
-	data map[string]string
-}
-
-func newFakeKV(t *testing.T, seed map[string]string) (*fakeKV, *openBaoSession) {
+// newSourceStore is the source Secret's store on a fake cluster, holding seed.
+func newSourceStore(t *testing.T, seed map[string]string) *platformsecrets.Store {
 	t.Helper()
-	kv := &fakeKV{data: map[string]string{}}
-	for k, v := range seed {
-		kv.data[k] = v
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := strings.TrimPrefix(r.URL.Path, "/v1/secret/data/")
-		kv.mu.Lock()
-		defer kv.mu.Unlock()
-		switch r.Method {
-		case http.MethodGet:
-			v, ok := kv.data[path]
-			if !ok {
-				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`{"errors":[]}`))
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"data": map[string]any{"value": v}}})
-		case http.MethodPut, http.MethodPost:
-			var body struct {
-				Options map[string]any    `json:"options"`
-				Data    map[string]string `json:"data"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			if cas, ok := body.Options["cas"]; ok && cas.(float64) == 0 {
-				if _, exists := kv.data[path]; exists {
-					w.WriteHeader(http.StatusBadRequest)
-					_, _ = w.Write([]byte(`{"errors":["check-and-set parameter did not match the current version"]}`))
-					return
-				}
-			}
-			kv.data[path] = body.Data["value"]
-			_, _ = w.Write([]byte(`{"data":{}}`))
+	s := platformsecrets.New(fake.NewClientset(), platformsecrets.DefaultNamespace)
+	for path, value := range seed {
+		if err := s.Put(context.Background(), path, value); err != nil {
+			t.Fatal(err)
 		}
-	}))
-	t.Cleanup(srv.Close)
-	return kv, &openBaoSession{baseURL: srv.URL, token: "t", stop: func() {}}
+	}
+	return s
 }
 
-func (kv *fakeKV) get(path string) (string, bool) {
-	kv.mu.Lock()
-	defer kv.mu.Unlock()
-	v, ok := kv.data[path]
-	return v, ok
+func get(t *testing.T, s *platformsecrets.Store, path string) string {
+	t.Helper()
+	v, err := s.Get(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
 }
 
-// A re-run install (make dev-env) on an intact store must leave every
-// generated secret as it is: the Postgres volume, Thunder's registered
-// clients and the GitHub hooks on the relay channel all hold the old values.
+// A re-run install (make dev-env) must leave every generated secret as it
+// is: the Postgres volume, Thunder's registered clients and the GitHub hooks
+// on the relay channel all hold the old values.
 func TestWritePlatformSecrets_KeepsExistingGeneratedSecrets(t *testing.T) {
 	existing := map[string]string{
-		"aep/postgres-password":          "pg-old",
-		"aep/opensearch-password":        "os-old",
-		webhookRelaySeedPath:             "relay-old",
-		"aep/idp-clients/aep-api-client": "api-old",
+		"aep/postgres-password":           "pg-old",
+		"aep/opensearch-password":         "os-old",
+		webhookRelaySeedPath:              "relay-old",
+		"aep/idp-clients/aep-api-client":  "api-old",
+		"aep/thunder-admin/client-secret": "admin-old",
 	}
-	kv, s := newFakeKV(t, existing)
-	inputs := []platformInput{{"aep/thunder-admin/client-secret", "admin-secret"}}
-	if _, err := writePlatformSecrets(context.Background(), s, inputs, nil); err != nil {
+	s := newSourceStore(t, existing)
+	inputs := []platformInput{{"aep/thunder-admin/client-secret", "admin-new"}}
+	if _, err := writePlatformSecrets(context.Background(), s, inputs); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range existing {
-		if got, _ := kv.get(path); got != want {
+		if path == "aep/thunder-admin/client-secret" {
+			continue
+		}
+		if get(t, s, path) != want {
 			t.Errorf("%s was rewritten", path)
 		}
 	}
-	// Inputs are written as given.
-	if got, _ := kv.get("aep/thunder-admin/client-secret"); got != "admin-secret" {
-		t.Errorf("thunder admin secret not written")
+	// Inputs are written over what the Secret held.
+	if get(t, s, "aep/thunder-admin/client-secret") != "admin-new" {
+		t.Errorf("thunder admin secret not overwritten")
 	}
 	// Absent generated secrets are seeded.
-	if got, ok := kv.get("aep/idp-clients/bff-git-service"); !ok || got == "" {
+	if get(t, s, "aep/idp-clients/bff-git-service") == "" {
 		t.Errorf("missing generated secret not seeded")
 	}
 }
 
-// After an in-memory OpenBao restart a re-run install puts back the value the
-// cluster still holds, not a new one: nothing that holds the old value breaks.
-func TestWritePlatformSecrets_RestoresFromClusterBeforeGenerating(t *testing.T) {
-	kv, s := newFakeKV(t, nil)
-	recover := func(path string) (string, string, error) {
-		if path == "aep/postgres-password" {
-			return "pg-synced", "wso2-aep/postgres-secrets", nil
-		}
-		return "", "", nil
-	}
-	seeded, err := writePlatformSecrets(context.Background(), s, nil, recover)
+// A first install generates every generated secret and no imported one.
+func TestWritePlatformSecrets_FirstInstall(t *testing.T) {
+	s := newSourceStore(t, nil)
+	seeded, err := writePlatformSecrets(context.Background(), s, nil)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if got, _ := kv.get("aep/postgres-password"); got != "pg-synced" {
-		t.Fatal("postgres password not restored from the cluster Secret")
-	}
-	if _, ok := kv.get("aep/jev-api-key"); ok {
-		t.Error("an imported key with no cluster copy must stay absent")
 	}
 	if len(seeded) != len(generatedPlatformSecrets()) {
 		t.Fatalf("seeded %d of %d", len(seeded), len(generatedPlatformSecrets()))
 	}
-	for _, sd := range seeded {
-		if sd.path == "aep/postgres-password" && sd.from != "wso2-aep/postgres-secrets" {
-			t.Errorf("restored key reported as %q", sd.from)
-		}
-		if sd.path != "aep/postgres-password" && (sd.from != "" || sd.value == "") {
-			t.Errorf("%s: want a generated value", sd.path)
-		}
+	if get(t, s, jevKeyPath) != "" {
+		t.Error("an imported key must never be generated")
 	}
 }
 
@@ -167,20 +122,28 @@ func TestSeedGeneratedSecrets(t *testing.T) {
 	t.Run("raced: another writer's key is kept", func(t *testing.T) {
 		seeded, err := seedGeneratedSecrets(gen, seedStore{
 			exists: func(string) (bool, error) { return false, nil },
-			put:    func(string, string) error { return errSecretExists },
+			put:    func(string, string) error { return platformsecrets.ErrExists },
 		})
 		if err != nil || len(seeded) != 0 {
 			t.Fatalf("seeded=%v err=%v", seeded, err)
 		}
 	})
-	t.Run("cluster read fails: error, no write", func(t *testing.T) {
+	t.Run("read fails: error, no write", func(t *testing.T) {
 		_, err := seedGeneratedSecrets(gen, seedStore{
-			exists:  func(string) (bool, error) { return false, nil },
-			put:     func(string, string) error { t.Error("put after a failed cluster read"); return nil },
-			recover: func(string) (string, string, error) { return "", "", errors.New("forbidden") },
+			exists: func(string) (bool, error) { return false, errors.New("forbidden") },
+			put:    func(string, string) error { t.Error("put after a failed read"); return nil },
 		})
 		if err == nil || !strings.Contains(err.Error(), "aep/x") {
 			t.Fatalf("want an error naming the path, got %v", err)
+		}
+	})
+	t.Run("imported: never written", func(t *testing.T) {
+		seeded, err := seedGeneratedSecrets([]generatedSecret{{path: jevKeyPath}}, seedStore{
+			exists: func(string) (bool, error) { return false, nil },
+			put:    func(p, _ string) error { t.Errorf("put %s", p); return nil },
+		})
+		if err != nil || len(seeded) != 0 {
+			t.Fatalf("seeded=%v err=%v", seeded, err)
 		}
 	})
 	t.Run("write fails: error without the value", func(t *testing.T) {
@@ -225,8 +188,9 @@ func esObject(ns, name, target string, data ...[3]string) unstructured.Unstructu
 type fakeES struct {
 	items   []unstructured.Unstructured
 	patched []string
-	// onPatch lets a test play ESO: it updates the object's status.
-	onPatch func(obj *unstructured.Unstructured)
+	// onPatch lets a test play ESO: it updates the object's status. prev is
+	// ESO's version of the object before the patch.
+	onPatch func(obj *unstructured.Unstructured, prev string)
 }
 
 func (f *fakeES) List(_ context.Context, _, _, ns string) ([]unstructured.Unstructured, error) {
@@ -248,73 +212,104 @@ func (f *fakeES) Get(_ context.Context, _, _, ns, name string) (*unstructured.Un
 	return nil, nil
 }
 
-func (f *fakeES) Patch(_ context.Context, _, _, ns, name string, _ types.PatchType, _ []byte) error {
+// Patch applies the annotations of a merge patch, as forceSync sends.
+func (f *fakeES) Patch(_ context.Context, _, _, ns, name string, _ types.PatchType, data []byte) error {
 	f.patched = append(f.patched, name)
+	var p struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
 	for i := range f.items {
-		if f.items[i].GetNamespace() == ns && f.items[i].GetName() == name && f.onPatch != nil {
-			f.onPatch(&f.items[i])
+		obj := &f.items[i]
+		if obj.GetNamespace() != ns || obj.GetName() != name {
+			continue
+		}
+		prev := esoResourceVersion(obj)
+		annotations := obj.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		maps.Copy(annotations, p.Metadata.Annotations)
+		obj.SetAnnotations(annotations)
+		if f.onPatch != nil {
+			f.onPatch(obj, prev)
 		}
 	}
 	return nil
 }
 
-func secret(ns, name, key, value string) *corev1.Secret {
-	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}, Data: map[string][]byte{key: []byte(value)}}
+func setStatus(obj *unstructured.Unstructured, version, ready string) {
+	_ = unstructured.SetNestedField(obj.Object, time.Now().UTC().Format(time.RFC3339), "status", "refreshTime")
+	_ = unstructured.SetNestedField(obj.Object, version, "status", "syncedResourceVersion")
+	_ = unstructured.SetNestedSlice(obj.Object, []interface{}{map[string]interface{}{"type": "Ready", "status": ready}}, "status", "conditions")
 }
 
-// The platform namespace's Secret wins; a blank or missing one falls through;
-// a path no ExternalSecret maps recovers nothing.
-func TestClusterSecretRecovery(t *testing.T) {
-	es := &fakeES{items: []unstructured.Unstructured{
-		esObject("obs", "observer-secret", "", [3]string{"K", "aep/idp-clients/oc-observer-reader", "value"}),
-		esObject("wso2-aep", "aep-idp-client-secrets", "", [3]string{"OC_OBSERVER_READER_SECRET", "aep/idp-clients/oc-observer-reader", "value"}),
-		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", "aep/postgres-password", "value"}),
-		esObject("wso2-aep", "other", "", [3]string{"X", "aep/multi", "field"}),
-	}}
-	c := fake.NewSimpleClientset(
-		secret("obs", "observer-secret", "K", "obs-copy"),
-		secret("wso2-aep", "aep-idp-client-secrets", "OC_OBSERVER_READER_SECRET", "platform-copy"),
-		secret("wso2-aep", "postgres-secrets", "POSTGRES_PASSWORD", ""),
-		secret("wso2-aep", "other", "X", "never"),
-	)
-	recover, err := clusterSecretRecovery(context.Background(), es, c, "wso2-aep")
+// markSynced is ESO having synced obj as it is now.
+func markSynced(obj *unstructured.Unstructured) { setStatus(obj, esoResourceVersion(obj), "True") }
+
+// The version ESO 2.0.1 recorded for a live PushSecret.
+func TestESOResourceVersion_MatchesESO(t *testing.T) {
+	obj := pushSecretObject("aep-kv")
+	obj.SetGeneration(1)
+	obj.SetAnnotations(map[string]string{
+		"force-sync":                     "1796104384627171000",
+		"meta.helm.sh/release-name":      "aep-platform",
+		"meta.helm.sh/release-namespace": "wso2-aep",
+	})
+	obj.SetLabels(map[string]string{"app.kubernetes.io/managed-by": "Helm", "app.kubernetes.io/part-of": "aep"})
+	if got, want := esoResourceVersion(&obj), "1-b1549a7784cc235e4dc2f93b4992afa1a94a92d35c7e176f38cce9c0"; got != want {
+		t.Fatalf("esoResourceVersion = %s, want %s", got, want)
+	}
+}
+
+// A status of the object before the nudge is not a sync of the nudge.
+func TestForceSync_WaitsForASyncOfTheNudgedObject(t *testing.T) {
+	es := &fakeES{items: []unstructured.Unstructured{pushSecretObject("aep-kv")}}
+	markSynced(&es.items[0])
+	failed, err := forceSync(context.Background(), es, pushSecretAPIVersion, "PushSecret", "aep-kv",
+		[]string{platformPushSecretName}, 50*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, from, _ := recover("aep/idp-clients/oc-observer-reader"); v != "platform-copy" || from != "wso2-aep/aep-idp-client-secrets" {
-		t.Errorf("want the platform namespace's copy, got from %q", from)
-	}
-	if v, _, _ := recover("aep/postgres-password"); v != "" {
-		t.Error("a blank Secret must recover nothing")
-	}
-	if v, _, _ := recover("aep/multi"); v != "" {
-		t.Error("a non-value property must not be read")
-	}
-	if v, _, _ := recover("aep/unmapped"); v != "" {
-		t.Error("an unmapped path must recover nothing")
+	if failed[platformPushSecretName] == "" {
+		t.Fatalf("a status from before the nudge counted as synced: %v", failed)
 	}
 }
 
-func setStatus(obj *unstructured.Unstructured, refreshed time.Time, ready string) {
-	_ = unstructured.SetNestedField(obj.Object, refreshed.UTC().Format(time.RFC3339), "status", "refreshTime")
-	_ = unstructured.SetNestedSlice(obj.Object, []interface{}{map[string]interface{}{"type": "Ready", "status": ready}}, "status", "conditions")
+// A reconcile of the object before the nudge that completes after it changes
+// the status, but is not a sync of the nudge.
+func TestForceSync_AnEarlierReconcileIsNotASyncOfTheNudge(t *testing.T) {
+	es := &fakeES{items: []unstructured.Unstructured{pushSecretObject("aep-kv")}}
+	setStatus(&es.items[0], "0-older", "True")
+	es.onPatch = func(obj *unstructured.Unstructured, prev string) { setStatus(obj, prev, "True") }
+	failed, err := forceSync(context.Background(), es, pushSecretAPIVersion, "PushSecret", "aep-kv",
+		[]string{platformPushSecretName}, 50*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed[platformPushSecretName] == "" {
+		t.Fatalf("an earlier reconcile counted as a sync of the nudge: %v", failed)
+	}
 }
 
 // Only ExternalSecrets that read a platform path are nudged; one that syncs
 // after the nudge is in sync, one that does not is reported by its Secret.
 func TestSyncExternalSecretsNow(t *testing.T) {
-	stale := time.Now().Add(-time.Hour)
 	es := &fakeES{items: []unstructured.Unstructured{
 		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", "aep/postgres-password", "value"}),
 		esObject("wso2-aep", "aep-idp-client-secrets", "", [3]string{"AEP_API_CLIENT_SECRET", "aep/idp-clients/aep-api-client", "value"}),
 		esObject("wso2-aep", "aep-jev", "", [3]string{"K", "aep/jev-api-key", "value"}),
 	}}
 	for i := range es.items {
-		setStatus(&es.items[i], stale, "True")
+		markSynced(&es.items[i])
 	}
-	es.onPatch = func(obj *unstructured.Unstructured) {
+	es.onPatch = func(obj *unstructured.Unstructured, _ string) {
 		if obj.GetName() == "postgres-secrets" {
-			setStatus(obj, time.Now(), "True") // ESO re-read it
+			markSynced(obj) // ESO re-read it
 		}
 	}
 	unsynced, err := syncExternalSecretsNow(context.Background(), es, "wso2-aep",
@@ -336,21 +331,111 @@ func TestSyncExternalSecretsNow(t *testing.T) {
 	}
 }
 
-// An imported key (the Jev key) is restored from the cluster after an OpenBao
-// restart, so it need not be imported again.
-func TestWritePlatformSecrets_RestoresImportedKey(t *testing.T) {
-	kv, s := newFakeKV(t, nil)
-	recover := func(path string) (string, string, error) {
-		if path == "aep/jev-api-key" {
-			return "jev-synced", "wso2-aep/aep-jev", nil
-		}
-		return "", "", nil
+func pushSecretObject(ns string) unstructured.Unstructured {
+	return unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": pushSecretAPIVersion, "kind": "PushSecret",
+		"metadata": map[string]interface{}{"name": platformPushSecretName, "namespace": ns},
+	}}
+}
+
+// The push runs first; once it has pushed, the pull of the platform's
+// ExternalSecrets follows.
+func TestSyncPlatformSecretsNow_PushesThenPulls(t *testing.T) {
+	es := &fakeES{items: []unstructured.Unstructured{
+		pushSecretObject("aep-kv"),
+		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", "aep/postgres-password", "value"}),
+	}}
+	for i := range es.items {
+		markSynced(&es.items[i])
 	}
-	if _, err := writePlatformSecrets(context.Background(), s, nil, recover); err != nil {
+	es.onPatch = func(obj *unstructured.Unstructured, _ string) { markSynced(obj) }
+	unsynced, err := syncPlatformSecretsNow(context.Background(), es, "wso2-aep", "aep-kv",
+		[]string{"aep/postgres-password"}, 50*time.Millisecond)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := kv.get("aep/jev-api-key"); got != "jev-synced" {
-		t.Fatal("Jev key not restored")
+	if len(unsynced) != 0 {
+		t.Fatalf("unsynced = %v", unsynced)
+	}
+	if strings.Join(es.patched, ",") != platformPushSecretName+",postgres-secrets" {
+		t.Errorf("nudged %v, want the PushSecret then the ExternalSecret", es.patched)
+	}
+}
+
+// A push that does not complete leaves every target unsynced, and nothing is
+// pulled: the store still holds the previous values.
+func TestSyncPlatformSecretsNow_FailedPushPullsNothing(t *testing.T) {
+	es := &fakeES{items: []unstructured.Unstructured{
+		pushSecretObject("aep-kv"),
+		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", "aep/postgres-password", "value"}),
+	}}
+	for i := range es.items {
+		markSynced(&es.items[i])
+	}
+	unsynced, err := syncPlatformSecretsNow(context.Background(), es, "wso2-aep", "aep-kv",
+		[]string{"aep/postgres-password"}, 50*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(unsynced[postgresSecretName], "not pushed") {
+		t.Fatalf("unsynced = %v", unsynced)
+	}
+	if slices.Contains(es.patched, "postgres-secrets") {
+		t.Error("an ExternalSecret was pulled after a failed push")
+	}
+}
+
+// A failed push is an error even when no ExternalSecret reads the paths.
+func TestSyncPlatformSecretsNow_FailedPushWithNoTargets(t *testing.T) {
+	es := &fakeES{items: []unstructured.Unstructured{pushSecretObject("aep-kv")}}
+	markSynced(&es.items[0])
+	_, err := syncPlatformSecretsNow(context.Background(), es, "other-ns", "aep-kv",
+		[]string{"aep/postgres-password"}, 50*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "push to the store") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// An update requires every key the chart pushes: a missing generated or input
+// key names the install that writes it, a missing imported one its import.
+func TestRequirePushedSecrets(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("ae_studio.jev.enabled", true)
+	all := map[string]string{}
+	for _, path := range platformSecretPaths() {
+		all[path] = "v"
+	}
+	st := sourceSeedStore(context.Background(), newSourceStore(t, all))
+	if err := requirePushedSecrets(st); err != nil {
+		t.Fatalf("all present: %v", err)
+	}
+
+	without := maps.Clone(all)
+	delete(without, "aep/postgres-password")
+	delete(without, jevKeyPath)
+	err := requirePushedSecrets(sourceSeedStore(context.Background(), newSourceStore(t, without)))
+	if err == nil {
+		t.Fatal("missing keys were not reported")
+	}
+	for _, want := range []string{"aep/postgres-password", "install --reuse-secrets", "secret import --path " + jevKeyPath} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+}
+
+// Jev on needs its imported key; a missing one names the import command.
+func TestRequireImportedSecrets_Jev(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("ae_studio.jev.enabled", true)
+	st := sourceSeedStore(context.Background(), newSourceStore(t, nil))
+	err := requireImportedSecrets(st)
+	if err == nil || !strings.Contains(err.Error(), "secret import --path "+jevKeyPath) {
+		t.Fatalf("err = %v", err)
+	}
+	st = sourceSeedStore(context.Background(), newSourceStore(t, map[string]string{jevKeyPath: "k"}))
+	if err := requireImportedSecrets(st); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -404,5 +489,51 @@ func TestDeploymentsReadingSecret(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "aep-api,temporal-frontend" {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func planeObject(kind, ns, name, store string) unstructured.Unstructured {
+	spec := map[string]interface{}{}
+	if store != "" {
+		spec["secretStoreRef"] = map[string]interface{}{"name": store}
+	}
+	return unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "openchoreo.dev/v1alpha1", "kind": kind,
+		"metadata": map[string]interface{}{"name": name, "namespace": ns},
+		"spec":     spec,
+	}}
+}
+
+// The store is the one the secret target plane names: by default the
+// ClusterDataPlane "default", a DataPlane in the org namespace when
+// configured.
+func TestPlatformSecretStore_FromThePlane(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	es := &fakeES{items: []unstructured.Unstructured{
+		planeObject("ClusterDataPlane", "", "default", "oc-store"),
+		planeObject("DataPlane", "acme", "edge", "edge-store"),
+	}}
+	if got, err := platformSecretStore(context.Background(), es); err != nil || got != "oc-store" {
+		t.Fatalf("default plane: got %q, err %v", got, err)
+	}
+	viper.Set("oc.secret_target_plane.kind", "DataPlane")
+	viper.Set("oc.secret_target_plane.name", "edge")
+	viper.Set("oc.default_org_namespace", "acme")
+	if got, err := platformSecretStore(context.Background(), es); err != nil || got != "edge-store" {
+		t.Fatalf("DataPlane: got %q, err %v", got, err)
+	}
+}
+
+// A plane that is absent or names no store stops before Helm, naming the
+// plane.
+func TestPlatformSecretStore_NoStore(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	es := &fakeES{}
+	if _, err := platformSecretStore(context.Background(), es); err == nil || !strings.Contains(err.Error(), "ClusterDataPlane default not found") {
+		t.Fatalf("absent plane: err = %v", err)
+	}
+	es.items = []unstructured.Unstructured{planeObject("ClusterDataPlane", "", "default", "")}
+	if _, err := platformSecretStore(context.Background(), es); err == nil || !strings.Contains(err.Error(), "names no secret store") {
+		t.Fatalf("plane without store: err = %v", err)
 	}
 }

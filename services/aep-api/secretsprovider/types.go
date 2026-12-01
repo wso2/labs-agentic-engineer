@@ -51,21 +51,8 @@ type SecretInfo struct {
 
 // StoreConfig holds configuration for secret store backends.
 type StoreConfig struct {
-	// Provider is the name of the provider to use (e.g., "openbao", "vault", "aws").
+	// Provider is the name of the provider to use.
 	Provider string `json:"provider"`
-
-	// OpenBao contains OpenBao/Vault-specific configuration.
-	OpenBao *OpenBaoConfig `json:"openbao,omitempty"`
-}
-
-// OpenBaoConfig contains configuration for OpenBao/Vault.
-// Only KV v2 secrets engine is supported.
-type OpenBaoConfig struct {
-	// Server is the OpenBao server address (e.g., "https://openbao.example.com").
-	Server string `json:"server"`
-
-	// Path is the mount path for the KV secrets engine (e.g., "secret").
-	Path string `json:"path"`
 }
 
 // SecretLocation identifies where a secret lives in the KV hierarchy.

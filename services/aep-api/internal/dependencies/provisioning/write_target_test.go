@@ -318,30 +318,32 @@ func signInBinding(clientID string) *openchoreo.ResourceReleaseBinding {
 }
 
 // The strict read behind the `client-id` audience rule: every sign-in client
-// of the project, in the environment asked for, each once and sorted. Two web
-// apps of one project may share one sign-in resource or hold one each, and a
-// signed-in user of either must pass the same API.
+// the given components declare, in the environment asked for, each once and
+// sorted. Two web apps of one project may share one sign-in resource or hold
+// one each, and a signed-in user of either must pass the same API.
 func TestSignInClientIDs_ReturnsEveryClientOfTheEnvironment(t *testing.T) {
 	signIn := func(name string) spec.Dependency {
 		return spec.Dependency{Kind: spec.DependencyKindPlatformResource, Name: name, ResourceType: "idp-app"}
 	}
-	design := fakeDesign{comps: []spec.DesignComponent{
+	components := []spec.DesignComponent{
 		{Name: "web", Dependencies: []spec.Dependency{signIn("user-auth")}},
 		{Name: "api", Dependencies: []spec.Dependency{
 			signIn("user-auth"),
 			{Kind: spec.DependencyKindPlatformResource, Name: "db", ResourceType: "postgres-cnpg"},
 		}},
 		{Name: "admin", Dependencies: []spec.Dependency{signIn("admin-auth")}},
-	}}
+	}
 	bindings := &fakeBindings{byName: map[string]*openchoreo.ResourceReleaseBinding{
 		ocname.ExternalResourceBindingName("proj", "user-auth", resolvedEnv):  signInBinding("  zeta-client "),
 		ocname.ExternalResourceBindingName("proj", "admin-auth", resolvedEnv): signInBinding("alpha-client"),
 		// Another environment's client must not be read.
 		ocname.ExternalResourceBindingName("proj", "user-auth", "staging"): signInBinding("staging-client"),
 	}}
-	svc := NewService(Deps{Design: design, Bindings: bindings, Markers: endUserAuthMarkers()})
+	// The service's own design reader answers with nothing: the read must use
+	// the components it is handed, which is the design the deploy pass holds.
+	svc := NewService(Deps{Design: fakeDesign{err: errors.New("must not be read")}, Bindings: bindings, Markers: endUserAuthMarkers()})
 
-	got, err := svc.SignInClientIDs(context.Background(), "acme", "proj", resolvedEnv)
+	got, err := svc.SignInClientIDs(context.Background(), "acme", "proj", resolvedEnv, components)
 	if err != nil {
 		t.Fatalf("SignInClientIDs: %v", err)
 	}
@@ -350,14 +352,14 @@ func TestSignInClientIDs_ReturnsEveryClientOfTheEnvironment(t *testing.T) {
 	}
 }
 
-// A project with no sign-in resource has no client, and that is not an error:
-// the caller decides what an API behind sign-in with no client means.
+// Components with no sign-in resource have no client, and that is not an
+// error: the caller decides what an API behind sign-in with no client means.
 func TestSignInClientIDs_NoSignInResourceIsNoClient(t *testing.T) {
-	design := fakeDesign{comps: []spec.DesignComponent{{Name: "api", Dependencies: []spec.Dependency{
+	components := []spec.DesignComponent{{Name: "api", Dependencies: []spec.Dependency{
 		{Kind: spec.DependencyKindPlatformResource, Name: "db", ResourceType: "postgres-cnpg"},
-	}}}}
-	svc := NewService(Deps{Design: design, Bindings: &fakeBindings{}, Markers: endUserAuthMarkers()})
-	got, err := svc.SignInClientIDs(context.Background(), "acme", "proj", resolvedEnv)
+	}}}
+	svc := NewService(Deps{Bindings: &fakeBindings{}, Markers: endUserAuthMarkers()})
+	got, err := svc.SignInClientIDs(context.Background(), "acme", "proj", resolvedEnv, components)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("SignInClientIDs = %v, %v; want no client and no error", got, err)
 	}
@@ -366,40 +368,36 @@ func TestSignInClientIDs_NoSignInResourceIsNoClient(t *testing.T) {
 // Unlike SignInCoordinates, every step that cannot answer is an error: an id
 // left out of an API's accepted audiences is a signed-in user refused.
 func TestSignInClientIDs_IsStrict(t *testing.T) {
-	design := fakeDesign{comps: []spec.DesignComponent{{Name: "api", Dependencies: []spec.Dependency{
+	components := []spec.DesignComponent{{Name: "api", Dependencies: []spec.Dependency{
 		{Kind: spec.DependencyKindPlatformResource, Name: "user-auth", ResourceType: "idp-app"},
-	}}}}
+	}}}
 	name := ocname.ExternalResourceBindingName("proj", "user-auth", resolvedEnv)
 	for label, tc := range map[string]struct {
 		deps Deps
 		want string
 	}{
-		"the design is unreadable": {
-			Deps{Design: fakeDesign{err: errors.New("git: 503")}, Bindings: &fakeBindings{}, Markers: endUserAuthMarkers()},
-			"read the design",
-		},
 		"the marker catalog is unreadable": {
-			Deps{Design: design, Bindings: &fakeBindings{}, Markers: &fakeMarkers{err: errors.New("openchoreo: 503")}},
+			Deps{Bindings: &fakeBindings{}, Markers: &fakeMarkers{err: errors.New("openchoreo: 503")}},
 			"read the resource type markers",
 		},
 		"the binding does not exist": {
-			Deps{Design: design, Bindings: &fakeBindings{}, Markers: endUserAuthMarkers()},
+			Deps{Bindings: &fakeBindings{}, Markers: endUserAuthMarkers()},
 			"has not resolved yet",
 		},
 		"the binding has no status": {
-			Deps{Design: design, Markers: endUserAuthMarkers(), Bindings: &fakeBindings{
+			Deps{Markers: endUserAuthMarkers(), Bindings: &fakeBindings{
 				byName: map[string]*openchoreo.ResourceReleaseBinding{name: {}}}},
 			"has not resolved yet",
 		},
 		"the binding publishes no client id": {
-			Deps{Design: design, Markers: endUserAuthMarkers(), Bindings: &fakeBindings{
+			Deps{Markers: endUserAuthMarkers(), Bindings: &fakeBindings{
 				byName: map[string]*openchoreo.ResourceReleaseBinding{name: signInBinding("")}}},
 			"publishes no client_id",
 		},
 		"nothing is wired": {Deps{}, "not wired"},
 	} {
 		t.Run(label, func(t *testing.T) {
-			got, err := NewService(tc.deps).SignInClientIDs(context.Background(), "acme", "proj", resolvedEnv)
+			got, err := NewService(tc.deps).SignInClientIDs(context.Background(), "acme", "proj", resolvedEnv, components)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want one saying %q", err, tc.want)
 			}

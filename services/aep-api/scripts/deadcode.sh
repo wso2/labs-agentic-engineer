@@ -33,7 +33,7 @@
 #      consumed by tests. Identified by dir name or the *_fortest.go suffix.
 #   2. Functions carrying a `//deadcode:keep <reason>` marker in their doc
 #      comment: intentional test seams that let tests drive live code, and
-#      infrastructure retained but not yet wired (e.g. the OpenBao backend).
+#      infrastructure retained but not yet wired.
 #
 # Usage:
 #   scripts/deadcode.sh report   # human audit — prints findings, always exit 0

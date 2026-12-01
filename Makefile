@@ -236,13 +236,8 @@ workflow-skill:
 # An SRE-only profile that saves the most memory:
 #   WITH_AGENT_MANAGER=0 make dev-env
 #
-# `platform install` otherwise prompts interactively for two secrets — set as
-# env vars here so it doesn't:
-#   ANTHROPIC_API_KEY               platform.go treats an EMPTY value the same
-#                                    as unset (still prompts, then refuses) —
-#                                    "none" is a non-empty placeholder, not a
-#                                    real key. No platform fallback reads it;
-#                                    orgs connect their own in Settings.
+# `platform install` otherwise prompts interactively for a secret — set as an
+# env var here so it doesn't:
 #   AEP_THUNDER_ADMIN_CLIENT_SECRET the secret for ae-install-client, the same
 #                                    client WITH_SKAFFOLD_CLIENT=1 bootstraps
 #                                    above (skaffold/defaults.yaml's
@@ -380,8 +375,7 @@ dev-env-asgardeo:
 			./tools/aectl/aectl-skaffold platform secret import --path aep/idp-clients/$$f --value-file "$(AE_ASGARDEO_SECRETS_DIR)/$$f" || exit 1; \
 		done; \
 	fi
-	ANTHROPIC_API_KEY=none \
-		./tools/aectl/aectl-skaffold platform install --addons=all --platform-version=latest --platform-chart=deployments/helm-charts/platform --image-tag=dev-local \
+	./tools/aectl/aectl-skaffold platform install --addons=all --platform-version=latest --platform-chart=deployments/helm-charts/platform --image-tag=dev-local \
 		--ae-studio-image-design-agent="$(call ae_studio_ref,ae-design-agent)" \
 		--ae-studio-image-collab="$(call ae_studio_ref,ae-collab)" \
 		--ae-studio-image-studio-tools="$(call ae_studio_ref,ae-studio-tools)" \
@@ -400,7 +394,7 @@ dev-env-thunder:
 	$(MAKE) dev-images
 	$(MAKE) ae-studio-refs-check
 	./tools/aectl/aectl-skaffold platform config import --config $(AECTL_CONFIG)
-	ANTHROPIC_API_KEY=none AEP_THUNDER_ADMIN_CLIENT_SECRET=ae-install-client-secret \
+	AEP_THUNDER_ADMIN_CLIENT_SECRET=ae-install-client-secret \
 		./tools/aectl/aectl-skaffold platform install --addons=all --platform-version=latest --platform-chart=deployments/helm-charts/platform --image-tag=dev-local \
 		--ae-studio-image-design-agent="$(call ae_studio_ref,ae-design-agent)" \
 		--ae-studio-image-collab="$(call ae_studio_ref,ae-collab)" \
@@ -501,7 +495,7 @@ obs-status:
 # with `aectl platform update` (helm upgrade --reset-then-reuse-values) — a
 # plain CLI flag skaffold's own v4beta11 HelmRelease schema has no field for
 # (see skaffold.yaml's header), and load-bearing: it keeps every value
-# `aectl platform install` set (Thunder/OpenBao URLs, etc.) while rendering on
+# `aectl platform install` set (IdP URLs, the secret store, etc.) while rendering on
 # the current chart's defaults, so a default the chart gained since the
 # install (aeStudio.webhookRelay.image) applies. Plain --reuse-values would
 # keep the install-time chart's defaults instead.

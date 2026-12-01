@@ -3,7 +3,9 @@
 **Status:** Accepted · 2026-10-06 · decision 3 amended for two secrets by
 [ADR-0054](ADR-0054-the-platform-idp-is-a-setup-choice.md) (decision 4):
 aep-api is given the publisher and AE Studio client secrets as settings and
-writes them into the org's references
+writes them into the org's references · decision 2 amended by
+[ADR-0055](ADR-0055-a-secrets-source-is-a-kubernetes-secret-pushed-to-the-vault.md):
+every write goes through OpenChoreo's Secret API, never straight to OpenBao
 **Related:** [CONTEXT.md](../../CONTEXT.md) **Org secret** ·
 [ADR-0045](ADR-0045-design-work-runs-in-the-organizations-ae-studio.md) (the
 pod that reads them) ·
