@@ -801,7 +801,7 @@ func TestPanel_UnboundEnvironmentDegradesTheRead(t *testing.T) {
 		withOwnedUser("support-bot", "Support Agent", "Aep1!old").
 		withRef("acme", "helpdesk", "support-bot", "Support Agent")
 	targets := newFakeTargets(newFakeDirectory())
-	targets.err = errors.New(`environment "default" of "acme" has no Thunder binding`)
+	targets.err = errors.New(`environment "default" of "acme" has no IdP binding`)
 
 	handlers, err := identityhttpapi.New(identity.Deps{
 		Panel: identity.NewPanelService(targets, store),

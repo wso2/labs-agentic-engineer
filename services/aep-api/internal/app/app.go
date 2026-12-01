@@ -1486,7 +1486,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	autoRCA.SetAutoRCAEnabled(autoRCAEnabled)
 	// How a protected service verifies that a request reached it through the
 	// gateway. Read off the Environment's annotations — the same projection the
-	// Thunder binding arrives on, and the only one this process can see from
+	// IdP binding arrives on, and the only one this process can see from
 	// outside the cluster.
 	deploymentService.SetGatewayAssertions(environmentClient)
 	// Whose tokens an API behind end-user sign-in accepts: the gateway's key
