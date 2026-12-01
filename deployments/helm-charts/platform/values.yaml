@@ -290,14 +290,18 @@ idp:
   orgHandle: "default"
   orgNamespace: "default"
 
-openbao:
-  # Address of OpenChoreo's built-in OpenBao service.
-  addr: "http://openbao.openbao.svc.cluster.local:8200"
-
 platformSecrets:
   # Namespace of aectl's source Secret (aep-platform-secrets), which the
   # PushSecret pushes to the store. aectl creates it; Helm does not own it.
   namespace: aep-kv
+  # The ClusterSecretStore the platform's secrets are pushed to and read from.
+  # Required: aectl passes the one its OpenChoreo plane names
+  # (spec.secretStoreRef). The store must accept "/" in key names and a
+  # property on a push, as OpenChoreo's Secret API needs too.
+  secretStore: ""
+  # The root of the platform's keys in that store: a key is
+  # <keyPrefix>/<path without aep/>, e.g. aep/postgres-password.
+  keyPrefix: aep
 
 aectl:
   openchoreoClient:

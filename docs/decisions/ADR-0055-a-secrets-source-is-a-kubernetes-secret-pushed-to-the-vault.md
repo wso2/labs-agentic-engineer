@@ -6,7 +6,8 @@
 **Detail:** `services/aep-api/internal/clients/openchoreo` (the secrets
 provider over OpenChoreo's Secret API), `tools/aectl/internal/platformsecrets`
 (the platform's source Secret), the platform chart's
-`templates/external-secrets/push-secret.yaml`, `tools/aectl/AGENTS.md` and
+`templates/external-secrets/` (`push-secret.yaml`, `_helpers.tpl`),
+`tools/aectl/AGENTS.md` and
 `deployments/README.md` ("Local OpenBao restart recovery")
 
 ## Context
@@ -30,13 +31,24 @@ as its source, and an ESO PushSecret copies it to the vault.**
    in ADR-0047 decision 2; the rest of that decision holds.
 2. **The platform's own secrets are one Secret that aectl writes.**
    `aep-platform-secrets` in `aep-kv` (`platform_secrets.namespace`) holds one
-   key per vault path: the path without `aep/`, `/` as `.`. aectl creates the
+   key per path: the path without `aep/`, `/` as `.`. aectl creates the
    namespace; Helm owns neither, so uninstalling the chart keeps them.
-3. **The chart pushes it.** One PushSecret (`updatePolicy: Replace`,
-   `deletionPolicy: None`) copies each key to its path in the
-   `aep-platform` ClusterSecretStore. The ExternalSecrets that pods read are
-   unchanged.
-4. **Write once is aectl's.** A generated secret is created only when its key
+3. **The chart pushes it to OpenChoreo's store.** One PushSecret
+   (`updatePolicy: Replace`, `deletionPolicy: None`) copies each key to the
+   ClusterSecretStore that the OpenChoreo plane `oc.secret_target_plane`
+   names (`spec.secretStoreRef`), the same store OpenChoreo's Secret API
+   writes the org secrets to. The chart creates no store: aectl reads the
+   name from the plane and passes it as `platformSecrets.secretStore`, and
+   the chart does not render without it. The ExternalSecrets that pods read
+   use the same store.
+4. **Store keys follow OpenChoreo's convention.** A key is
+   `<platformSecrets.keyPrefix>/<path without aep/>` (prefix `aep` by
+   default), read and written as property `value`. Only the prefix is
+   configurable, as OpenChoreo's `secretManagement.remoteKeyPrefix` is. Every
+   key is lowercase letters, digits and `-`, with `/` between segments; the
+   chart refuses to render one that is not, and a test renders every config
+   and checks that the chart and aectl derive the same keys.
+5. **Write once is aectl's.** A generated secret is created only when its key
    is absent; an input is overwritten; an imported one is only checked. aectl
    stops before Helm when a key the chart pushes is missing.
 
@@ -52,8 +64,13 @@ as its source, and an ESO PushSecret copies it to the vault.**
 - Losing `aep-platform-secrets` loses the only copy aectl keeps. A new
   install then generates new values, which rotates them behind the Postgres
   volume, Thunder and GitHub.
-- The chart's store, and the vault behind it, can change without a change to
-  aep-api or aectl.
+- The vault behind the store is OpenChoreo's choice. Replacing it, or
+  renaming the store, needs no change to aep-api, aectl or the chart.
+- AE runs on the stores OpenChoreo's Secret API runs on: the store must
+  accept `/` in key names and a `property` on a push. In ESO 2.0.1 that is
+  Vault, OpenBao, AWS Secrets Manager and Akeyless. It is not GCP Secret
+  Manager or the Kubernetes provider (no `/` in a name), Azure Key Vault
+  (reads `/` as an object type) or AWS Parameter Store (ignores `property`).
 
 ## Alternatives considered
 
@@ -71,3 +88,12 @@ as its source, and an ESO PushSecret copies it to the vault.**
   aectl would read a value the pods do not use.
 - **One Secret and one PushSecret per path.** Rejected: about twenty of each
   for no gain once aectl checks every pushed key before Helm.
+- **The chart's own ClusterSecretStore.** Rejected: it repeated OpenChoreo's
+  store with the vault's address, auth role and service account in the chart,
+  so AE still knew the vault.
+- **A default store name in the chart, or Helm's `lookup`.** Rejected: a
+  default is a guess when OpenChoreo names its store differently, and
+  `lookup` returns nothing under `helm template` and dry runs.
+- **Flat keys that every provider accepts** (no `/`). Rejected: OpenChoreo's
+  own keys use `/`, so AE would be stricter than the platform it runs on for
+  no store it could then add.

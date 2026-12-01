@@ -42,8 +42,11 @@ var secretImportCmd = &cobra.Command{
 	Long: `Writes a single secret value into the aep-platform-secrets Secret
 (namespace platform_secrets.namespace, default aep-kv), under the key of its
 path: the path without "aep/", with "/" as ".". The chart's PushSecret pushes
-it to the store at <path>, property "value", where the platform's
-ExternalSecrets read it.
+it to the secret store of the OpenChoreo plane oc.secret_target_plane, at
+<platform_secrets.key_prefix>/<path without aep/> (default aep/<...>),
+property "value", where the platform's ExternalSecrets read it.
+
+A path is lowercase letters, digits and "-", with "/" between segments.
 
 When the platform is installed, the command pushes and pulls the secret now
 instead of waiting for ESO's hourly refresh.

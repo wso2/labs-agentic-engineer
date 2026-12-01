@@ -13,7 +13,7 @@ go build -o aectl .  # build CLI
 | Package | Purpose |
 |---------|---------|
 | `cmd/` | Cobra commands for the CLI (`platform`, `config`, `secret`, `sre`, `uninstall`) |
-| `internal/platformsecrets/` | The source Secret of the platform's secrets (`aep-platform-secrets`): one key per store path, create-only and overwrite writes |
+| `internal/platformsecrets/` | The source Secret of the platform's secrets (`aep-platform-secrets`): one key per path, create-only and overwrite writes; the store key of a path (`StoreKey`) and the path rule |
 | `internal/thunder/` | Thunder admin client (OAuth app registration over HTTP), port-forward |
 | `internal/asgardeo/` | Client of the Application Management API of an Asgardeo organization, for `platform.idp.clients: asgardeo`: creates AE's applications, lists the wrong settings of an application that exists, checks a secret by a token request, regenerates a secret |
 | `internal/kubernetes/` | k8s client helpers (Job runner, port-forward) |
@@ -126,15 +126,28 @@ aectl does not talk to the store
 - **Source.** aectl writes the platform's secrets into one Secret,
   `aep-platform-secrets`, in the namespace `platform_secrets.namespace`
   (default `aep-kv`, passed as the chart value `platformSecrets.namespace`)
-  (`internal/platformsecrets`). Each key is a store path without `aep/`,
-  with `/` as `.`. aectl creates the namespace. Helm owns neither.
+  (`internal/platformsecrets`). Each key is the path without `aep/`, with
+  `/` as `.`. aectl creates the namespace. Helm owns neither.
+- **Store.** The store is the ClusterSecretStore that the OpenChoreo plane
+  `oc.secret_target_plane` names (`spec.secretStoreRef`).
+  `platformSecretStore` (`cmd/platform_secrets.go`) reads it before Helm in
+  `platform install`, `platform update` and `sre install`, and aectl passes
+  it as `platformSecrets.secretStore`. The chart creates no store and does
+  not render without one. A missing plane or store stops the command.
+- **Store keys.** A store key is
+  `<platform_secrets.key_prefix>/<path without aep/>` (default prefix
+  `aep`): `platformsecrets.StoreKey` in aectl, `aep.storeKey`
+  (`templates/external-secrets/_helpers.tpl`) in the chart. A path and a
+  prefix are lowercase letters, digits and `-`, with `/` between segments.
+  `platform update --set` cannot change `platformSecrets.namespace`,
+  `keyPrefix` or `secretStore`.
 - **Push and pull.** The chart's PushSecret `aep-platform-secrets`
   (`templates/external-secrets/push-secret.yaml`) pushes each key to its
-  path in the `aep-platform` ClusterSecretStore. The chart's ExternalSecrets
-  pull the paths into the Secrets that pods read. `platformSecretPaths`
-  (`cmd/platform_secrets.go`) gives the same paths for each config.
-  `TestPlatformSecretPaths_MatchTheChartsPushSecret` renders the chart and
-  compares the two.
+  store key, property `value`. The chart's ExternalSecrets, and the SRE
+  ExternalSecrets that aectl applies, pull the store keys into the Secrets
+  that pods read. `platformSecretPaths` (`cmd/platform_secrets.go`) gives
+  the same paths for each config. `TestPlatformSecrets_ChartAndAectlAgree`
+  renders the chart for each config and compares the two.
 - **Install.** `platform install` overwrites its inputs:
   `aep/opensearch-username`, and with `platform.idp.clients: thunder` also
   `aep/thunder-admin/client-{id,secret}`. It writes each generated secret

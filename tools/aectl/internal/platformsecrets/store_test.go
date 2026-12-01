@@ -42,11 +42,35 @@ func TestKey(t *testing.T) {
 	}
 }
 
+func TestStoreKey(t *testing.T) {
+	for _, c := range []struct{ prefix, path, want string }{
+		{"aep", "aep/postgres-password", "aep/postgres-password"},
+		{"org/ae/", "aep/idp-clients/org-studio", "org/ae/idp-clients/org-studio"},
+	} {
+		if got := StoreKey(c.prefix, c.path); got != c.want {
+			t.Errorf("StoreKey(%q, %q) = %q, want %q", c.prefix, c.path, got, c.want)
+		}
+	}
+}
+
+func TestValidateKeyPrefix(t *testing.T) {
+	for _, ok := range []string{"aep", "org/ae", "org/ae/"} {
+		if err := ValidateKeyPrefix(ok); err != nil {
+			t.Errorf("ValidateKeyPrefix(%q): %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "Aep", "a_b", "a.b", "/aep", "a//b"} {
+		if err := ValidateKeyPrefix(bad); err == nil {
+			t.Errorf("ValidateKeyPrefix(%q) accepted", bad)
+		}
+	}
+}
+
 func TestValidatePath(t *testing.T) {
 	if err := ValidatePath("aep/idp-clients/org-studio"); err != nil {
 		t.Errorf("valid path refused: %v", err)
 	}
-	for _, bad := range []string{"secret/aep/x", "aep/has space", "aep/", "aep/a.b"} {
+	for _, bad := range []string{"secret/aep/x", "aep/has space", "aep/", "aep/a.b", "aep/Upper", "aep/a_b", "aep/a//b"} {
 		if err := ValidatePath(bad); err == nil {
 			t.Errorf("ValidatePath(%q) accepted", bad)
 		}
