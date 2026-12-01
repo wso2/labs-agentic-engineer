@@ -25,9 +25,12 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 
 	k8s "github.com/wso2/aep/aectl/internal/kubernetes"
+	"github.com/wso2/aep/aectl/internal/platformsecrets"
 	"github.com/wso2/aep/aectl/internal/ui"
 )
 
@@ -61,8 +64,13 @@ func init() {
 }
 
 func runSreUninstall(cmd *cobra.Command, args []string) error {
-	if sreUninstallObsNamespace == platformSecretsNamespace() {
-		return fmt.Errorf("namespace %s holds the platform's secrets (platform_secrets.namespace); refusing to delete it", sreUninstallObsNamespace)
+	ctx := context.Background()
+	client, err := k8s.NewClient(kubeconfig)
+	if err != nil {
+		return fmt.Errorf("connect to cluster: %w", err)
+	}
+	if err := refuseNamespaceWithPlatformSecrets(ctx, client, sreUninstallObsNamespace); err != nil {
+		return err
 	}
 	if !sreUninstallYes {
 		ui.Warn(fmt.Sprintf("This will permanently remove the SRE observability plane from namespace %q.", sreUninstallObsNamespace))
@@ -76,11 +84,6 @@ func runSreUninstall(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	ctx := context.Background()
-	client, err := k8s.NewClient(kubeconfig)
-	if err != nil {
-		return fmt.Errorf("connect to cluster: %w", err)
-	}
 	applier, err := k8s.NewApplier(kubeconfig)
 	if err != nil {
 		return fmt.Errorf("build applier: %w", err)
@@ -138,4 +141,19 @@ func runSreUninstall(cmd *cobra.Command, args []string) error {
 	}
 	ui.Detail("The AEP platform, its secrets, and the ESO controller are untouched.")
 	return nil
+}
+
+// refuseNamespaceWithPlatformSecrets refuses to delete a namespace that holds
+// the platform's source Secret, whatever the config names, and one it cannot
+// check.
+func refuseNamespaceWithPlatformSecrets(ctx context.Context, client kubernetes.Interface, namespace string) error {
+	_, err := client.CoreV1().Secrets(namespace).Get(ctx, platformsecrets.SecretName, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("check namespace %s for the platform's secrets: %w", namespace, err)
+	default:
+		return fmt.Errorf("namespace %s holds the platform's secrets (Secret %s); refusing to delete it", namespace, platformsecrets.SecretName)
+	}
 }

@@ -555,17 +555,39 @@ func TestHelmUpgradeArgs_UserSetOverridesAEStudio(t *testing.T) {
 	}
 }
 
-// The chart's PushSecret must read the namespace aectl writes to: a --set of
-// another namespace is refused, a matching one is kept.
-func TestHelmUpgradeArgs_PlatformSecretsNamespaceSet(t *testing.T) {
+// The chart's PushSecret must read the namespace aectl writes to, and the
+// relay must be on exactly when aectl writes its seed: a --set of another
+// value is refused, in any assignment of the argument; a matching one is kept.
+func TestHelmUpgradeArgs_PinnedValueSet(t *testing.T) {
 	setValidUpdateConfig(t)
-	updateHelmSets = []string{"platformSecrets.namespace=custom-kv"}
-	if _, err := helmUpgradeArgs(updateConfigFromFlags()); err == nil || !strings.Contains(err.Error(), "platform_secrets.namespace") {
-		t.Fatalf("conflicting namespace: err = %v", err)
+	for set, configKey := range map[string]string{
+		"platformSecrets.namespace=custom-kv":                            "platform_secrets.namespace",
+		"aeStudio.jev.enabled=false,platformSecrets.namespace=custom-kv": "platform_secrets.namespace",
+		"aeStudio.webhookRelay.enabled=true":                             "ae_studio.webhook_relay.enabled",
+	} {
+		updateHelmSets = []string{set}
+		if _, err := helmUpgradeArgs(updateConfigFromFlags()); err == nil || !strings.Contains(err.Error(), configKey) {
+			t.Errorf("--set %s: err = %v", set, err)
+		}
 	}
-	updateHelmSets = []string{"platformSecrets.namespace=" + platformSecretsNamespace()}
+	updateHelmSets = []string{"platformSecrets.namespace=" + platformSecretsNamespace() + ",aeStudio.webhookRelay.enabled=false"}
 	if _, err := helmUpgradeArgs(updateConfigFromFlags()); err != nil {
-		t.Fatalf("matching namespace refused: %v", err)
+		t.Fatalf("matching values refused: %v", err)
+	}
+}
+
+// An update may not move the PushSecret off the namespace the installed
+// release reads; a release without the value has no PushSecret to move.
+func TestCheckInstalledPlatformSecretsNamespace(t *testing.T) {
+	if err := checkInstalledPlatformSecretsNamespace([]byte(`{"platformSecrets":{"namespace":"aep-kv"}}`), "other-kv"); err == nil ||
+		!strings.Contains(err.Error(), "aep-kv") || !strings.Contains(err.Error(), "other-kv") {
+		t.Fatalf("mismatch: err = %v", err)
+	}
+	if err := checkInstalledPlatformSecretsNamespace([]byte(`{"platformSecrets":{"namespace":"aep-kv"}}`), "aep-kv"); err != nil {
+		t.Fatalf("match: %v", err)
+	}
+	if err := checkInstalledPlatformSecretsNamespace([]byte(`{"idp":{}}`), "aep-kv"); err != nil {
+		t.Fatalf("release without the value: %v", err)
 	}
 }
 

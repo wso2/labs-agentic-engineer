@@ -18,6 +18,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha3"
 	"errors"
 	"fmt"
 	"maps"
@@ -335,33 +336,23 @@ const externalSecretSyncTimeout = 90 * time.Second
 // forceSync annotates each named ESO object so ESO reconciles it now, and
 // waits until each is Ready with a sync of the annotated object. It returns
 // the ones that did not (name -> reason).
-//
-// ESO records the synced object's generation and a hash of its annotations
-// in status.syncedResourceVersion, so a version other than the one read
-// before the nudge is a sync after it.
 func forceSync(ctx context.Context, es externalSecretLister, apiVersion, kind, namespace string, names []string, timeout time.Duration) (map[string]string, error) {
 	patch := fmt.Sprintf(`{"metadata":{"annotations":{"force-sync":%q}}}`, strconv.FormatInt(time.Now().UnixNano(), 10))
 	failed := map[string]string{}
-	pending := map[string]string{} // name -> syncedResourceVersion before the nudge
+	pending := map[string]bool{}
 	for _, name := range names {
-		obj, err := es.Get(ctx, apiVersion, kind, namespace, name)
-		if err != nil || obj == nil {
-			failed[name] = fmt.Sprintf("could not read %s %s/%s: %v", kind, namespace, name, err)
-			continue
-		}
-		before, _, _ := unstructured.NestedString(obj.Object, "status", "syncedResourceVersion")
 		if err := es.Patch(ctx, apiVersion, kind, namespace, name, types.MergePatchType, []byte(patch)); err != nil {
 			failed[name] = fmt.Sprintf("could not nudge %s %s/%s: %v", kind, namespace, name, err)
 			continue
 		}
-		pending[name] = before
+		pending[name] = true
 	}
 
 	deadline := time.Now().Add(timeout)
 	for len(pending) > 0 {
-		for name, before := range pending {
+		for name := range pending {
 			obj, err := es.Get(ctx, apiVersion, kind, namespace, name)
-			if err == nil && obj != nil && syncedAfter(obj, before) {
+			if err == nil && obj != nil && syncedAsIs(obj) {
 				delete(pending, name)
 			}
 		}
@@ -451,11 +442,12 @@ func syncPlatformSecretsNow(ctx context.Context, es externalSecretLister, platfo
 	return unsynced, nil
 }
 
-// syncedAfter reports an ESO object Ready with a synced version other than
-// before.
-func syncedAfter(es *unstructured.Unstructured, before string) bool {
+// syncedAsIs reports an ESO object Ready with a sync of its current metadata:
+// status.syncedResourceVersion is the version ESO computes for the object it
+// synced.
+func syncedAsIs(es *unstructured.Unstructured) bool {
 	synced, _, _ := unstructured.NestedString(es.Object, "status", "syncedResourceVersion")
-	if synced == "" || synced == before {
+	if synced != esoResourceVersion(es) {
 		return false
 	}
 	conds, _, _ := unstructured.NestedSlice(es.Object, "status", "conditions")
@@ -466,6 +458,18 @@ func syncedAfter(es *unstructured.Unstructured, before string) bool {
 		}
 	}
 	return false
+}
+
+// esoResourceVersion is ESO's GetResourceVersion (ESO 2.0.1,
+// pkg/controllers/util): the generation and a SHA3-224 of the labels and
+// annotations as fmt prints them.
+func esoResourceVersion(obj *unstructured.Unstructured) string {
+	type meta struct {
+		annotations map[string]string
+		labels      map[string]string
+	}
+	h := sha3.Sum224(fmt.Appendf(nil, "%+v", meta{obj.GetAnnotations(), obj.GetLabels()}))
+	return fmt.Sprintf("%d-%x", obj.GetGeneration(), h)
 }
 
 // syncPlatformExternalSecrets is syncPlatformSecretsNow of every platform

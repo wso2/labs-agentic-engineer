@@ -872,7 +872,7 @@ Never put a value on a command line (no `echo`, no literal value).
 
    Each key's source:
 
-   | Vault path | Secret (namespace `wso2-aep`) | Key |
+   | Store path | Secret (namespace `wso2-aep`) | Key |
    |---|---|---|
    | `aep/thunder-admin/client-id`, `.../client-secret` | `aep-thunder-admin-creds` | `client-id`, `client-secret` |
    | `aep/postgres-password` | `postgres-secrets` | `POSTGRES_PASSWORD` |
@@ -880,6 +880,7 @@ Never put a value on a command line (no `echo`, no literal value).
    | `aep/webhook-relay-seed` | `aep-webhook-relay` | `AE_STUDIO_WEBHOOK_RELAY_SEED` |
    | `aep/jev-api-key` (only with `aeStudio.jev.enabled`) | `aep-jev` | `AE_STUDIO_JEV_API_KEY` |
    | `aep/idp-clients/org-publisher`, `.../org-studio` | `aep-org-client-secrets` | `PLATFORM_IDP_ORG_PUBLISHER_SECRET`, `PLATFORM_IDP_ORG_STUDIO_SECRET`: the secrets of the org's two pre-created clients. `aectl` generates them where it creates the clients (`idp.clients: thunder` or `asgardeo`); with `idp.clients: imported` the IdP's admin imports them |
+   | `aep/idp-clients/aectl-openchoreo` | `aep-aectl-client-secrets` | `AECTL_OPENCHOREO_CLIENT_SECRET` |
 
    With `idp.clients: imported` the client secrets are the IdP admin's: import
    them again from the files `deployments/scripts/ae-asgardeo-apps.sh` wrote.
@@ -890,11 +891,16 @@ Never put a value on a command line (no `echo`, no literal value).
    `aep/task-signing-key` or `aep/webhook-secret`: nothing reads them any
    more, even if a Secret still holds an old copy.
 2. **Verify** each imported key by length (or sha256) against the Secret it
-   came from. The imported copy's length:
+   came from. The imported copy's length, in the namespace
+   `platform_secrets.namespace` names (default `aep-kv`), for
+   `aep/idp-clients/aep-api-client`:
 
    ```bash
-   kubectl get secret aep-platform-secrets -n aep-kv -o jsonpath='{.data.<path without aep/, "/" as ".">}' | base64 -d | wc -c
+   kubectl get secret aep-platform-secrets -n aep-kv -o jsonpath='{.data.idp-clients\.aep-api-client}' | base64 -d | wc -c
    ```
+
+   The key is the path without `aep/`, with `/` as `.`; JSONPath needs each
+   `.` escaped as `\.`.
 3. **Install.** Run `aectl platform install --reuse-secrets`. It keeps every
    key it finds and generates only the ones still missing. A plain
    `aectl platform install` (or `make dev-env`) writes its inputs again:

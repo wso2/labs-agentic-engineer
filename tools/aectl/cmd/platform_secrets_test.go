@@ -18,7 +18,9 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -186,8 +188,9 @@ func esObject(ns, name, target string, data ...[3]string) unstructured.Unstructu
 type fakeES struct {
 	items   []unstructured.Unstructured
 	patched []string
-	// onPatch lets a test play ESO: it updates the object's status.
-	onPatch func(obj *unstructured.Unstructured)
+	// onPatch lets a test play ESO: it updates the object's status. prev is
+	// ESO's version of the object before the patch.
+	onPatch func(obj *unstructured.Unstructured, prev string)
 }
 
 func (f *fakeES) List(_ context.Context, _, _, ns string) ([]unstructured.Unstructured, error) {
@@ -209,20 +212,35 @@ func (f *fakeES) Get(_ context.Context, _, _, ns, name string) (*unstructured.Un
 	return nil, nil
 }
 
-func (f *fakeES) Patch(_ context.Context, _, _, ns, name string, _ types.PatchType, _ []byte) error {
+// Patch applies the annotations of a merge patch, as forceSync sends.
+func (f *fakeES) Patch(_ context.Context, _, _, ns, name string, _ types.PatchType, data []byte) error {
 	f.patched = append(f.patched, name)
+	var p struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
 	for i := range f.items {
-		if f.items[i].GetNamespace() == ns && f.items[i].GetName() == name && f.onPatch != nil {
-			f.onPatch(&f.items[i])
+		obj := &f.items[i]
+		if obj.GetNamespace() != ns || obj.GetName() != name {
+			continue
+		}
+		prev := esoResourceVersion(obj)
+		annotations := obj.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		maps.Copy(annotations, p.Metadata.Annotations)
+		obj.SetAnnotations(annotations)
+		if f.onPatch != nil {
+			f.onPatch(obj, prev)
 		}
 	}
 	return nil
 }
-
-const (
-	stale  = "1-before"
-	synced = "1-after" // ESO's version once it has synced the nudged object
-)
 
 func setStatus(obj *unstructured.Unstructured, version, ready string) {
 	_ = unstructured.SetNestedField(obj.Object, time.Now().UTC().Format(time.RFC3339), "status", "refreshTime")
@@ -230,11 +248,28 @@ func setStatus(obj *unstructured.Unstructured, version, ready string) {
 	_ = unstructured.SetNestedSlice(obj.Object, []interface{}{map[string]interface{}{"type": "Ready", "status": ready}}, "status", "conditions")
 }
 
-// A Ready status refreshed in the same second as the nudge, but of the
-// object before it, is not a sync of the nudge.
+// markSynced is ESO having synced obj as it is now.
+func markSynced(obj *unstructured.Unstructured) { setStatus(obj, esoResourceVersion(obj), "True") }
+
+// The version ESO 2.0.1 recorded for a live PushSecret.
+func TestESOResourceVersion_MatchesESO(t *testing.T) {
+	obj := pushSecretObject("aep-kv")
+	obj.SetGeneration(1)
+	obj.SetAnnotations(map[string]string{
+		"force-sync":                     "1796104384627171000",
+		"meta.helm.sh/release-name":      "aep-platform",
+		"meta.helm.sh/release-namespace": "wso2-aep",
+	})
+	obj.SetLabels(map[string]string{"app.kubernetes.io/managed-by": "Helm", "app.kubernetes.io/part-of": "aep"})
+	if got, want := esoResourceVersion(&obj), "1-b1549a7784cc235e4dc2f93b4992afa1a94a92d35c7e176f38cce9c0"; got != want {
+		t.Fatalf("esoResourceVersion = %s, want %s", got, want)
+	}
+}
+
+// A status of the object before the nudge is not a sync of the nudge.
 func TestForceSync_WaitsForASyncOfTheNudgedObject(t *testing.T) {
 	es := &fakeES{items: []unstructured.Unstructured{pushSecretObject("aep-kv")}}
-	setStatus(&es.items[0], stale, "True")
+	markSynced(&es.items[0])
 	failed, err := forceSync(context.Background(), es, pushSecretAPIVersion, "PushSecret", "aep-kv",
 		[]string{platformPushSecretName}, 50*time.Millisecond)
 	if err != nil {
@@ -242,6 +277,22 @@ func TestForceSync_WaitsForASyncOfTheNudgedObject(t *testing.T) {
 	}
 	if failed[platformPushSecretName] == "" {
 		t.Fatalf("a status from before the nudge counted as synced: %v", failed)
+	}
+}
+
+// A reconcile of the object before the nudge that completes after it changes
+// the status, but is not a sync of the nudge.
+func TestForceSync_AnEarlierReconcileIsNotASyncOfTheNudge(t *testing.T) {
+	es := &fakeES{items: []unstructured.Unstructured{pushSecretObject("aep-kv")}}
+	setStatus(&es.items[0], "0-older", "True")
+	es.onPatch = func(obj *unstructured.Unstructured, prev string) { setStatus(obj, prev, "True") }
+	failed, err := forceSync(context.Background(), es, pushSecretAPIVersion, "PushSecret", "aep-kv",
+		[]string{platformPushSecretName}, 50*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed[platformPushSecretName] == "" {
+		t.Fatalf("an earlier reconcile counted as a sync of the nudge: %v", failed)
 	}
 }
 
@@ -254,11 +305,11 @@ func TestSyncExternalSecretsNow(t *testing.T) {
 		esObject("wso2-aep", "aep-jev", "", [3]string{"K", "aep/jev-api-key", "value"}),
 	}}
 	for i := range es.items {
-		setStatus(&es.items[i], stale, "True")
+		markSynced(&es.items[i])
 	}
-	es.onPatch = func(obj *unstructured.Unstructured) {
+	es.onPatch = func(obj *unstructured.Unstructured, _ string) {
 		if obj.GetName() == "postgres-secrets" {
-			setStatus(obj, synced, "True") // ESO re-read it
+			markSynced(obj) // ESO re-read it
 		}
 	}
 	unsynced, err := syncExternalSecretsNow(context.Background(), es, "wso2-aep",
@@ -295,9 +346,9 @@ func TestSyncPlatformSecretsNow_PushesThenPulls(t *testing.T) {
 		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", "aep/postgres-password", "value"}),
 	}}
 	for i := range es.items {
-		setStatus(&es.items[i], stale, "True")
+		markSynced(&es.items[i])
 	}
-	es.onPatch = func(obj *unstructured.Unstructured) { setStatus(obj, synced, "True") }
+	es.onPatch = func(obj *unstructured.Unstructured, _ string) { markSynced(obj) }
 	unsynced, err := syncPlatformSecretsNow(context.Background(), es, "wso2-aep", "aep-kv",
 		[]string{"aep/postgres-password"}, 50*time.Millisecond)
 	if err != nil {
@@ -319,7 +370,7 @@ func TestSyncPlatformSecretsNow_FailedPushPullsNothing(t *testing.T) {
 		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", "aep/postgres-password", "value"}),
 	}}
 	for i := range es.items {
-		setStatus(&es.items[i], stale, "True")
+		markSynced(&es.items[i])
 	}
 	unsynced, err := syncPlatformSecretsNow(context.Background(), es, "wso2-aep", "aep-kv",
 		[]string{"aep/postgres-password"}, 50*time.Millisecond)
@@ -337,7 +388,7 @@ func TestSyncPlatformSecretsNow_FailedPushPullsNothing(t *testing.T) {
 // A failed push is an error even when no ExternalSecret reads the paths.
 func TestSyncPlatformSecretsNow_FailedPushWithNoTargets(t *testing.T) {
 	es := &fakeES{items: []unstructured.Unstructured{pushSecretObject("aep-kv")}}
-	setStatus(&es.items[0], stale, "True")
+	markSynced(&es.items[0])
 	_, err := syncPlatformSecretsNow(context.Background(), es, "other-ns", "aep-kv",
 		[]string{"aep/postgres-password"}, 50*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "push to the store") {

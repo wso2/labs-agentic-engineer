@@ -19,8 +19,10 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -216,12 +218,55 @@ func helmUpgradeArgs(cfg platformUpdateConfig) ([]string, error) {
 
 	// Arbitrary --set overrides.
 	for _, s := range cfg.HelmSets {
-		if ns, ok := strings.CutPrefix(s, "platformSecrets.namespace="); ok && ns != platformSecretsNamespace() {
-			return nil, fmt.Errorf("--set %s: aectl writes the platform's secrets to %s; set platform_secrets.namespace in the aectl config instead", s, platformSecretsNamespace())
+		if err := checkPinnedHelmValues(s); err != nil {
+			return nil, err
 		}
 		helmArgs = append(helmArgs, "--set", s)
 	}
 	return helmArgs, nil
+}
+
+// pinnedHelmValues are the chart values aectl acts on itself (chart key ->
+// aectl config key and value): it writes the source Secret in that
+// namespace, and the relay seed only when the relay is on.
+func pinnedHelmValues() map[string][2]string {
+	return map[string][2]string{
+		"platformSecrets.namespace":     {"platform_secrets.namespace", platformSecretsNamespace()},
+		"aeStudio.webhookRelay.enabled": {"ae_studio.webhook_relay.enabled", strconv.FormatBool(webhookRelayEnabled())},
+	}
+}
+
+// checkPinnedHelmValues refuses a --set argument with an assignment of a
+// pinned value that differs from aectl's.
+func checkPinnedHelmValues(set string) error {
+	pinned := pinnedHelmValues()
+	for _, assignment := range strings.Split(set, ",") {
+		key, value, ok := strings.Cut(assignment, "=")
+		p, isPinned := pinned[strings.TrimSpace(key)]
+		if ok && isPinned && value != p[1] {
+			return fmt.Errorf("--set %s: aectl uses %s=%s; set %s in the aectl config instead", set, key, p[1], p[0])
+		}
+	}
+	return nil
+}
+
+// checkInstalledPlatformSecretsNamespace refuses an update that would move the
+// PushSecret away from the namespace the installed release reads the source
+// Secret from. values is `helm get values --all -o json` of the release; a
+// release without the value predates the PushSecret, so nothing moves.
+func checkInstalledPlatformSecretsNamespace(values []byte, configured string) error {
+	var v struct {
+		PlatformSecrets struct {
+			Namespace string `json:"namespace"`
+		} `json:"platformSecrets"`
+	}
+	if err := json.Unmarshal(values, &v); err != nil {
+		return fmt.Errorf("read the release's values: %w", err)
+	}
+	if installed := v.PlatformSecrets.Namespace; installed != "" && installed != configured {
+		return fmt.Errorf("the installed platform reads its secrets from namespace %s, but platform_secrets.namespace is %s; set it back to %s", installed, configured, installed)
+	}
+	return nil
 }
 
 // platformUpdate runs `helm upgrade` on the AEP platform release per cfg. It
@@ -251,6 +296,13 @@ func platformUpdate(ctx context.Context, cfg platformUpdateConfig) error {
 
 	helmArgs, err := helmUpgradeArgs(cfg)
 	if err != nil {
+		return err
+	}
+	values, err := exec.CommandContext(ctx, "helm", "get", "values", cfg.Release, "-n", cfg.Namespace, "--all", "-o", "json").Output()
+	if err != nil {
+		return fmt.Errorf("helm get values %s: %w", cfg.Release, err)
+	}
+	if err := checkInstalledPlatformSecretsNamespace(values, platformSecretsNamespace()); err != nil {
 		return err
 	}
 
