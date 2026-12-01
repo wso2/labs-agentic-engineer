@@ -824,7 +824,7 @@ The sources:
 
 - the platform's own secrets: the Secret `aep-platform-secrets` in `aep-kv`
   (`platform_secrets.namespace`), pushed by the chart's PushSecret of the same
-  name;
+  name to the store OpenChoreo's plane names (`oc.secret_target_plane`);
 - the org secrets and each environment's Thunder binding credential
   (`thunder-binding-<org>-<env>`): OpenChoreo's Secrets in
   `openchoreo-kv-<ns>`, pushed by OpenChoreo's PushSecrets.
@@ -973,7 +973,8 @@ bao_do() { printf '%s' "${OPENBAO_ROOT_TOKEN:-root}" \
 | Orphaned vault references (below). | `bao_do kv metadata delete secret/user-app-secrets/<vault-org-ns>/<ref>` | SRE request |
 
 Delete the ExternalSecret before its Secret, or ESO recreates the Secret. The
-`aep-eso-openbao-token` RBAC objects are unrelated and stay.
+`aep-eso-openbao-token` RBAC objects are unrelated; the current chart no
+longer renders them, or its own `aep-platform` store (it uses OpenChoreo's).
 
 ### Orphaned vault references
 

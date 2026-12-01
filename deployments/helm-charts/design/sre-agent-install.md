@@ -76,9 +76,11 @@ Detects the observability plane (looks for the `sre-agent` Deployment, or
 absent, then installs/upgrades (idempotent). It then:
 
 1. Creates the obs-namespace `ExternalSecret`s `rca-agent-secret`,
-   `opensearch-admin-credentials` and `observer-secret`, on the platform
-   chart's `ClusterSecretStore` (`--platform-secret-store`, default
-   `aep-platform`). All read `aep/*` paths — **no plaintext secret is handled
+   `opensearch-admin-credentials` and `observer-secret`, on the
+   `ClusterSecretStore` the platform's secrets are pushed to
+   (`--platform-secret-store`, default: the one the OpenChoreo plane
+   `oc.secret_target_plane` names). All read the platform's store keys
+   (`<platform_secrets.key_prefix>/...`) — **no plaintext secret is handled
    by the command**. Every `ExternalSecret` aectl renders carries a
    per-run `force-sync` annotation, so a re-run's apply always changes the
    spec and ESO syncs immediately rather than waiting out its
@@ -150,9 +152,10 @@ secrets, the OpenSearch admin credentials (`aep/opensearch-username` /
 
 ### Secret model
 
-The platform chart's `aep-platform` store is a `ClusterSecretStore`, so an
-`ExternalSecret` in any namespace can read the `aep/*` paths through it: the
-obs namespace needs no store of its own. The `sre-agent-aep` and
+The platform's secrets live in OpenChoreo's `ClusterSecretStore` (the one
+the plane `oc.secret_target_plane` names), so an `ExternalSecret` in any
+namespace can read their keys through it: the obs namespace needs no store of
+its own. The `sre-agent-aep` and
 `sre-handoff` Secrets are separate from all of this: aectl writes them over
 the Kubernetes API from its own flags and the key it generates, never
 through ESO.
@@ -182,7 +185,7 @@ chart's own `cluster-gateway-selfsigned-issuer` (CA-backed off
 |---|---|
 | `AEP_MCP_URL` | `https://<sreAgent.mcpHostname>[:port]/internal/v1/sre-handoff/mcp` (gateway route) |
 | `SSL_CERT_FILE` | `/opt/aep/ca/ca-bundle.crt` (built in-pod, see above) |
-| RCA/observer/opensearch secrets | `aep-platform` store → ESO in the obs namespace |
+| RCA/observer/opensearch secrets | OpenChoreo's store → ESO in the obs namespace |
 | SRE agent's model/key/handoff key | `sre-agent-aep`, written by aectl |
 
 ## Local k3d prerequisite: `/etc/machine-id`

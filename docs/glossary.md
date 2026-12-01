@@ -103,7 +103,8 @@ HashiCorp Vault fork. The local/OSS secret store behind OpenChoreo's planes
 (their `ClusterSecretStore`). Neither aep-api nor aectl talks to it: aep-api
 stores secrets through OpenChoreo, and aectl writes the platform's own
 secrets into a Kubernetes Secret (`aep-platform-secrets`) that the platform
-chart's PushSecret pushes to the store. Cloud overlay may use a different
+chart's PushSecret pushes to that same store, whose name aectl reads from the
+plane. Cloud overlay may use a different
 backend via SM-API.
 
 ### `effective-key` — retired
