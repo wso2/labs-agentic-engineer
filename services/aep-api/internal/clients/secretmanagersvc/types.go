@@ -39,9 +39,6 @@ type SecretInfo = secretsprovider.SecretInfo
 // StoreConfig holds configuration for secret store backends.
 type StoreConfig = secretsprovider.StoreConfig
 
-// OpenBaoConfig contains configuration for OpenBao/Vault.
-type OpenBaoConfig = secretsprovider.OpenBaoConfig
-
 // SecretLocation identifies where a secret lives in the KV hierarchy.
 type SecretLocation = secretsprovider.SecretLocation
 

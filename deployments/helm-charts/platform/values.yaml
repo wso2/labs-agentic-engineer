@@ -106,7 +106,7 @@ aeStudio:
   # The platform's one Jev (TypeSafe) key, with which aep-api classifies the
   # Issues agent's reports (bug, feature, improvement) for every org; the key
   # never reaches an org's AE Studio pod. Off: the agent asks the user the kind.
-  # On: aep-api reads OpenBao aep/jev-api-key (ESO Secret aep-jev). Import it with
+  # On: aep-api reads aep/jev-api-key from the store (ESO Secret aep-jev). Import it with
   #   ./tools/aectl/aectl-skaffold platform secret import --path aep/jev-api-key --value-file <file>
   # url: the endpoint, "" = Jev's default.
   jev:

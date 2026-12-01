@@ -1067,11 +1067,10 @@ func (c *client) updateApp(ctx context.Context, token, internalID string, app De
 		// redirect URI must not keep an address a sign-out may return to.
 		cfg[postLogoutRedirectURIsKey] = OriginsOf(app.RedirectURIs)
 	} else if app.ClientSecret != "" {
-		// Enforce the desired secret so Thunder's stored value always matches
-		// the one provisioned in OpenBao → K8s Secret. Without this, a prior
-		// bootstrap (a thunder-resources/ document's literal clientSecret) may
-		// have set a different hardcoded secret, causing 401s for services
-		// reading the OpenBao-provisioned value.
+		// Enforce the desired secret, from the app's secretRef, so Thunder's
+		// stored value matches the one its clients read. An earlier bootstrap
+		// (a thunder-resources/ document's literal clientSecret) may have set
+		// another.
 		cfg["clientSecret"] = app.ClientSecret
 	}
 	cfg["token"] = tokenClaimConfig(app.ValidityPeriod)

@@ -435,7 +435,7 @@ func TestApply_AVaultRefusalIsA502AndOneValueFreeLogLine(t *testing.T) {
 	defer slog.SetDefault(prev)
 
 	f := newSaveFixture(t)
-	f.vault.createErr = fmt.Errorf("openbao: 403 permission denied for %s", saveKey1)
+	f.vault.createErr = fmt.Errorf("store: 403 permission denied for %s", saveKey1)
 	err := f.save(connectPatch(saveKey1))
 	wantStoreRefusal(t, err, "llm")
 

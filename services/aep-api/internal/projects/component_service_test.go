@@ -240,7 +240,7 @@ func TestComponentService_TriggerBuild_StagerFailureAborts(t *testing.T) {
 		return &sourcecontrol.GitRepository{RepoSlug: "owner-repo"}, nil
 	}}
 	stager := &stubBuildStager{StageBuildSecretFunc: func(context.Context, string, string, string) (string, error) {
-		return "", errors.New("openbao unreachable")
+		return "", errors.New("store unreachable")
 	}}
 	svc := NewComponentService(oc, nil, repo, stager, nil, nil)
 	_, err := svc.TriggerBuild(context.Background(), "acme", "web", "svc")

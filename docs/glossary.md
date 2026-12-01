@@ -278,7 +278,7 @@ other key is rejected with 401.
 
 - `lab-aep/` — this repo. Platform code.
 - `agent-manager/` — OSS open-core AM (the reference "right way"). Source of
-  the `secretmanagersvc` interfaces + the `openbao` provider to port.
+  the `secretmanagersvc` interfaces.
 - `agent-platform/` — Enterprise AM superset deployed on WSO2 Cloud. Source
   of the `secret-manager-api` provider (private overlay artifact).
 - `wso2cloud/` — wso2cloud platform code. `backend/core/internal/ou/` is the
@@ -323,7 +323,7 @@ The org-namespaced OpenChoreo `ResourceType` (ADR-0009). Domain terms live in
 External resource**, **consumption instructions**.
 
 A Registered External's values are org-held (org-catalog vault path); a Project
-External's values are per-project. Secret bytes never leave SM-API/OpenBao.
+External's values are per-project. Secret bytes never leave the secret store.
 After aep-api restart the ResourceType still marks Registered (ADR-0021). The
 design agent discovers rows via MCP `list_external_resources`.
 
