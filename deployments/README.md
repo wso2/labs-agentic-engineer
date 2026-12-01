@@ -224,8 +224,10 @@ its Deployment belongs to OpenChoreo.
 the `aeStudio.*` values aectl derives from its config (gateway host, IdP
 issuer/JWKS/token URLs, console origins, egress). An install made before AE
 Studio existed therefore picks them up on its next `make dev-update` or
-`aectl platform update`; no existing secret is read or regenerated (the one
-secret it may write, create-only, is the relay seed below). `aectl platform
+`aectl platform update`; no existing secret is regenerated (the one secret it
+may write, create-only, is the relay seed below). Before the upgrade it checks
+that every key the chart pushes is in `aep-platform-secrets`, and stops with
+the command that writes each missing one. `aectl platform
 install` on an existing install gets them too: it keeps every generated
 secret and writes again only its inputs, `aep/opensearch-username` and the
 Thunder admin credentials (`--reuse-secrets` asks for none and writes no
@@ -808,10 +810,12 @@ k3d cluster delete openchoreo       # destroy cluster (loses all OC state)
 
 ## Local OpenBao restart recovery
 
-The local OpenBao (OpenChoreo's dev-mode instance) is in-memory: a pod restart
-or a `colima`/cluster reset empties it. Every secret it held has its source in
-a Kubernetes Secret that survives, and a PushSecret pushes each one back every
-hour:
+The local OpenBao (OpenChoreo's dev-mode instance) is in-memory: a pod restart,
+or a `colima` or cluster stop and start, empties it. Those keep the cluster's
+Kubernetes Secrets, and every secret OpenBao held has its source in one of
+them, which a PushSecret pushes back every hour. A deleted or recreated
+cluster loses the sources too; these steps do not cover it, so install again.
+The sources:
 
 - the platform's own secrets: the Secret `aep-platform-secrets` in `aep-kv`
   (`platform_secrets.namespace`), pushed by the chart's PushSecret of the same
@@ -869,6 +873,11 @@ Never put a value on a command line (no `echo`, no literal value).
    aectl platform secret import --path <path> --value-file "$f"
    rm "$f"
    ```
+
+   Until every key the chart pushes is back, each import writes its key and
+   does not push, and it lists the keys still missing. That is expected: the
+   install in step 3 writes the generated keys still missing, and the push
+   then completes.
 
    Each key's source:
 

@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/wso2/aep/aectl/internal/config"
 	"github.com/wso2/aep/aectl/internal/ui"
 )
@@ -228,11 +229,12 @@ func helmUpgradeArgs(cfg platformUpdateConfig) ([]string, error) {
 
 // pinnedHelmValues are the chart values aectl acts on itself (chart key ->
 // aectl config key and value): it writes the source Secret in that
-// namespace, and the relay seed only when the relay is on.
+// namespace, and selects the relay seed and the Jev key only when they are on.
 func pinnedHelmValues() map[string][2]string {
 	return map[string][2]string{
 		"platformSecrets.namespace":     {"platform_secrets.namespace", platformSecretsNamespace()},
 		"aeStudio.webhookRelay.enabled": {"ae_studio.webhook_relay.enabled", strconv.FormatBool(webhookRelayEnabled())},
+		"aeStudio.jev.enabled":          {"ae_studio.jev.enabled", strconv.FormatBool(viper.GetBool("ae_studio.jev.enabled"))},
 	}
 }
 
@@ -310,6 +312,13 @@ func platformUpdate(ctx context.Context, cfg platformUpdateConfig) error {
 	// seed on their first reconcile.
 	if err := ensureWebhookRelaySeed(ctx); err != nil {
 		return fmt.Errorf("webhook relay seed: %w", err)
+	}
+	s, err := openPlatformSecrets()
+	if err != nil {
+		return err
+	}
+	if err := requirePushedSecrets(sourceSeedStore(ctx, s)); err != nil {
+		return err
 	}
 
 	ui.Step(fmt.Sprintf("Upgrading platform chart %q", cfg.Release))

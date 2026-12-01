@@ -103,13 +103,13 @@ func runSecretImport(cmd *cobra.Command, args []string) error {
 		ui.Warn(fmt.Sprintf("The chart does not push %s with this config: no platform pod reads it", secretImportPath))
 		return nil
 	}
-	return syncImportedSecret(ctx, secretImportPath)
+	return syncImportedSecret(ctx, s, secretImportPath)
 }
 
 // syncImportedSecret pushes and pulls path now when the chart's PushSecret
 // exists. Before the platform is installed there is none: the install pushes
 // the secret.
-func syncImportedSecret(ctx context.Context, path string) error {
+func syncImportedSecret(ctx context.Context, s *platformsecrets.Store, path string) error {
 	a, err := k8s.NewApplier(kubeconfig)
 	if err != nil {
 		return fmt.Errorf("connect to cluster: %w", err)
@@ -120,6 +120,14 @@ func syncImportedSecret(ctx context.Context, path string) error {
 	}
 	if !ok {
 		ui.Detail("The platform is not installed yet: its install pushes the secret")
+		return nil
+	}
+	missing, err := missingPushedPaths(sourceSeedStore(ctx, s))
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		ui.Detail(fmt.Sprintf("Not pushed yet: the push completes once the source Secret holds every key the chart pushes. Still missing: %s", strings.Join(missing, ", ")))
 		return nil
 	}
 	unsynced, err := syncPlatformSecretsNow(ctx, a, secretImportNamespace, platformSecretsNamespace(), []string{path}, externalSecretSyncTimeout)

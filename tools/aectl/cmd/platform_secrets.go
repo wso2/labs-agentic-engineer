@@ -127,6 +127,41 @@ func requireImportedSecrets(st seedStore) error {
 	return errors.New(b.String())
 }
 
+// requirePushedSecrets checks that each path the chart pushes for the current
+// config is in the source Secret, for a command that writes none of them. A
+// missing one is an error naming what writes it: an install for a generated
+// or input secret, an import for an imported one.
+func requirePushedSecrets(st seedStore) error {
+	missing, err := missingPushedPaths(st)
+	if err != nil {
+		return err
+	}
+	imported := importedSecretPaths()
+	missing = slices.DeleteFunc(missing, func(path string) bool { return slices.Contains(imported, path) })
+	var errMissing error
+	if len(missing) > 0 {
+		errMissing = fmt.Errorf("%d secret(s) the chart pushes are not in the platform's secrets: %s. Run aectl platform install --reuse-secrets, which writes them", len(missing), strings.Join(missing, ", "))
+	}
+	return errors.Join(errMissing, requireImportedSecrets(st))
+}
+
+// missingPushedPaths returns the paths the chart pushes for the current
+// config that the source Secret lacks. While one is missing, ESO does not
+// complete the push.
+func missingPushedPaths(st seedStore) ([]string, error) {
+	var missing []string
+	for _, path := range platformSecretPaths() {
+		ok, err := st.exists(path)
+		if err != nil {
+			return nil, fmt.Errorf("check secret %s: %w", path, err)
+		}
+		if !ok {
+			missing = append(missing, path)
+		}
+	}
+	return missing, nil
+}
+
 // generatedThunderClientSecrets are the Thunder clients' generated secrets.
 func generatedThunderClientSecrets() []generatedSecret {
 	out := make([]generatedSecret, 0, len(generatedThunderClientNames))

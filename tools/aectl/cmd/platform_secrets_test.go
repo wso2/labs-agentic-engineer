@@ -396,6 +396,34 @@ func TestSyncPlatformSecretsNow_FailedPushWithNoTargets(t *testing.T) {
 	}
 }
 
+// An update requires every key the chart pushes: a missing generated or input
+// key names the install that writes it, a missing imported one its import.
+func TestRequirePushedSecrets(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("ae_studio.jev.enabled", true)
+	all := map[string]string{}
+	for _, path := range platformSecretPaths() {
+		all[path] = "v"
+	}
+	st := sourceSeedStore(context.Background(), newSourceStore(t, all))
+	if err := requirePushedSecrets(st); err != nil {
+		t.Fatalf("all present: %v", err)
+	}
+
+	without := maps.Clone(all)
+	delete(without, "aep/postgres-password")
+	delete(without, jevKeyPath)
+	err := requirePushedSecrets(sourceSeedStore(context.Background(), newSourceStore(t, without)))
+	if err == nil {
+		t.Fatal("missing keys were not reported")
+	}
+	for _, want := range []string{"aep/postgres-password", "install --reuse-secrets", "secret import --path " + jevKeyPath} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+}
+
 // Jev on needs its imported key; a missing one names the import command.
 func TestRequireImportedSecrets_Jev(t *testing.T) {
 	t.Cleanup(viper.Reset)

@@ -146,7 +146,8 @@ aectl does not talk to the store
   `platform update` writes only `aep/webhook-relay-seed`, create-only and
   only with `ae_studio.webhook_relay.enabled` (or the legacy
   `webhook.local_smee.enabled` while the new key is unset)
-  (`cmd/webhook_relay.go`). `platform secret import` writes one key. On an
+  (`cmd/webhook_relay.go`). Before Helm it stops when a key the chart
+  pushes is missing (`requirePushedSecrets`). `platform secret import` writes one key. On an
   installed platform it then pushes and pulls that key. The one overwrite of
   a generated secret is `--replace-client-secrets` (see "Asgardeo clients").
 - **Sync.** Before aectl reads an ESO-synced Secret, `syncPlatformSecretsNow`

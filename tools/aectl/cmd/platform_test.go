@@ -564,13 +564,14 @@ func TestHelmUpgradeArgs_PinnedValueSet(t *testing.T) {
 		"platformSecrets.namespace=custom-kv":                            "platform_secrets.namespace",
 		"aeStudio.jev.enabled=false,platformSecrets.namespace=custom-kv": "platform_secrets.namespace",
 		"aeStudio.webhookRelay.enabled=true":                             "ae_studio.webhook_relay.enabled",
+		"aeStudio.jev.enabled=true":                                      "ae_studio.jev.enabled",
 	} {
 		updateHelmSets = []string{set}
 		if _, err := helmUpgradeArgs(updateConfigFromFlags()); err == nil || !strings.Contains(err.Error(), configKey) {
 			t.Errorf("--set %s: err = %v", set, err)
 		}
 	}
-	updateHelmSets = []string{"platformSecrets.namespace=" + platformSecretsNamespace() + ",aeStudio.webhookRelay.enabled=false"}
+	updateHelmSets = []string{"platformSecrets.namespace=" + platformSecretsNamespace() + ",aeStudio.webhookRelay.enabled=false,aeStudio.jev.enabled=false"}
 	if _, err := helmUpgradeArgs(updateConfigFromFlags()); err != nil {
 		t.Fatalf("matching values refused: %v", err)
 	}
