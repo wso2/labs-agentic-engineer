@@ -45,7 +45,7 @@ func TestPlatformSecretPaths_MatchTheChartsPushSecret(t *testing.T) {
 				name := fmt.Sprintf("%s relay=%t jev=%t", clients, relay, jev)
 				t.Run(name, func(t *testing.T) {
 					t.Cleanup(viper.Reset)
-					viper.Set("idp.clients", clients)
+					viper.Set("platform.idp.clients", clients)
 					viper.Set("ae_studio.webhook_relay.enabled", relay)
 					viper.Set("ae_studio.jev.enabled", jev)
 

@@ -120,7 +120,7 @@ func requireImportedSecrets(st seedStore) error {
 		return nil
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d imported secret(s) are not in the platform's secrets. The IdP's admin creates the clients of idp.clients imported (on Asgardeo with deployments/scripts/ae-asgardeo-apps.sh, which writes one file per secret), and ae_studio.jev.enabled needs the Jev key. Import each:", len(missing))
+	fmt.Fprintf(&b, "%d imported secret(s) are not in the platform's secrets. The IdP's admin creates the clients of platform.idp.clients imported (on Asgardeo with deployments/scripts/ae-asgardeo-apps.sh, which writes one file per secret), and ae_studio.jev.enabled needs the Jev key. Import each:", len(missing))
 	for _, path := range missing {
 		fmt.Fprintf(&b, "\n  aectl platform secret import --path %s --value-file <file>", path)
 	}
