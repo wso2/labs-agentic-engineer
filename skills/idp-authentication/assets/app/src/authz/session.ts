@@ -138,8 +138,9 @@ export async function handleCallback(): Promise<void> {
 }
 
 // signoutRedirect() sends the browser to the IdP's end_session_endpoint, which
-// returns it to post_logout_redirect_uri above. An IdP whose discovery document
-// advertises none makes it reject: drop the LOCAL session instead.
+// returns it to post_logout_redirect_uri above. It rejects when the IdP
+// advertises none, or when the request cannot start: drop the LOCAL session
+// instead. The IdP's session then stays.
 export async function signOut(): Promise<void> {
   try {
     await userManager.signoutRedirect();
