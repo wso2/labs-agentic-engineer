@@ -39,6 +39,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	k8s "github.com/wso2/aep/aectl/internal/kubernetes"
+	"github.com/wso2/aep/aectl/internal/platformsecrets"
 	"github.com/wso2/aep/aectl/internal/ui"
 )
 
@@ -148,7 +149,7 @@ func init() {
 	f.StringVar(&sreMCPHost, "mcp-hostname", "aep-mcp.openchoreo.localhost", "https hostname aep-api's SRE handoff route answers on, on the control-plane gateway (must match the platform chart's sreAgent.mcpHostname)")
 	f.IntVar(&sreMCPPort, "mcp-port", 8443, "https port of the control-plane gateway listener the SRE handoff route is on (k3d publishes 8443)")
 	f.StringVar(&sreAssetsRoot, "assets-root", "", "AE repository checkout holding the SRE extension assets (deployments/sre-agent-extensions); default: search upward from the working directory")
-	f.StringVar(&srePlatformStore, "platform-secret-store", defaultPlatformSecretStore, "ClusterSecretStore the platform chart installs for the aep/* paths")
+	f.StringVar(&srePlatformStore, "platform-secret-store", "", "ClusterSecretStore the SRE ExternalSecrets read the platform's secrets from (default: the one the OpenChoreo plane oc.secret_target_plane names)")
 	f.StringVar(&srePlatformChart, "platform-chart", "", "Local path to the AEP platform chart, for the internal `aectl platform update` that flips sreAgent.* (mirrors `platform update`'s own --platform-chart; one of --platform-chart/--platform-version is required)")
 	f.StringVar(&srePlatformVersion, "platform-version", "", "AEP platform chart version, for the internal `aectl platform update` that flips sreAgent.* (mirrors `platform update`'s own --version; one of --platform-chart/--platform-version is required)")
 	f.StringVar(&sreLLMAPIKeyFile, "llm-api-key-file", "", "Path to a file holding the SRE agent's OpenAI-compatible API key, probed and written into the agent's Secret — the only way to set or rotate it; required on the first install, a re-run without it keeps the current key (read from this file, never taken as a flag value; must be given with --llm-model)")
@@ -162,7 +163,9 @@ func init() {
 
 // sreParams holds everything the value/manifest templates need.
 type sreParams struct {
-	ObsNamespace, PlatformSecretStore                         string
+	ObsNamespace, PlatformSecretStore string
+	// KeyPrefix is platform_secrets.key_prefix, which StoreKey applies.
+	KeyPrefix                                                 string
 	OCApiURL, ThunderJwksURL, ThunderTokenURL, ThunderAuthURL string
 	RcaImageRepo, RcaImageTag, RcaPullPolicy                  string
 	AdapterRepo, AdapterTag                                   string
@@ -189,6 +192,11 @@ type sreParams struct {
 	// with an otherwise-unchanged spec still trigger a fresh sync instead of
 	// waiting out the 1h refreshInterval — see waitForExternalSecretRefresh.
 	ForceSync string
+}
+
+// StoreKey is the store key of a platform secret path, for the templates.
+func (p sreParams) StoreKey(path string) string {
+	return platformsecrets.StoreKey(p.KeyPrefix, path)
 }
 
 // sreHandoffMCPPath is aep-api's SRE handoff MCP mount, the one path the
@@ -282,9 +290,16 @@ func runSreInstall(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	store := srePlatformStore
+	if store == "" {
+		if store, err = platformSecretStore(ctx, applier); err != nil {
+			return err
+		}
+	}
 	p := sreParams{
 		ObsNamespace:        sreObsNamespace,
-		PlatformSecretStore: srePlatformStore,
+		PlatformSecretStore: store,
+		KeyPrefix:           platformSecretsKeyPrefix(),
 		OCApiURL:            viper.GetString("oc.api_url"),
 		ThunderJwksURL:      idp.InCluster.JWKSURL,
 		ThunderTokenURL:     idp.InCluster.TokenURL,
@@ -362,7 +377,7 @@ func runSreInstall(cmd *cobra.Command, args []string) error {
 	// ESO must materialise these before the charts start.
 	for _, s := range wantSecrets {
 		if err := waitForSecret(ctx, client, sreObsNamespace, s, 2*time.Minute); err != nil {
-			return fmt.Errorf("%w\nESO did not sync %q — check the ExternalSecrets, the %s ClusterSecretStore, and that `aectl platform install` wrote the platform's secrets", err, s, srePlatformStore)
+			return fmt.Errorf("%w\nESO did not sync %q — check the ExternalSecrets, the %s ClusterSecretStore, and that `aectl platform install` wrote the platform's secrets", err, s, p.PlatformSecretStore)
 		}
 	}
 	ui.Success("Secrets synced")

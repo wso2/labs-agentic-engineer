@@ -424,6 +424,20 @@ func runAEPInit(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	applier, err := k8s.NewApplier(kubeconfig)
+	if err != nil {
+		return fmt.Errorf("connect to cluster: %w", err)
+	}
+	secretStore, err := platformSecretStore(ctx, applier)
+	if err != nil {
+		return err
+	}
+	ui.Success("Secret store " + secretStore)
+	secretsValues, err := platformSecretsOverrides(secretStore)
+	if err != nil {
+		return err
+	}
+
 	secrets := platformsecrets.New(k8sClient, platformSecretsNamespace())
 	if initReuseSecrets {
 		fmt.Println()
@@ -513,7 +527,7 @@ func runAEPInit(cmd *cobra.Command, args []string) error {
 	if u := viper.GetString("oc.observability_api_url"); u != "" {
 		helmArgs = append(helmArgs, "--set", "observer.baseURL="+u)
 	}
-	helmArgs = append(helmArgs, platformSecretsOverrides()...)
+	helmArgs = append(helmArgs, secretsValues...)
 	helmArgs = append(helmArgs, secretStoreOverrides(
 		viper.GetString("oc.secret_target_plane.kind"), viper.GetString("oc.secret_target_plane.name"))...)
 	helmArgs = append(helmArgs, "--set",

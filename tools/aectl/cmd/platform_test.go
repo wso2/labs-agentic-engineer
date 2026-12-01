@@ -221,7 +221,8 @@ func TestPlatformIDPOverrides_ClaimValuesRenderAsText(t *testing.T) {
 	}
 	idp := testPlatformIDP
 	idp.Claims = textLikeClaims(t)
-	args := append([]string{"template", "t", filepath.Join("..", "..", "..", "deployments", "helm-charts", "platform")}, platformIDPOverrides(idp)...)
+	args := append([]string{"template", "t", filepath.Join("..", "..", "..", "deployments", "helm-charts", "platform"),
+		"--set", "platformSecrets.secretStore=plane-store"}, platformIDPOverrides(idp)...)
 	out, err := exec.Command("helm", args...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("helm template: %v\n%s", err, out)
@@ -555,24 +556,32 @@ func TestHelmUpgradeArgs_UserSetOverridesAEStudio(t *testing.T) {
 	}
 }
 
-// The chart's PushSecret must read the namespace aectl writes to, and the
-// relay must be on exactly when aectl writes its seed: a --set of another
-// value is refused, in any assignment of the argument; a matching one is kept.
+// The chart's PushSecret must read the namespace aectl writes to and push
+// to the store and keys aectl syncs, and the relay must be on exactly when
+// aectl writes its seed: a --set of another value is refused, in any
+// assignment of the argument; a matching one is kept.
 func TestHelmUpgradeArgs_PinnedValueSet(t *testing.T) {
 	setValidUpdateConfig(t)
 	for set, configKey := range map[string]string{
 		"platformSecrets.namespace=custom-kv":                            "platform_secrets.namespace",
 		"aeStudio.jev.enabled=false,platformSecrets.namespace=custom-kv": "platform_secrets.namespace",
+		"platformSecrets.keyPrefix=other":                                "platform_secrets.key_prefix",
+		"platformSecrets.secretStore=other":                              "oc.secret_target_plane",
 		"aeStudio.webhookRelay.enabled=true":                             "ae_studio.webhook_relay.enabled",
 		"aeStudio.jev.enabled=true":                                      "ae_studio.jev.enabled",
 	} {
-		updateHelmSets = []string{set}
-		if _, err := helmUpgradeArgs(updateConfigFromFlags()); err == nil || !strings.Contains(err.Error(), configKey) {
+		cfg := updateConfigFromFlags()
+		cfg.SecretStore = "plane-store"
+		cfg.HelmSets = []string{set}
+		if _, err := helmUpgradeArgs(cfg); err == nil || !strings.Contains(err.Error(), configKey) {
 			t.Errorf("--set %s: err = %v", set, err)
 		}
 	}
-	updateHelmSets = []string{"platformSecrets.namespace=" + platformSecretsNamespace() + ",aeStudio.webhookRelay.enabled=false,aeStudio.jev.enabled=false"}
-	if _, err := helmUpgradeArgs(updateConfigFromFlags()); err != nil {
+	cfg := updateConfigFromFlags()
+	cfg.SecretStore = "plane-store"
+	cfg.HelmSets = []string{"platformSecrets.namespace=" + platformSecretsNamespace() + ",platformSecrets.keyPrefix=" + platformSecretsKeyPrefix() +
+		",platformSecrets.secretStore=plane-store,aeStudio.webhookRelay.enabled=false,aeStudio.jev.enabled=false"}
+	if _, err := helmUpgradeArgs(cfg); err != nil {
 		t.Fatalf("matching values refused: %v", err)
 	}
 }
@@ -589,6 +598,15 @@ func TestCheckInstalledPlatformSecretsNamespace(t *testing.T) {
 	}
 	if err := checkInstalledPlatformSecretsNamespace([]byte(`{"idp":{}}`), "aep-kv"); err != nil {
 		t.Fatalf("release without the value: %v", err)
+	}
+}
+
+// An invalid key prefix stops the upgrade before Helm.
+func TestHelmUpgradeArgs_InvalidKeyPrefix(t *testing.T) {
+	setValidUpdateConfig(t)
+	viper.Set("platform_secrets.key_prefix", "Bad_Prefix")
+	if _, err := helmUpgradeArgs(updateConfigFromFlags()); err == nil || !strings.Contains(err.Error(), "platform_secrets.key_prefix") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

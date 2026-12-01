@@ -82,6 +82,7 @@ var ConfigMapKeys = []string{
 	"ae_studio.jev.enabled",
 	"ae_studio.jev.url",
 	"platform_secrets.namespace",
+	"platform_secrets.key_prefix",
 	"gateway.hostname",
 	"environment.idp_base_domain",
 	"environment.gateway_base_domain",
@@ -221,6 +222,10 @@ var keyRegistry = map[string]configKeyMeta{
 	// Passed as platformSecrets.namespace on install and update. Absent is
 	// aep-kv.
 	"platform_secrets.namespace": {required: false, kind: kindString},
+	// The root of the platform's keys in the secret store: a key is
+	// <key_prefix>/<path without aep/>. Passed as platformSecrets.keyPrefix
+	// on install and update. Absent is aep.
+	"platform_secrets.key_prefix": {required: false, kind: kindString},
 	// gateway.hostname, when set, lets `aectl platform install` configure the
 	// external gateway ingress non-interactively (CI-friendly path).
 	"gateway.hostname": {required: false, kind: kindString},

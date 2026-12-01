@@ -293,9 +293,9 @@ type externalSecretLister interface {
 }
 
 // externalSecretRef is one key of an ExternalSecret: the Secret key it fills
-// from a store path's "value" property.
+// from a store key's "value" property.
 type externalSecretRef struct {
-	namespace, externalSecret, secret, key, path string
+	namespace, externalSecret, secret, key, storeKey string
 }
 
 // externalSecretRefs flattens ExternalSecrets into their per-key refs. Keys
@@ -314,14 +314,14 @@ func externalSecretRefs(items []unstructured.Unstructured) []externalSecretRef {
 				continue
 			}
 			key, _, _ := unstructured.NestedString(m, "secretKey")
-			path, _, _ := unstructured.NestedString(m, "remoteRef", "key")
+			storeKey, _, _ := unstructured.NestedString(m, "remoteRef", "key")
 			prop, _, _ := unstructured.NestedString(m, "remoteRef", "property")
-			if key == "" || path == "" || (prop != "" && prop != "value") {
+			if key == "" || storeKey == "" || (prop != "" && prop != "value") {
 				continue
 			}
 			refs = append(refs, externalSecretRef{
 				namespace: es.GetNamespace(), externalSecret: es.GetName(),
-				secret: target, key: key, path: path,
+				secret: target, key: key, storeKey: storeKey,
 			})
 		}
 	}
@@ -415,11 +415,11 @@ func externalSecretTargets(ctx context.Context, es externalSecretLister, namespa
 	}
 	want := map[string]bool{}
 	for _, p := range paths {
-		want[p] = true
+		want[platformStoreKey(p)] = true
 	}
 	targets := map[string]string{}
 	for _, r := range externalSecretRefs(items) {
-		if want[r.path] {
+		if want[r.storeKey] {
 			targets[r.externalSecret] = r.secret
 		}
 	}
@@ -527,9 +527,58 @@ func platformSecretsNamespace() string {
 	return platformsecrets.DefaultNamespace
 }
 
-// platformSecretsOverrides is the chart value naming that namespace.
-func platformSecretsOverrides() []string {
-	return []string{"--set", "platformSecrets.namespace=" + platformSecretsNamespace()}
+// platformSecretsKeyPrefix is the root of the platform's store keys
+// (platform_secrets.key_prefix), passed to the chart as
+// platformSecrets.keyPrefix.
+func platformSecretsKeyPrefix() string {
+	if p := viper.GetString("platform_secrets.key_prefix"); p != "" {
+		return p
+	}
+	return platformsecrets.DefaultKeyPrefix
+}
+
+// platformStoreKey is the store key of path under this config's prefix.
+func platformStoreKey(path string) string {
+	return platformsecrets.StoreKey(platformSecretsKeyPrefix(), path)
+}
+
+// platformSecretsOverrides are the chart values of the platform's secrets:
+// the source namespace, the key prefix, and store, the ClusterSecretStore
+// platformSecretStore discovered.
+func platformSecretsOverrides(store string) ([]string, error) {
+	if err := platformsecrets.ValidateKeyPrefix(platformSecretsKeyPrefix()); err != nil {
+		return nil, fmt.Errorf("platform_secrets.key_prefix: %w", err)
+	}
+	return []string{
+		"--set", "platformSecrets.namespace=" + platformSecretsNamespace(),
+		"--set", "platformSecrets.keyPrefix=" + platformSecretsKeyPrefix(),
+		"--set", "platformSecrets.secretStore=" + store,
+	}, nil
+}
+
+// platformSecretStore is the ClusterSecretStore the secret target plane names
+// (spec.secretStoreRef.name): the store OpenChoreo's Secret API writes the
+// org secrets to, so the platform's secrets live beside them. A DataPlane is
+// read in the org namespace.
+func platformSecretStore(ctx context.Context, g objectGetter) (string, error) {
+	plane := secretTargetPlane()
+	kind, name := plane.Kind, plane.Name
+	namespace := ""
+	if kind == "DataPlane" {
+		namespace = ocOrgNamespace()
+	}
+	obj, err := g.Get(ctx, "openchoreo.dev/v1alpha1", kind, namespace, name)
+	if err != nil {
+		return "", fmt.Errorf("read %s %s: %w", kind, name, err)
+	}
+	if obj == nil {
+		return "", fmt.Errorf("%s %s not found: set oc.secret_target_plane to the OpenChoreo plane whose secret store the platform uses", kind, name)
+	}
+	store, _, _ := unstructured.NestedString(obj.Object, "spec", "secretStoreRef", "name")
+	if store == "" {
+		return "", fmt.Errorf("%s %s names no secret store (spec.secretStoreRef.name)", kind, name)
+	}
+	return store, nil
 }
 
 // openPlatformSecrets is the source Secret's store on the kubeconfig's cluster.

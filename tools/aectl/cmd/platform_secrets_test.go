@@ -491,3 +491,49 @@ func TestDeploymentsReadingSecret(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func planeObject(kind, ns, name, store string) unstructured.Unstructured {
+	spec := map[string]interface{}{}
+	if store != "" {
+		spec["secretStoreRef"] = map[string]interface{}{"name": store}
+	}
+	return unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "openchoreo.dev/v1alpha1", "kind": kind,
+		"metadata": map[string]interface{}{"name": name, "namespace": ns},
+		"spec":     spec,
+	}}
+}
+
+// The store is the one the secret target plane names: by default the
+// ClusterDataPlane "default", a DataPlane in the org namespace when
+// configured.
+func TestPlatformSecretStore_FromThePlane(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	es := &fakeES{items: []unstructured.Unstructured{
+		planeObject("ClusterDataPlane", "", "default", "oc-store"),
+		planeObject("DataPlane", "acme", "edge", "edge-store"),
+	}}
+	if got, err := platformSecretStore(context.Background(), es); err != nil || got != "oc-store" {
+		t.Fatalf("default plane: got %q, err %v", got, err)
+	}
+	viper.Set("oc.secret_target_plane.kind", "DataPlane")
+	viper.Set("oc.secret_target_plane.name", "edge")
+	viper.Set("oc.default_org_namespace", "acme")
+	if got, err := platformSecretStore(context.Background(), es); err != nil || got != "edge-store" {
+		t.Fatalf("DataPlane: got %q, err %v", got, err)
+	}
+}
+
+// A plane that is absent or names no store stops before Helm, naming the
+// plane.
+func TestPlatformSecretStore_NoStore(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	es := &fakeES{}
+	if _, err := platformSecretStore(context.Background(), es); err == nil || !strings.Contains(err.Error(), "ClusterDataPlane default not found") {
+		t.Fatalf("absent plane: err = %v", err)
+	}
+	es.items = []unstructured.Unstructured{planeObject("ClusterDataPlane", "", "default", "")}
+	if _, err := platformSecretStore(context.Background(), es); err == nil || !strings.Contains(err.Error(), "names no secret store") {
+		t.Fatalf("plane without store: err = %v", err)
+	}
+}

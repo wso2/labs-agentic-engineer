@@ -28,6 +28,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/wso2/aep/aectl/internal/config"
+	k8s "github.com/wso2/aep/aectl/internal/kubernetes"
 	"github.com/wso2/aep/aectl/internal/ui"
 )
 
@@ -121,6 +122,9 @@ type platformUpdateConfig struct {
 	// that has it passes it; platformUpdate discovers it when the zero value
 	// arrives, so one command fetches the document once.
 	IDP platformIDP
+	// SecretStore is the ClusterSecretStore platformSecretStore discovered.
+	// platformUpdate discovers it when empty.
+	SecretStore string
 }
 
 func runUpdate(cmd *cobra.Command, args []string) error {
@@ -215,11 +219,15 @@ func helmUpgradeArgs(cfg platformUpdateConfig) ([]string, error) {
 	// upgrade. Before --set so an explicit override still wins.
 	helmArgs = append(helmArgs, aeStudioOverrides(cfg.Namespace)...)
 	helmArgs = append(helmArgs, platformIDPOverrides(cfg.IDP)...)
-	helmArgs = append(helmArgs, platformSecretsOverrides()...)
+	secretsValues, err := platformSecretsOverrides(cfg.SecretStore)
+	if err != nil {
+		return nil, err
+	}
+	helmArgs = append(helmArgs, secretsValues...)
 
 	// Arbitrary --set overrides.
 	for _, s := range cfg.HelmSets {
-		if err := checkPinnedHelmValues(s); err != nil {
+		if err := checkPinnedHelmValues(s, cfg.SecretStore); err != nil {
 			return nil, err
 		}
 		helmArgs = append(helmArgs, "--set", s)
@@ -229,10 +237,14 @@ func helmUpgradeArgs(cfg platformUpdateConfig) ([]string, error) {
 
 // pinnedHelmValues are the chart values aectl acts on itself (chart key ->
 // aectl config key and value): it writes the source Secret in that
-// namespace, and selects the relay seed and the Jev key only when they are on.
-func pinnedHelmValues() map[string][2]string {
+// namespace, syncs and reads the store keys under that prefix in store (the
+// one oc.secret_target_plane names), and selects the relay seed and the Jev
+// key only when they are on.
+func pinnedHelmValues(store string) map[string][2]string {
 	return map[string][2]string{
 		"platformSecrets.namespace":     {"platform_secrets.namespace", platformSecretsNamespace()},
+		"platformSecrets.keyPrefix":     {"platform_secrets.key_prefix", platformSecretsKeyPrefix()},
+		"platformSecrets.secretStore":   {"oc.secret_target_plane", store},
 		"aeStudio.webhookRelay.enabled": {"ae_studio.webhook_relay.enabled", strconv.FormatBool(webhookRelayEnabled())},
 		"aeStudio.jev.enabled":          {"ae_studio.jev.enabled", strconv.FormatBool(viper.GetBool("ae_studio.jev.enabled"))},
 	}
@@ -240,8 +252,8 @@ func pinnedHelmValues() map[string][2]string {
 
 // checkPinnedHelmValues refuses a --set argument with an assignment of a
 // pinned value that differs from aectl's.
-func checkPinnedHelmValues(set string) error {
-	pinned := pinnedHelmValues()
+func checkPinnedHelmValues(set, store string) error {
+	pinned := pinnedHelmValues(store)
 	for _, assignment := range strings.Split(set, ",") {
 		key, value, ok := strings.Cut(assignment, "=")
 		p, isPinned := pinned[strings.TrimSpace(key)]
@@ -295,6 +307,15 @@ func platformUpdate(ctx context.Context, cfg platformUpdateConfig) error {
 	}
 	ui.Detail(fmt.Sprintf("Platform IdP claims (preset %s):", cfg.IDP.Claims.Preset))
 	printPlatformIDPClaims(cfg.IDP.Claims)
+	if cfg.SecretStore == "" {
+		a, err := k8s.NewApplier(kubeconfig)
+		if err != nil {
+			return fmt.Errorf("connect to cluster: %w", err)
+		}
+		if cfg.SecretStore, err = platformSecretStore(ctx, a); err != nil {
+			return err
+		}
+	}
 
 	helmArgs, err := helmUpgradeArgs(cfg)
 	if err != nil {
