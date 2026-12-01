@@ -52,13 +52,13 @@ type SignInPin struct {
 	Audiences []string
 }
 
-// SignInClientReader names the OAuth clients a project's web apps sign in
-// with, in one environment. Needed only under config.AudienceRuleClientID
+// SignInClientReader names the OAuth clients the given design components sign
+// in with, in one environment. Needed only under config.AudienceRuleClientID
 // (the install's audience rule, config.AudienceRule). Declared
 // consumer-side; provisioning.Service satisfies it structurally. It must be
 // strict: an id it leaves out is a signed-in user the gateway refuses.
 type SignInClientReader interface {
-	SignInClientIDs(ctx context.Context, orgID, projectID, environment string) ([]string, error)
+	SignInClientIDs(ctx context.Context, orgID, projectID, environment string, components []spec.DesignComponent) ([]string, error)
 }
 
 // GatewayIDPKeyManagerReader is the narrow Environment read a deploy pass
@@ -100,7 +100,7 @@ func (s *DeploymentService) resolveSignInPin(ctx context.Context, orgID, project
 	if strings.TrimSpace(keyManager) == "" {
 		return SignInPin{}, fmt.Errorf("deployment: environment %s/%s names an empty gateway key manager for its IdP", orgID, env)
 	}
-	audiences, err := s.signInAudiences(ctx, orgID, projectID, env)
+	audiences, err := s.signInAudiences(ctx, orgID, projectID, env, design)
 	if err != nil {
 		slog.ErrorContext(ctx, "deployment: the sign-in audience is unresolved; the deploy is refused",
 			"orgID", orgID, "projectID", projectID, "environment", env, "rule", string(s.audienceRule), "error", err)
@@ -119,13 +119,15 @@ func (s *DeploymentService) resolveSignInPin(ctx context.Context, orgID, project
 //
 // Under config.AudienceRuleClientID it is read, so it can fail, and it fails
 // closed: no audience would leave the API accepting a token minted for ANY
-// client of the IdP, another project's included.
+// client of the IdP, another project's included. The clients are those of
+// design, the pass's own read, so the pin and the components it lands on come
+// from one commit.
 //
 // A rule that is neither, the zero value included, refuses the deploy. The
 // config decides the default and refuses an unknown value at start, so this
 // is a deployer nobody gave a rule to, and guessing one could pin an audience
 // no token carries.
-func (s *DeploymentService) signInAudiences(ctx context.Context, orgID, projectID, env string) ([]string, error) {
+func (s *DeploymentService) signInAudiences(ctx context.Context, orgID, projectID, env string, design *spec.DesignFile) ([]string, error) {
 	switch s.audienceRule {
 	case config.AudienceRuleResource:
 		if audience := ProjectAudience(orgID, projectID); audience != "" {
@@ -136,7 +138,7 @@ func (s *DeploymentService) signInAudiences(ctx context.Context, orgID, projectI
 		if s.signInClients == nil {
 			return nil, errors.New("deployment: the project's sign-in clients cannot be read, so its APIs' audience cannot be pinned")
 		}
-		read, err := s.signInClients.SignInClientIDs(ctx, orgID, projectID, env)
+		read, err := s.signInClients.SignInClientIDs(ctx, orgID, projectID, env, design.Components)
 		if err != nil {
 			return nil, fmt.Errorf("deployment: read the project's sign-in clients: %w", err)
 		}

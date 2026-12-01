@@ -245,15 +245,22 @@ func TestDeploy_UnreadableKeyManagerRefusesBeforeGovernance(t *testing.T) {
 }
 
 // staticSignInClients answers every project with one list of client ids, or
-// one error, and records which environments were asked for.
+// one error, and records which environments were asked for and which
+// components it was handed.
 type staticSignInClients struct {
-	ids   []string
-	err   error
-	asked []string
+	ids        []string
+	err        error
+	asked      []string
+	components [][]string
 }
 
-func (s *staticSignInClients) SignInClientIDs(_ context.Context, _, _, environment string) ([]string, error) {
+func (s *staticSignInClients) SignInClientIDs(_ context.Context, _, _, environment string, components []spec.DesignComponent) ([]string, error) {
 	s.asked = append(s.asked, environment)
+	names := make([]string, 0, len(components))
+	for _, c := range components {
+		names = append(names, c.Name)
+	}
+	s.components = append(s.components, names)
 	return s.ids, s.err
 }
 
@@ -283,6 +290,11 @@ func TestDeploy_ClientIDRulePinsTheSignInClients(t *testing.T) {
 			}
 			if len(clients.asked) != 1 || clients.asked[0] != testWriteTarget {
 				t.Fatalf("sign-in clients read for %v; want one read, for the write target %q", clients.asked, testWriteTarget)
+			}
+			// Handed the components of the pass's own design read, not left
+			// to read the design again.
+			if got := clients.components[0]; len(got) != 1 || got[0] != "api" {
+				t.Fatalf("sign-in clients read over components %v; want the pass's design, [api]", got)
 			}
 			calls := oc.ApplyReleaseBindingCalls()
 			if len(calls) != 1 {

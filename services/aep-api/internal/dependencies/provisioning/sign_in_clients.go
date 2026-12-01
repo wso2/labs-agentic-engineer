@@ -71,7 +71,13 @@ func (s *Service) SignInCoordinates(ctx context.Context, orgID, projectID string
 	if s == nil || s.design == nil || s.bindings == nil || s.markers == nil {
 		return SignInClient{}
 	}
-	names, err := s.signInDependencyNames(ctx, orgID, projectID)
+	components, err := s.design.ReadDesignComponents(ctx, orgID, projectID)
+	if err != nil {
+		slog.DebugContext(ctx, "roles gate: no design to find the sign-in client on",
+			"project", projectID, "error", err)
+		return SignInClient{}
+	}
+	names, err := s.signInDependencyNames(ctx, components)
 	if err != nil {
 		slog.DebugContext(ctx, "roles gate: the sign-in client cannot be found",
 			"project", projectID, "error", err)
@@ -99,20 +105,24 @@ func (s *Service) SignInCoordinates(ctx context.Context, orgID, projectID string
 	}
 }
 
-// SignInClientIDs returns the OAuth client id of every sign-in resource the
-// project declares, as its binding in environment publishes it: each once,
-// sorted. A project that declares none has none.
+// SignInClientIDs returns the OAuth client id of every sign-in resource that
+// components declare, as its binding in environment publishes it: each once,
+// sorted. Components that declare none have none.
+//
+// The caller passes the design's components rather than this read fetching
+// the design itself: a deploy pass reads the design once, and the clients it
+// pins must be those of the design it composes the components from. A second
+// read could land on a later commit.
 //
 // STRICT, unlike SignInCoordinates. Its caller pins an API's accepted token
 // audience to these ids, and an id left out is a signed-in user refused, so
-// every step that cannot answer is an error: the design or the marker
-// catalog unreadable, a binding unreadable or not resolved, a binding that
-// publishes no client id.
-func (s *Service) SignInClientIDs(ctx context.Context, orgID, projectID, environment string) ([]string, error) {
-	if s == nil || s.design == nil || s.bindings == nil || s.markers == nil {
-		return nil, errors.New("sign-in clients: the design, the bindings or the marker catalog is not wired")
+// every step that cannot answer is an error: the marker catalog unreadable, a
+// binding unreadable or not resolved, a binding that publishes no client id.
+func (s *Service) SignInClientIDs(ctx context.Context, orgID, projectID, environment string, components []spec.DesignComponent) ([]string, error) {
+	if s == nil || s.bindings == nil || s.markers == nil {
+		return nil, errors.New("sign-in clients: the bindings or the marker catalog is not wired")
 	}
-	names, err := s.signInDependencyNames(ctx, orgID, projectID)
+	names, err := s.signInDependencyNames(ctx, components)
 	if err != nil {
 		return nil, fmt.Errorf("sign-in clients of %s: %w", projectID, err)
 	}
@@ -157,18 +167,14 @@ func (s *Service) signInBindingOutputs(ctx context.Context, orgID, projectID, de
 	return outputs, nil
 }
 
-// signInDependencyNames returns the names of the project's sign-in resources:
-// the platform-resource dependencies whose type carries the end-user-auth
-// marker, each name once, in design order.
+// signInDependencyNames returns the names of the sign-in resources components
+// declare: the platform-resource dependencies whose type carries the
+// end-user-auth marker, each name once, in design order.
 //
 // The dependency is found by MARKER, not by the name `user-auth`: the name is a
 // convention a design is free to break, while the end-user-auth marker is what
 // the platform itself keys the sign-in overlay on (see deriveEndUserAuth).
-func (s *Service) signInDependencyNames(ctx context.Context, orgID, projectID string) ([]string, error) {
-	components, err := s.design.ReadDesignComponents(ctx, orgID, projectID)
-	if err != nil {
-		return nil, fmt.Errorf("read the design: %w", err)
-	}
+func (s *Service) signInDependencyNames(ctx context.Context, components []spec.DesignComponent) ([]string, error) {
 	byName, err := s.markers.MarkersByName(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the resource type markers: %w", err)
