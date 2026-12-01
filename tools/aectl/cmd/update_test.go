@@ -125,6 +125,11 @@ func TestSreInstallPreflight(t *testing.T) {
 		t.Fatalf("pinned chart + valid config: %v", err)
 	}
 
+	viper.Set("platform_secrets.key_prefix", "Bad_Prefix")
+	if err := sreInstallPreflight(); err == nil || !strings.Contains(err.Error(), "platform_secrets.key_prefix") {
+		t.Fatalf("invalid key prefix: want prefix error, got %v", err)
+	}
+
 	viper.Reset()
 	if err := sreInstallPreflight(); err == nil || !strings.Contains(err.Error(), "aectl config is missing or invalid") {
 		t.Fatalf("missing config: want config error, got %v", err)

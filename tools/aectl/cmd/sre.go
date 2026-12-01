@@ -227,7 +227,12 @@ func sreInstallPreflight() error {
 	if srePlatformChart == "" && srePlatformVersion == "" {
 		return fmt.Errorf("--platform-chart or --platform-version is required (pins the platform chart this command's internal `aectl platform update` upgrades — without one it would silently pull the latest unpinned chart from GHCR)")
 	}
-	return requireAEStudioConfig()
+	if err := requireAEStudioConfig(); err != nil {
+		return err
+	}
+	// The SRE ExternalSecrets are applied with store keys under this prefix
+	// before the platform update would refuse it.
+	return validatePlatformSecretsKeyPrefix()
 }
 
 // sreIDPSupported refuses `sre install` where the platform IdP is not a

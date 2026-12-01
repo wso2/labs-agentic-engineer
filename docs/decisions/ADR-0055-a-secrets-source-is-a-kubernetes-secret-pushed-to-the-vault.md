@@ -68,9 +68,9 @@ as its source, and an ESO PushSecret copies it to the vault.**
   renaming the store, needs no change to aep-api, aectl or the chart.
 - AE runs on the stores OpenChoreo's Secret API runs on: the store must
   accept `/` in key names and a `property` on a push. In ESO 2.0.1 that is
-  Vault, OpenBao, AWS Secrets Manager, GCP Secret Manager, the Kubernetes
-  provider, Akeyless and 1Password, but not Azure Key Vault or AWS Parameter
-  Store.
+  Vault, OpenBao, AWS Secrets Manager and Akeyless. It is not GCP Secret
+  Manager or the Kubernetes provider (no `/` in a name), Azure Key Vault
+  (reads `/` as an object type) or AWS Parameter Store (ignores `property`).
 
 ## Alternatives considered
 

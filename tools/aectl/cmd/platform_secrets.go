@@ -544,16 +544,26 @@ func platformStoreKey(path string) string {
 
 // platformSecretsOverrides are the chart values of the platform's secrets:
 // the source namespace, the key prefix, and store, the ClusterSecretStore
-// platformSecretStore discovered.
+// platformSecretStore discovered. Each is a name that may look like a
+// number, so it is passed as a string.
 func platformSecretsOverrides(store string) ([]string, error) {
-	if err := platformsecrets.ValidateKeyPrefix(platformSecretsKeyPrefix()); err != nil {
-		return nil, fmt.Errorf("platform_secrets.key_prefix: %w", err)
+	if err := validatePlatformSecretsKeyPrefix(); err != nil {
+		return nil, err
 	}
 	return []string{
-		"--set", "platformSecrets.namespace=" + platformSecretsNamespace(),
-		"--set", "platformSecrets.keyPrefix=" + platformSecretsKeyPrefix(),
-		"--set", "platformSecrets.secretStore=" + store,
+		"--set-string", "platformSecrets.namespace=" + platformSecretsNamespace(),
+		"--set-string", "platformSecrets.keyPrefix=" + platformSecretsKeyPrefix(),
+		"--set-string", "platformSecrets.secretStore=" + store,
 	}, nil
+}
+
+// validatePlatformSecretsKeyPrefix refuses a platform_secrets.key_prefix that
+// breaks the store key rule.
+func validatePlatformSecretsKeyPrefix() error {
+	if err := platformsecrets.ValidateKeyPrefix(platformSecretsKeyPrefix()); err != nil {
+		return fmt.Errorf("platform_secrets.key_prefix: %w", err)
+	}
+	return nil
 }
 
 // platformSecretStore is the ClusterSecretStore the secret target plane names

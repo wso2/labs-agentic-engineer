@@ -50,7 +50,7 @@ func TestPlatformSecrets_ChartAndAectlAgree(t *testing.T) {
 		t.Skip("helm not in PATH: the render of the chart is not checked")
 	}
 	chart := filepath.Join("..", "..", "..", "deployments", "helm-charts", "platform")
-	for _, prefix := range []string{"aep", "org/ae"} {
+	for _, prefix := range []string{"aep", "org/ae", "2024"} {
 		for _, clients := range []string{"thunder", "asgardeo", "imported"} {
 			for _, relay := range []bool{false, true} {
 				for _, jev := range []bool{false, true} {
