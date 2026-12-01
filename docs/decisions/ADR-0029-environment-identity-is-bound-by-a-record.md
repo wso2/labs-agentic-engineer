@@ -3,6 +3,11 @@
 **Status:** Accepted · 2026-09-05 · where the platform IdP is not a ThunderID
 aectl administers, an environment Thunder is not given it as a trusted issuer
 ([ADR-0054](ADR-0054-the-platform-idp-is-a-setup-choice.md), decision 7)
+· the record's names say `idp` since 2026-12-01: `idp-binding-<org>-<env>`
+and the annotations `aep.wso2.com/idp-binding`, `idp-issuer`,
+`idp-admin-url` and `idp-secret-ref`. `aep.wso2.com/thunder-system-resource-identifier`
+and the label value `aep.wso2.com/kind=thunder-binding` keep their names.
+The text below keeps the names of its day.
 **Context:** the second identity tier, after [ADR-0028](ADR-0028-the-platform-idp-is-neutral-infrastructure.md)
 settled ownership of the first.
 

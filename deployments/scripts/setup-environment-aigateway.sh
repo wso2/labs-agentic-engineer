@@ -277,10 +277,10 @@ echo "   ✅ API selector pinned to ${GW_NAME}"
 # ── 6. The binding record ────────────────────────────────────────────────────
 # aep-api runs OUTSIDE the cluster, so the Environment's annotations are the one
 # projection of this record it can read — the same reason this environment's
-# Thunder binding is written there.
+# IdP binding is written there.
 #
 # The endpoint has a PUBLIC form and an IN-CLUSTER one, for the same reason the
-# Thunder binding carries an issuer and an admin URL: an agent's pod resolves the
+# IdP binding carries an issuer and an admin URL: an agent's pod resolves the
 # Service, and nothing outside the cluster does. The vhost is published on no host
 # port, so the Service address is the one an agent can actually reach — and the
 # gateway's router matches on "*", so it serves whichever Host arrives.

@@ -212,14 +212,15 @@ the roles and test users a version declares. It trusts the platform IdP as an
 issuer but is not interchangeable with it — a platform token is refused at an
 environment's gateway. ADR-0029.
 
-### Thunder binding record
-How an environment says which T2 is its own, and how each consumer reaches it:
-ConfigMap `thunder-binding-<org>-<env>` (selected by
+### IdP binding record
+How an environment says which IdP is its own, and how each consumer reaches it:
+ConfigMap `idp-binding-<org>-<env>` (selected by
 `aep.wso2.com/kind=thunder-binding` + `/org` + `/env`), the credential mirrored
 as a Secret into `thunder-app-operator-system` for `thunder-app` and stored
-through OpenChoreo's Secret API as `thunder-binding-<org>-<env>` for `aep-api`,
+through OpenChoreo's Secret API as `idp-binding-<org>-<env>` for `aep-api`,
 and the non-secret half projected onto the OpenChoreo `Environment` as
-`aep.wso2.com/thunder-*` annotations. Nothing derives an issuer from a name; everything reads the record.
+`aep.wso2.com/idp-*` annotations (with `aep.wso2.com/thunder-system-resource-identifier`,
+which only a ThunderID has). Nothing derives an issuer from a name; everything reads the record.
 
 ### Environment gateway
 The API Platform gateway for one environment — `api-platform-<org>-<env>` in

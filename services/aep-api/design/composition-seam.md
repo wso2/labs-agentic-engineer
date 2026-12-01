@@ -65,7 +65,7 @@ One provider per process, chosen at construction. No fallback chain. Every
 provider creates the `SecretReference` for what it stores: the high-level
 client refuses one that does not.
 
-The environment Thunder binding reader reads its credential through the same
+The environment IdP binding reader reads its credential through the same
 client. With secrets delivery off there is no reader, and the roles gate is off.
 
 ## OpenChoreo transport

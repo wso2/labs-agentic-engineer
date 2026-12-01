@@ -903,7 +903,7 @@ Never `bao kv get` a multi-field document without `-field=<name>` piped to
 2. **Verify** each written key by length (or sha256) against the Secret it came
    from.
 3. **Secrets stored through OpenChoreo.** The org secrets and each
-   environment's Thunder binding credential (`thunder-binding-<org>-<env>`)
+   environment's IdP binding credential (`idp-binding-<org>-<env>`)
    survive the wipe: OpenChoreo keeps each one as a Kubernetes Secret in
    `openchoreo-kv-<ns>` and pushes it to OpenBao through a PushSecret every
    hour. To push them now:

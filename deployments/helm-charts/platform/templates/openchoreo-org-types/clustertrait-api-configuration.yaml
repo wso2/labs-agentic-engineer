@@ -343,7 +343,7 @@ spec:
             # Written by aep-api from the Environment's
             # `aep.wso2.com/gateway-assertion-*` annotations, which
             # setup-environment-gateway.sh puts there when it provisions the
-            # gateway's keypair — the same projection the Thunder binding uses,
+            # gateway's keypair — the same projection the IdP binding uses,
             # and the only one aep-api can read from outside the cluster.
             #
             # Empty is the honest default and the fail-closed one: an
