@@ -299,20 +299,20 @@ var initCmd = &cobra.Command{
   1. Validates the cluster config (imported via 'aectl platform config import')
   2. Seeds all platform secrets into OpenChoreo's built-in OpenBao instance
   3. Installs or upgrades the platform Helm chart (idempotent)
-  4. Registers AEP's OAuth clients on the platform IdP (see idp.clients below)
+  4. Registers AEP's OAuth clients on the platform IdP (see platform.idp.clients below)
   5. Waits for all platform pods to be ready
 
-idp.clients says who creates the clients. With thunder (the default) aectl
+platform.idp.clients says who creates the clients. With thunder (the default) aectl
 registers them on the ThunderID in the cluster.
 
-With idp.clients imported the platform IdP is one aectl administers nothing
+With platform.idp.clients imported the platform IdP is one aectl administers nothing
 on (an Asgardeo organization, for example): it asks for no admin credentials,
 generates no client secret and registers no client. It requires the client
 secrets the IdP's admin imported (aep/idp-clients/aep-api-client,
 ae-studio-internal, org-publisher, org-studio) and stops before Helm if one
 is missing.
 
-With idp.clients asgardeo aectl creates the clients in an Asgardeo
+With platform.idp.clients asgardeo aectl creates the clients in an Asgardeo
 organization, with the credential of the organization's admin application
 (--idp-admin-client-id-file, --idp-admin-client-secret-file). It reads the
 credential for this run and never stores it. It checks the credential before
@@ -354,7 +354,7 @@ func init() {
 	initCmd.Flags().String("secret-target-plane-name", "", "Name of the OpenChoreo plane aep-api's secrets are stored on (overrides config; empty leaves the chart default, default)")
 	_ = viper.BindPFlag("oc.secret_target_plane.name", initCmd.Flags().Lookup("secret-target-plane-name"))
 	initCmd.Flags().BoolVar(&initReuseSecrets, "reuse-secrets", false, "Skip secret prompts and reuse secrets already seeded in OpenBao (for reinstall or upgrade)")
-	initCmd.Flags().StringVar(&initAddons, "addons", "", `Comma-separated addon IDs to install without prompting (e.g. "thunder-app,postgres-cnpg"). Use "none" to skip addons, "all" to install everything. Omit for interactive selection.`)
+	initCmd.Flags().StringVar(&initAddons, "addons", "", `Comma-separated addon IDs to install without prompting (e.g. "idp-app,postgres-cnpg"). Use "none" to skip addons, "all" to install everything. Omit for interactive selection.`)
 	initCmd.Flags().StringVar(&initAEStudioImageDesignAgent, "ae-studio-image-design-agent", "", "Full image ref of the ae-studio pod's design-agent container (aeStudio.images.designAgent)")
 	initCmd.Flags().StringVar(&initAEStudioImageCollab, "ae-studio-image-collab", "", "Full image ref of the ae-studio pod's collab container (aeStudio.images.collab)")
 	initCmd.Flags().StringVar(&initAEStudioImageStudioTools, "ae-studio-image-studio-tools", "", "Full image ref of the ae-studio pod's studio-tools container (aeStudio.images.studioTools)")
@@ -681,7 +681,7 @@ type addonDeps struct {
 	waitForSecrets func(ctx context.Context, namespace string, names []string) error
 	// addonsFlag, when non-empty, bypasses the interactive multi-select and
 	// operator-install confirmation. Accepted values: "none", "all", or a
-	// comma-separated list of addon IDs (e.g. "thunder-app,postgres-cnpg").
+	// comma-separated list of addon IDs (e.g. "idp-app,postgres-cnpg").
 	addonsFlag string
 }
 
