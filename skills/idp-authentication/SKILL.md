@@ -259,9 +259,11 @@ user could plausibly wait for a grant to arrive.
 `src/authz/session.ts` calls `signoutRedirect()`. When the IdP advertises an
 `end_session_endpoint`, the browser goes there and comes back to
 `window.location.origin`, which the platform registers for you. When it
-advertises none, `signoutRedirect()` rejects, and `signOut()` drops the local
-session (`removeUser()`) and reloads. Keep the redirect and the fallback: the
-same build runs against either kind of IdP.
+advertises none, or the request cannot start (the discovery document cannot be
+fetched, for example), `signoutRedirect()` rejects, and `signOut()` drops the
+local session (`removeUser()`) and reloads. The IdP's session then stays, so
+the next sign-in may not ask for a password. Keep the redirect and the
+fallback: the same build runs against either kind of IdP.
 
 **Permissions ride in the access token's `scope`.** `oidc-client-ts` surfaces the
 token response's scope string as `user.scope`, and `src/authz/gates.tsx` is the

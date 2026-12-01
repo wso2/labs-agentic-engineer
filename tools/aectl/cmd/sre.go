@@ -39,11 +39,12 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	k8s "github.com/wso2/aep/aectl/internal/kubernetes"
+	"github.com/wso2/aep/aectl/internal/platformsecrets"
 	"github.com/wso2/aep/aectl/internal/ui"
 )
 
 // SRE (RCA) agent install: the OpenChoreo SRE agent, wired to hand incidents to
-// AEP. Secrets flow OpenBao->ESO (never plaintext), and the RCA->AEP handoff
+// AEP. Secrets flow from the secret store through ESO (never plaintext), and the RCA->AEP handoff
 // targets in-cluster Service DNS.
 //
 // Two modes, picked by what the cluster already has:
@@ -59,11 +60,11 @@ import (
 // handoff key are written by this command into the sre-agent-aep Secret
 // (rca.extraEnvs reads it; see sre_model.go). Prerequisite: `aectl platform
 // install` (it registers
-// the openchoreo-rca-agent Thunder client and seeds the OpenBao secrets this
-// reads).
+// the openchoreo-rca-agent Thunder client and writes the platform secrets
+// this reads).
 
 var (
-	sreNamespace       string // where AEP + OpenBao live (secret source)
+	sreNamespace       string // the AEP platform namespace
 	sreObsNamespace    string // observability plane namespace
 	sreObsPlaneVersion string
 	sreObsLogsVersion  string
@@ -106,11 +107,12 @@ var sreInstallCmd = &cobra.Command{
 	Short: "Install the observability plane + SRE/RCA agent and wire the AEP handoff",
 	Long: `Detects the OpenChoreo Observability Plane and SRE/RCA agent; warns and
 installs them if missing (idempotent), then applies the AEP integration:
-obs-namespace secrets (via OpenBao/ESO), the alert->RCA auto-trigger + AEP
+obs-namespace secrets (via External Secrets), the alert->RCA auto-trigger + AEP
 handoff wiring, the authz grants, and the observability CRs.
 
-Run 'aectl init' first — it registers the openchoreo-rca-agent Thunder client and
-seeds the OpenBao secrets this command reads via External Secrets.
+Run 'aectl platform install' first — it registers the openchoreo-rca-agent
+Thunder client and writes the platform secrets this command reads via
+External Secrets.
 
 The SRE agent's model is set here and nowhere else: --llm-api-key-file and
 --llm-model (required on the first install) are probed, then written into the
@@ -133,7 +135,7 @@ func init() {
 	sreCmd.AddCommand(sreInstallCmd)
 
 	f := sreInstallCmd.Flags()
-	f.StringVar(&sreNamespace, "namespace", "wso2-aep", "Namespace where AEP + OpenBao are installed")
+	f.StringVar(&sreNamespace, "namespace", "wso2-aep", "Namespace where AEP is installed")
 	f.StringVar(&sreObsNamespace, "obs-namespace", defaultObsNamespace, "Observability plane namespace")
 	f.StringVar(&sreObsPlaneVersion, "obs-plane-version", "1.2.5", "openchoreo-observability-plane chart version, when no plane is installed yet (an installed plane keeps its own)")
 	f.StringVar(&sreObsLogsVersion, "obs-logs-version", "0.5.3", "observability-logs-opensearch chart version, when no plane is installed yet")
@@ -147,7 +149,7 @@ func init() {
 	f.StringVar(&sreMCPHost, "mcp-hostname", "aep-mcp.openchoreo.localhost", "https hostname aep-api's SRE handoff route answers on, on the control-plane gateway (must match the platform chart's sreAgent.mcpHostname)")
 	f.IntVar(&sreMCPPort, "mcp-port", 8443, "https port of the control-plane gateway listener the SRE handoff route is on (k3d publishes 8443)")
 	f.StringVar(&sreAssetsRoot, "assets-root", "", "AE repository checkout holding the SRE extension assets (deployments/sre-agent-extensions); default: search upward from the working directory")
-	f.StringVar(&srePlatformStore, "platform-secret-store", defaultPlatformSecretStore, "ClusterSecretStore the platform chart installs for the aep/* OpenBao paths")
+	f.StringVar(&srePlatformStore, "platform-secret-store", "", "ClusterSecretStore the SRE ExternalSecrets read the platform's secrets from (default: the one the OpenChoreo plane oc.secret_target_plane names)")
 	f.StringVar(&srePlatformChart, "platform-chart", "", "Local path to the AEP platform chart, for the internal `aectl platform update` that flips sreAgent.* (mirrors `platform update`'s own --platform-chart; one of --platform-chart/--platform-version is required)")
 	f.StringVar(&srePlatformVersion, "platform-version", "", "AEP platform chart version, for the internal `aectl platform update` that flips sreAgent.* (mirrors `platform update`'s own --version; one of --platform-chart/--platform-version is required)")
 	f.StringVar(&sreLLMAPIKeyFile, "llm-api-key-file", "", "Path to a file holding the SRE agent's OpenAI-compatible API key, probed and written into the agent's Secret — the only way to set or rotate it; required on the first install, a re-run without it keeps the current key (read from this file, never taken as a flag value; must be given with --llm-model)")
@@ -161,7 +163,9 @@ func init() {
 
 // sreParams holds everything the value/manifest templates need.
 type sreParams struct {
-	ObsNamespace, PlatformSecretStore                         string
+	ObsNamespace, PlatformSecretStore string
+	// KeyPrefix is platform_secrets.key_prefix, which StoreKey applies.
+	KeyPrefix                                                 string
 	OCApiURL, ThunderJwksURL, ThunderTokenURL, ThunderAuthURL string
 	RcaImageRepo, RcaImageTag, RcaPullPolicy                  string
 	AdapterRepo, AdapterTag                                   string
@@ -188,6 +192,11 @@ type sreParams struct {
 	// with an otherwise-unchanged spec still trigger a fresh sync instead of
 	// waiting out the 1h refreshInterval — see waitForExternalSecretRefresh.
 	ForceSync string
+}
+
+// StoreKey is the store key of a platform secret path, for the templates.
+func (p sreParams) StoreKey(path string) string {
+	return platformsecrets.StoreKey(p.KeyPrefix, path)
 }
 
 // sreHandoffMCPPath is aep-api's SRE handoff MCP mount, the one path the
@@ -218,7 +227,12 @@ func sreInstallPreflight() error {
 	if srePlatformChart == "" && srePlatformVersion == "" {
 		return fmt.Errorf("--platform-chart or --platform-version is required (pins the platform chart this command's internal `aectl platform update` upgrades — without one it would silently pull the latest unpinned chart from GHCR)")
 	}
-	return requireAEStudioConfig()
+	if err := requireAEStudioConfig(); err != nil {
+		return err
+	}
+	// The SRE ExternalSecrets are applied with store keys under this prefix
+	// before the platform update would refuse it.
+	return validatePlatformSecretsKeyPrefix()
 }
 
 // sreIDPSupported refuses `sre install` where the platform IdP is not a
@@ -281,9 +295,16 @@ func runSreInstall(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	store := srePlatformStore
+	if store == "" {
+		if store, err = platformSecretStore(ctx, applier); err != nil {
+			return err
+		}
+	}
 	p := sreParams{
 		ObsNamespace:        sreObsNamespace,
-		PlatformSecretStore: srePlatformStore,
+		PlatformSecretStore: store,
+		KeyPrefix:           platformSecretsKeyPrefix(),
 		OCApiURL:            viper.GetString("oc.api_url"),
 		ThunderJwksURL:      idp.InCluster.JWKSURL,
 		ThunderTokenURL:     idp.InCluster.TokenURL,
@@ -327,16 +348,11 @@ func runSreInstall(cmd *cobra.Command, args []string) error {
 		ui.Warn(fmt.Sprintf("No observability plane in %q — installing chart %s.", sreObsNamespace, sreObsPlaneVersion))
 	}
 
-	// 2. Namespace + cluster-gateway-ca + secrets via OpenBao->ESO.
+	// 2. Namespace + cluster-gateway-ca + secrets via ESO.
 	if err := ensureNamespace(ctx, client, sreObsNamespace); err != nil {
 		return err
 	}
-	ui.Step("Applying obs-namespace ExternalSecrets (OpenBao->ESO)")
-	// Earlier aectl versions authored their own obs-namespace SecretStore,
-	// logging in as an OpenBao role nothing creates; it never became Ready.
-	if err := applier.Delete(ctx, "external-secrets.io/v1", "SecretStore", sreObsNamespace, "openbao"); err != nil {
-		return fmt.Errorf("remove the legacy openbao SecretStore: %w", err)
-	}
+	ui.Step("Applying obs-namespace ExternalSecrets")
 	if err := applyTemplate(ctx, applier, "sre-secrets", sreObsNamespace, sreAgentSecretsTmpl, p); err != nil {
 		return fmt.Errorf("apply secrets: %w (did you run `aectl platform install`?)", err)
 	}
@@ -366,7 +382,7 @@ func runSreInstall(cmd *cobra.Command, args []string) error {
 	// ESO must materialise these before the charts start.
 	for _, s := range wantSecrets {
 		if err := waitForSecret(ctx, client, sreObsNamespace, s, 2*time.Minute); err != nil {
-			return fmt.Errorf("%w\nESO did not sync %q — check the ExternalSecrets, the %s ClusterSecretStore, and that `aectl platform install` seeded OpenBao", err, s, srePlatformStore)
+			return fmt.Errorf("%w\nESO did not sync %q — check the ExternalSecrets, the %s ClusterSecretStore, and that `aectl platform install` wrote the platform's secrets", err, s, p.PlatformSecretStore)
 		}
 	}
 	ui.Success("Secrets synced")

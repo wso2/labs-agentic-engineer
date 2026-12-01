@@ -25,9 +25,12 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 
 	k8s "github.com/wso2/aep/aectl/internal/kubernetes"
+	"github.com/wso2/aep/aectl/internal/platformsecrets"
 	"github.com/wso2/aep/aectl/internal/ui"
 )
 
@@ -48,7 +51,7 @@ var sreUninstallCmd = &cobra.Command{
   4. Deletes the observability namespace and all namespaced resources inside it
      (ESO SecretStore/ExternalSecrets, synced Secrets, ConfigMaps, etc.)
 
-The AEP platform namespace (wso2-aep), OpenBao, the ESO controller, and all
+The AEP platform namespace (wso2-aep), the platform's secrets, the ESO controller, and all
 AEP platform resources are not affected. Only ESO SecretStore and ExternalSecret
 resources in the observability namespace are removed as part of step 4.`,
 	RunE: runSreUninstall,
@@ -61,9 +64,17 @@ func init() {
 }
 
 func runSreUninstall(cmd *cobra.Command, args []string) error {
+	ctx := context.Background()
+	client, err := k8s.NewClient(kubeconfig)
+	if err != nil {
+		return fmt.Errorf("connect to cluster: %w", err)
+	}
+	if err := refuseNamespaceWithPlatformSecrets(ctx, client, sreUninstallObsNamespace); err != nil {
+		return err
+	}
 	if !sreUninstallYes {
 		ui.Warn(fmt.Sprintf("This will permanently remove the SRE observability plane from namespace %q.", sreUninstallObsNamespace))
-		ui.Detail("The AEP platform, OpenBao, and ESO will NOT be affected.")
+		ui.Detail("The AEP platform, its secrets, and ESO will NOT be affected.")
 		fmt.Print("  Type \"yes\" to confirm: ")
 		scanner := bufio.NewScanner(os.Stdin)
 		scanner.Scan()
@@ -73,11 +84,6 @@ func runSreUninstall(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	ctx := context.Background()
-	client, err := k8s.NewClient(kubeconfig)
-	if err != nil {
-		return fmt.Errorf("connect to cluster: %w", err)
-	}
 	applier, err := k8s.NewApplier(kubeconfig)
 	if err != nil {
 		return fmt.Errorf("build applier: %w", err)
@@ -133,6 +139,21 @@ func runSreUninstall(cmd *cobra.Command, args []string) error {
 	} else {
 		ui.Success("SRE observability plane removed")
 	}
-	ui.Detail("AEP platform, OpenBao, and the ESO controller are still running.")
+	ui.Detail("The AEP platform, its secrets, and the ESO controller are untouched.")
 	return nil
+}
+
+// refuseNamespaceWithPlatformSecrets refuses to delete a namespace that holds
+// the platform's source Secret, whatever the config names, and one it cannot
+// check.
+func refuseNamespaceWithPlatformSecrets(ctx context.Context, client kubernetes.Interface, namespace string) error {
+	_, err := client.CoreV1().Secrets(namespace).Get(ctx, platformsecrets.SecretName, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("check namespace %s for the platform's secrets: %w", namespace, err)
+	default:
+		return fmt.Errorf("namespace %s holds the platform's secrets (Secret %s); refusing to delete it", namespace, platformsecrets.SecretName)
+	}
 }

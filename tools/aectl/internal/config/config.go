@@ -49,7 +49,8 @@ const ThunderAdminCredsSecretKey = "client-secret"
 
 // ConfigMapKeys is the canonical list of non-sensitive viper keys stored in
 // ConfigMapName. thunder.admin_client_secret is intentionally absent — it is
-// managed by OpenBao/ESO and read from the ThunderAdminCredsSecret instead.
+// one of the platform's secrets and read from the ThunderAdminCredsSecret
+// instead.
 var ConfigMapKeys = []string{
 	"thunder.namespace",
 	"thunder.url",
@@ -80,6 +81,8 @@ var ConfigMapKeys = []string{
 	"ae_studio.webhook_relay.enabled",
 	"ae_studio.jev.enabled",
 	"ae_studio.jev.url",
+	"platform_secrets.namespace",
+	"platform_secrets.key_prefix",
 	"gateway.hostname",
 	"environment.idp_base_domain",
 	"environment.gateway_base_domain",
@@ -214,6 +217,15 @@ var keyRegistry = map[string]configKeyMeta{
 	// aep/jev-api-key`.
 	"ae_studio.jev.enabled": {required: false, kind: kindBool},
 	"ae_studio.jev.url":     {required: false, kind: kindString},
+	// The namespace of the platform's source Secret (aep-platform-secrets),
+	// which aectl writes and the chart's PushSecret pushes to the store.
+	// Passed as platformSecrets.namespace on install and update. Absent is
+	// aep-kv.
+	"platform_secrets.namespace": {required: false, kind: kindString},
+	// The root of the platform's keys in the secret store: a key is
+	// <key_prefix>/<path without aep/>. Passed as platformSecrets.keyPrefix
+	// on install and update. Absent is aep.
+	"platform_secrets.key_prefix": {required: false, kind: kindString},
 	// gateway.hostname, when set, lets `aectl platform install` configure the
 	// external gateway ingress non-interactively (CI-friendly path).
 	"gateway.hostname": {required: false, kind: kindString},

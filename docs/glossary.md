@@ -100,8 +100,12 @@ AEP selects one secrets provider per process (no fallback chain):
 
 ### `OpenBao`
 HashiCorp Vault fork. The local/OSS secret store behind OpenChoreo's planes
-(their `ClusterSecretStore`); aep-api stores secrets through OpenChoreo, not in
-OpenBao directly. Cloud overlay may use a different backend via SM-API.
+(their `ClusterSecretStore`). Neither aep-api nor aectl talks to it: aep-api
+stores secrets through OpenChoreo, and aectl writes the platform's own
+secrets into a Kubernetes Secret (`aep-platform-secrets`) that the platform
+chart's PushSecret pushes to that same store, whose name aectl reads from the
+plane. Cloud overlay may use a different
+backend via SM-API.
 
 ### `effective-key` — retired
 The git-service endpoint that returned the org's Anthropic key for the spec

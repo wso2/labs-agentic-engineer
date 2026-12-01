@@ -19,8 +19,6 @@ package cmd
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -62,7 +60,7 @@ func (r *syncRecorder) steps(missing []string, seeded []seededSecret, unsynced m
 	}
 }
 
-// ESO is always made to re-read OpenBao before anything reads a Secret, even
+// ESO is always made to push and pull before anything reads a Secret, even
 // with nothing seeded: a Secret may hold a value ESO is about to replace.
 func TestSyncClients_SyncsSecretsBeforeReadersEvenWithNothingSeeded(t *testing.T) {
 	r := &syncRecorder{}
@@ -78,7 +76,7 @@ func TestSyncClients_SyncsSecretsBeforeReadersEvenWithNothingSeeded(t *testing.T
 func TestSyncClients_SkipsClientsOfUnsyncedSecrets(t *testing.T) {
 	r := &syncRecorder{}
 	unsynced := map[string]string{aeStudioInternalSecretsName: "not synced"}
-	if err := syncClients(context.Background(), r.steps(nil, []seededSecret{{path: "aep/idp-clients/ae-studio-internal", value: "v"}}, unsynced)); err != nil {
+	if err := syncClients(context.Background(), r.steps(nil, []seededSecret{{path: "aep/idp-clients/ae-studio-internal"}}, unsynced)); err != nil {
 		t.Fatal(err)
 	}
 	if r.setup != 1 || len(r.skip) != 1 || r.skip["ae-studio-internal-client"] == "" {
@@ -86,11 +84,12 @@ func TestSyncClients_SkipsClientsOfUnsyncedSecrets(t *testing.T) {
 	}
 }
 
-// A wiped store must be refused before anything is written or registered.
-func TestSyncClients_WipedStoreRefusesWritingNothing(t *testing.T) {
+// Missing platform secrets are refused before anything is written or
+// registered.
+func TestSyncClients_MissingSecretsRefusesWritingNothing(t *testing.T) {
 	r := &syncRecorder{}
 	err := syncClients(context.Background(), r.steps([]string{"aep/postgres-password"}, nil, nil))
-	if err == nil || !strings.Contains(err.Error(), "wiped") || !strings.Contains(err.Error(), "aep/postgres-password") {
+	if err == nil || !strings.Contains(err.Error(), "aectl platform install") || !strings.Contains(err.Error(), "aep/postgres-password") {
 		t.Fatalf("err = %v", err)
 	}
 	if len(r.order) != 0 {
@@ -170,17 +169,16 @@ func TestClientSecretNames_LeavesOutASecretOnlySkippedClientsRead(t *testing.T) 
 	}
 }
 
-// Only an org client secret that was generated, and not restored from a
-// cluster Secret, leaves a connected org with the previous value.
+// Only a generated org client secret leaves a connected org with the
+// previous value.
 func TestRegeneratedOrgClientSecrets(t *testing.T) {
 	seeded := []seededSecret{
-		{path: "aep/idp-clients/org-publisher"},                              // generated
-		{path: "aep/idp-clients/org-studio", from: "aep-org-client-secrets"}, // restored
-		{path: "aep/idp-clients/aep-api-client"},                             // not an org client
+		{path: "aep/idp-clients/org-publisher"},  // an org client
+		{path: "aep/idp-clients/aep-api-client"}, // not an org client
 	}
 	got := regeneratedOrgClientSecrets(seeded)
 	if len(got) != 1 || got[0] != "aep/idp-clients/org-publisher" {
-		t.Fatalf("got %v, want only the generated org-publisher", got)
+		t.Fatalf("got %v, want only org-publisher", got)
 	}
 	if got := regeneratedOrgClientSecrets(nil); len(got) != 0 {
 		t.Fatalf("got %v from an empty run", got)
@@ -200,8 +198,8 @@ func TestOrgClientRepairWarning_StepsInOrder(t *testing.T) {
 	if register < 0 || restart < 0 || reconnect < 0 || register >= restart || restart >= reconnect {
 		t.Fatalf("steps missing or out of order (register=%d restart=%d reconnect=%d): %s", register, restart, reconnect, msg)
 	}
-	if msg := orgClientRepairWarning([]seededSecret{{path: "aep/idp-clients/org-studio", from: "aep-org-client-secrets"}}); msg != "" {
-		t.Fatalf("a restored secret needs no repair, got: %s", msg)
+	if msg := orgClientRepairWarning([]seededSecret{{path: "aep/idp-clients/aep-api-client"}}); msg != "" {
+		t.Fatalf("a non-org secret needs no repair, got: %s", msg)
 	}
 }
 
@@ -259,38 +257,19 @@ func TestReportInstallOutcome(t *testing.T) {
 	}
 }
 
-func TestGeneratedNamesMatchClientVaultNames(t *testing.T) {
+func TestGeneratedNamesMatchClientPathNames(t *testing.T) {
 	have := map[string]bool{}
 	for _, d := range thunderClients() {
-		if d.vaultName != "" {
-			have[d.vaultName] = true
+		if d.pathName != "" {
+			have[d.pathName] = true
 		}
 	}
 	if len(have) != len(generatedThunderClientNames) {
-		t.Fatalf("%d vaultNames vs %d generated names", len(have), len(generatedThunderClientNames))
+		t.Fatalf("%d pathNames vs %d generated names", len(have), len(generatedThunderClientNames))
 	}
 	for _, n := range generatedThunderClientNames {
 		if !have[n] {
 			t.Errorf("no client reads generated key %s", n)
-		}
-	}
-}
-
-// Only 200 is present and 404 missing; anything else fails closed.
-func TestPathExists_FailsClosed(t *testing.T) {
-	for status, want := range map[int]struct {
-		ok  bool
-		err bool
-	}{200: {true, false}, 404: {false, false}, 403: {false, true}, 500: {false, true}} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(status)
-			_, _ = w.Write([]byte(`{"errors":["denied"]}`))
-		}))
-		s := &openBaoSession{baseURL: srv.URL, token: "t"}
-		ok, err := s.pathExists(context.Background(), "aep/x")
-		srv.Close()
-		if ok != want.ok || (err != nil) != want.err {
-			t.Errorf("status %d: ok=%v err=%v", status, ok, err)
 		}
 	}
 }
@@ -307,7 +286,7 @@ func TestOrgClients(t *testing.T) {
 	for _, d := range orgClients() {
 		got[d.clientID] = d
 	}
-	for id, want := range map[string]struct{ vaultName, secretKey string }{
+	for id, want := range map[string]struct{ pathName, secretKey string }{
 		"aep-publisher-acme": {"org-publisher", "PLATFORM_IDP_ORG_PUBLISHER_SECRET"},
 		"ae-studio-acme":     {"org-studio", "PLATFORM_IDP_ORG_STUDIO_SECRET"},
 	} {
@@ -318,8 +297,8 @@ func TestOrgClients(t *testing.T) {
 		if d.clientType != "confidential" || d.orgOUHandle != "acme-unit" {
 			t.Errorf("%s: type %q under OU handle %q, want confidential under acme-unit", id, d.clientType, d.orgOUHandle)
 		}
-		if d.vaultName != want.vaultName || d.secretKey != want.secretKey || d.secretName != orgClientSecretsName {
-			t.Errorf("%s: vault name %q, key %q in %q", id, d.vaultName, d.secretKey, d.secretName)
+		if d.pathName != want.pathName || d.secretKey != want.secretKey || d.secretName != orgClientSecretsName {
+			t.Errorf("%s: path name %q, key %q in %q", id, d.pathName, d.secretKey, d.secretName)
 		}
 	}
 	if len(got) != 2 {

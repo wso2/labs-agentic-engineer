@@ -43,7 +43,7 @@ import (
 	"github.com/wso2/aep/aectl/internal/envidp"
 	aectlhelm "github.com/wso2/aep/aectl/internal/helm"
 	k8s "github.com/wso2/aep/aectl/internal/kubernetes"
-	"github.com/wso2/aep/aectl/internal/openbao"
+	"github.com/wso2/aep/aectl/internal/platformsecrets"
 	"github.com/wso2/aep/aectl/internal/ui"
 )
 
@@ -56,15 +56,6 @@ platform on a Kubernetes cluster.`,
 
 const (
 	minOCVersion = "1.2.5"
-
-	ocOpenBaoNamespace = "openbao"
-	ocOpenBaoRelease   = "openbao"
-	ocOpenBaoSA        = "external-secrets-openbao"
-
-	// OC's built-in openchoreo-secret-writer-role grants create/read/update/delete
-	// on secret/data/* — aep/* paths are covered. The upstream role binds any SA
-	// in the openbao namespace, so external-secrets-openbao qualifies directly.
-	ocWriteRole = "openchoreo-secret-writer-role"
 )
 
 var (
@@ -294,10 +285,12 @@ func imageTagOverrides(tag string) []string {
 
 var initCmd = &cobra.Command{
 	Use:   "install",
-	Short: "Provision OpenBao secrets, install the platform, and set up the platform IdP's clients",
+	Short: "Write the platform's secrets, install the platform, and set up the platform IdP's clients",
 	Long: `Full AEP platform installation in one command:
   1. Validates the cluster config (imported via 'aectl platform config import')
-  2. Seeds all platform secrets into OpenChoreo's built-in OpenBao instance
+  2. Writes the platform's secrets into the aep-platform-secrets Secret
+     (namespace platform_secrets.namespace, default aep-kv), which the
+     chart's PushSecret pushes to the secret store
   3. Installs or upgrades the platform Helm chart (idempotent)
   4. Registers AEP's OAuth clients on the platform IdP (see platform.idp.clients below)
   5. Waits for all platform pods to be ready
@@ -317,7 +310,7 @@ organization, with the credential of the organization's admin application
 (--idp-admin-client-id-file, --idp-admin-client-secret-file). It reads the
 credential for this run and never stores it. It checks the credential before
 it changes the cluster. It does not change an application that exists: a
-wrong setting, or a secret that is not the one in this install's vault, stops
+wrong setting, or a secret that is not the one in this install's secrets, stops
 the install after the chart is installed. --replace-client-secrets has
 Asgardeo issue a new secret in the second case.
 
@@ -353,7 +346,7 @@ func init() {
 	_ = viper.BindPFlag("oc.secret_target_plane.kind", initCmd.Flags().Lookup("secret-target-plane-kind"))
 	initCmd.Flags().String("secret-target-plane-name", "", "Name of the OpenChoreo plane aep-api's secrets are stored on (overrides config; empty leaves the chart default, default)")
 	_ = viper.BindPFlag("oc.secret_target_plane.name", initCmd.Flags().Lookup("secret-target-plane-name"))
-	initCmd.Flags().BoolVar(&initReuseSecrets, "reuse-secrets", false, "Skip secret prompts and reuse secrets already seeded in OpenBao (for reinstall or upgrade)")
+	initCmd.Flags().BoolVar(&initReuseSecrets, "reuse-secrets", false, "Skip secret prompts and reuse the platform's secrets a previous install wrote (for reinstall or upgrade)")
 	initCmd.Flags().StringVar(&initAddons, "addons", "", `Comma-separated addon IDs to install without prompting (e.g. "idp-app,postgres-cnpg"). Use "none" to skip addons, "all" to install everything. Omit for interactive selection.`)
 	initCmd.Flags().StringVar(&initAEStudioImageDesignAgent, "ae-studio-image-design-agent", "", "Full image ref of the ae-studio pod's design-agent container (aeStudio.images.designAgent)")
 	initCmd.Flags().StringVar(&initAEStudioImageCollab, "ae-studio-image-collab", "", "Full image ref of the ae-studio pod's collab container (aeStudio.images.collab)")
@@ -431,31 +424,32 @@ func runAEPInit(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	applier, err := k8s.NewApplier(kubeconfig)
+	if err != nil {
+		return fmt.Errorf("connect to cluster: %w", err)
+	}
+	secretStore, err := platformSecretStore(ctx, applier)
+	if err != nil {
+		return err
+	}
+	ui.Success("Secret store " + secretStore)
+	secretsValues, err := platformSecretsOverrides(secretStore)
+	if err != nil {
+		return err
+	}
+
+	secrets := platformsecrets.New(k8sClient, platformSecretsNamespace())
 	if initReuseSecrets {
 		fmt.Println()
-		sp := ui.NewSpinner("Verifying existing OpenBao secrets")
+		sp := ui.NewSpinner("Verifying the platform's existing secrets")
 		sp.Start()
-		if err := reconcileReusedOpenBaoSecrets(ctx, initPlatformNamespace); err != nil {
+		if err := reconcileReusedPlatformSecrets(ctx, secrets); err != nil {
 			sp.Fail("Secret verification failed")
 			return fmt.Errorf("reuse-secrets verification failed: %w\nRemove --reuse-secrets to run a fresh install", err)
 		}
 		sp.Success("Existing secrets verified")
 	} else {
 		fmt.Println()
-		anthropicKey := strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY"))
-		if anthropicKey == "" {
-			var err error
-			anthropicKey, err = readMaskedInput("Anthropic API key")
-			if err != nil {
-				return fmt.Errorf("read Anthropic API key: %w", err)
-			}
-			if anthropicKey == "" {
-				return fmt.Errorf("an Anthropic API key is required")
-			}
-		} else {
-			ui.Success("Anthropic API key (from env)")
-		}
-
 		// The Thunder admin credentials register the clients on a ThunderID
 		// aectl administers. An IdP outside the cluster has none to ask for.
 		var adminClientID, adminClientSecret string
@@ -488,8 +482,8 @@ func runAEPInit(cmd *cobra.Command, args []string) error {
 		}
 
 		fmt.Println()
-		if err := provisionOpenBao(ctx, initPlatformNamespace, anthropicKey, adminClientID, adminClientSecret); err != nil {
-			return fmt.Errorf("provision OpenBao: %w", err)
+		if err := provisionPlatformSecrets(ctx, secrets, adminClientID, adminClientSecret); err != nil {
+			return fmt.Errorf("write the platform's secrets: %w", err)
 		}
 	}
 
@@ -533,6 +527,7 @@ func runAEPInit(cmd *cobra.Command, args []string) error {
 	if u := viper.GetString("oc.observability_api_url"); u != "" {
 		helmArgs = append(helmArgs, "--set", "observer.baseURL="+u)
 	}
+	helmArgs = append(helmArgs, secretsValues...)
 	helmArgs = append(helmArgs, secretStoreOverrides(
 		viper.GetString("oc.secret_target_plane.kind"), viper.GetString("oc.secret_target_plane.name"))...)
 	helmArgs = append(helmArgs, "--set",
@@ -552,8 +547,9 @@ func runAEPInit(cmd *cobra.Command, args []string) error {
 	helmSp.Success(fmt.Sprintf("%s installed", chartLabel))
 
 	// The Postgres role and the Thunder clients below are set from ESO-synced
-	// Secrets, so ESO re-reads OpenBao first: a Secret otherwise holds what ESO
-	// synced up to an hour ago, and its next refresh would undo both.
+	// Secrets, so ESO pushes the source Secret and pulls them first: a Secret
+	// otherwise holds what ESO synced up to an hour ago, and its next refresh
+	// would undo both.
 	unsynced, err := syncPlatformExternalSecrets(ctx, initPlatformNamespace)
 	if err != nil {
 		return err
@@ -591,10 +587,7 @@ func runAEPInit(cmd *cobra.Command, args []string) error {
 	case config.ClientsAsgardeo:
 		ui.Step("Setting up the Asgardeo applications")
 		skip = clientsReadingUnsynced(unsynced)
-		// The vault is opened only if a secret has to be written back.
-		put, stopVault := lazyVaultPut()
-		err := doAsgardeoSetup(ctx, k8sClient, initPlatformNamespace, consoleURL, idpAdmin, put, skip, platformPodsReadyTimeout)
-		stopVault()
+		err := doAsgardeoSetup(ctx, k8sClient, initPlatformNamespace, consoleURL, idpAdmin, secrets.Put, skip, platformPodsReadyTimeout)
 		if err != nil {
 			return err
 		}
@@ -958,103 +951,21 @@ func shortToolVersion(name string, args ...string) string {
 	return strings.TrimSpace(line)
 }
 
-// openBaoSession is an authenticated port-forward to OC's OpenBao. stop
-// tears the port-forward down.
-type openBaoSession struct {
-	baseURL, token string
-	stop           func()
-}
-
-// openOpenBaoSession port-forwards to OpenBao and logs in with the cluster's
-// Kubernetes auth, the same way provisionOpenBao does.
-func openOpenBaoSession(ctx context.Context) (*openBaoSession, error) {
-	pfCmd, err := openbao.PortForward(ctx, ocOpenBaoNamespace, ocOpenBaoRelease, kubeconfig)
-	if err != nil {
-		return nil, err
-	}
-	stop := func() { _ = pfCmd.Process.Kill() }
-
-	baseURL := "http://localhost:" + openbao.LocalPort
-	if err := openbao.WaitForReachable(ctx, baseURL, 30*time.Second); err != nil {
-		stop()
-		return nil, fmt.Errorf("OpenBao not reachable: %w", err)
-	}
-	saToken, err := openbao.GetSAToken(ctx, ocOpenBaoNamespace, ocOpenBaoSA, kubeconfig)
-	if err != nil {
-		stop()
-		return nil, err
-	}
-	token, err := openbao.KubernetesLogin(ctx, baseURL, ocWriteRole, saToken)
-	if err != nil {
-		stop()
-		return nil, err
-	}
-	return &openBaoSession{baseURL: baseURL, token: token, stop: stop}, nil
-}
-
-// put writes value at path, over what the store holds there. It is for a
-// value the caller received and nothing else holds.
-func (s *openBaoSession) put(ctx context.Context, path, value string) error {
-	_, err := openbao.Must(ctx, "PUT", s.baseURL, s.token, "/v1/secret/data/"+path, map[string]interface{}{
-		"data": map[string]interface{}{"value": value},
-	})
-	return err
-}
-
-// putCreateOnly writes value at path as a KV v2 create-only (cas 0): the store
-// refuses to overwrite an existing key, which comes back as errSecretExists.
-func (s *openBaoSession) putCreateOnly(ctx context.Context, path, value string) error {
-	result, status, err := openbao.Req(ctx, "PUT", s.baseURL, s.token, "/v1/secret/data/"+path, map[string]interface{}{
-		"options": map[string]interface{}{"cas": 0},
-		"data":    map[string]interface{}{"value": value},
-	})
-	if err != nil {
-		return err
-	}
-	// A cas-0 conflict means another writer created the key between our
-	// existence check and this write. We keep theirs and do NOT wait for it
-	// to reach the cluster Secret: it was not seeded by us, so the caller
-	// has no value to verify against.
-	if status == 400 && strings.Contains(fmt.Sprint(result), "check-and-set") {
-		return errSecretExists
-	}
-	if status >= 300 {
-		// Status and the store's error field only; never the request body.
-		return fmt.Errorf("OpenBao PUT %s returned %d: %v", path, status, result["errors"])
-	}
-	return nil
-}
-
-// reconcileReusedOpenBaoSecrets backs --reuse-secrets: it requires every
-// non-generated secret path to exist in OpenBao (a previous install seeded
-// them) and tops up, create-only, the generated secrets a store from an older
-// install may lack: the Thunder client secrets and, with the relay on, the
-// webhook relay seed. Those are the only things it writes.
-func reconcileReusedOpenBaoSecrets(ctx context.Context, platformNamespace string) error {
-	s, err := openOpenBaoSession(ctx)
-	if err != nil {
-		return err
-	}
-	defer s.stop()
-
-	missing, err := s.missingRequiredPaths(ctx)
+// reconcileReusedPlatformSecrets backs --reuse-secrets: it requires every
+// non-generated secret path in the source Secret (a previous install wrote
+// them) and every imported one, and tops up, create-only, the generated
+// client secrets and, with the relay on, the webhook relay seed. Those are
+// the only things it writes.
+func reconcileReusedPlatformSecrets(ctx context.Context, s *platformsecrets.Store) error {
+	st := sourceSeedStore(ctx, s)
+	missing, err := missingRequiredPaths(st)
 	if err != nil {
 		return err
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("the following secrets are not in OpenBao:\n  %s", strings.Join(missing, "\n  "))
+		return fmt.Errorf("the following secrets are not in %s:\n  %s", s.Ref(), strings.Join(missing, "\n  "))
 	}
-
-	recover, err := newClusterSecretRecovery(ctx, platformNamespace)
-	if err != nil {
-		return err
-	}
-	st := s.seedStore(ctx, recover)
-	// The client secrets: Thunder's are generated where missing; imported ones
-	// are imported, restored from the cluster where the store lost them, and
-	// required.
-	restored, err := requireImportedClientSecrets(st)
-	if err != nil {
+	if err := requireImportedSecrets(st); err != nil {
 		return err
 	}
 	seeded, err := seedGeneratedSecrets(generatedClientSecrets(), st)
@@ -1064,20 +975,19 @@ func reconcileReusedOpenBaoSecrets(ctx context.Context, platformNamespace string
 		warnRegeneratedOrgClientSecrets(seeded)
 		return err
 	}
-	for _, line := range describeSeeded(append(restored, seeded...)) {
+	for _, line := range describeSeeded(seeded) {
 		ui.Detail(line)
 	}
 	warnRegeneratedOrgClientSecrets(seeded)
 	return topUpWebhookRelaySeed(st)
 }
 
-// requiredOpenBaoPaths are the secrets an install seeds that aectl does not
-// generate on top-up. Missing any of them means the store was wiped (or never
-// installed), not that it predates one Thunder client. The Thunder admin
-// credentials are among them only where the IdP is Thunder.
-func requiredOpenBaoPaths() []string {
+// requiredPlatformPaths are the secrets an install writes that aectl does not
+// generate on top-up. Missing any of them means the source Secret was lost
+// (or never written), not that it predates one Thunder client. The Thunder
+// admin credentials are among them only where the IdP is Thunder.
+func requiredPlatformPaths() []string {
 	paths := []string{
-		"aep/anthropic-api-key",
 		"aep/postgres-password",
 		"aep/opensearch-username",
 		"aep/opensearch-password",
@@ -1091,36 +1001,19 @@ func requiredOpenBaoPaths() []string {
 	)
 }
 
-// missingRequiredPaths returns the requiredOpenBaoPaths absent from the store.
-func (s *openBaoSession) missingRequiredPaths(ctx context.Context) ([]string, error) {
+// missingRequiredPaths returns the requiredPlatformPaths absent from st.
+func missingRequiredPaths(st seedStore) ([]string, error) {
 	var missing []string
-	for _, path := range requiredOpenBaoPaths() {
-		ok, err := s.pathExists(ctx, path)
+	for _, path := range requiredPlatformPaths() {
+		ok, err := st.exists(path)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("check secret %s: %w", path, err)
 		}
 		if !ok {
 			missing = append(missing, path)
 		}
 	}
 	return missing, nil
-}
-
-// pathExists is true on 200 and false on 404. Any other status (403, 5xx,
-// a sealed store) is an error: guessing "missing" would let a seed or a wipe
-// verdict stand on a failed read, so this fails closed.
-func (s *openBaoSession) pathExists(ctx context.Context, path string) (bool, error) {
-	result, status, err := openbao.Req(ctx, "GET", s.baseURL, s.token, "/v1/secret/data/"+path, nil)
-	if err != nil {
-		return false, fmt.Errorf("check secret %s: %w", path, err)
-	}
-	switch status {
-	case 200:
-		return true, nil
-	case 404:
-		return false, nil
-	}
-	return false, fmt.Errorf("check secret %s: OpenBao returned %d: %v", path, status, result["errors"])
 }
 
 // generatedThunderClientNames are the Thunder clients whose secret aectl
@@ -1154,37 +1047,25 @@ func thunderClientSecretValue(name string) (string, error) {
 	return bootstrap.GeneratePassword(32)
 }
 
-// provisionOpenBao writes the install's inputs into OC's built-in OpenBao
+// provisionPlatformSecrets writes the install's inputs into the source Secret
 // and seeds the generated platform secrets it lacks, never rewriting one it
-// has (platform_secrets.go says why). A key the store lost (the local OpenBao
-// is in memory) is restored from the cluster Secret ESO last synced it into.
-func provisionOpenBao(ctx context.Context, platformNamespace, anthropicKey, thunderAdminClientID, thunderAdminClientSecret string) error {
-	sp := ui.NewSpinner("Connecting to OpenBao")
+// has (platform_secrets.go says why).
+func provisionPlatformSecrets(ctx context.Context, s *platformsecrets.Store, thunderAdminClientID, thunderAdminClientSecret string) error {
+	sp := ui.NewSpinner("Writing the platform's secrets to " + s.Ref())
 	sp.Start()
 
-	session, err := openOpenBaoSession(ctx)
-	if err != nil {
-		sp.Fail("Connecting to OpenBao failed")
+	// Imported secrets are an operator's: checked before anything is
+	// written, so a missing import stops the install with nothing changed.
+	if err := requireImportedSecrets(sourceSeedStore(ctx, s)); err != nil {
+		sp.Fail("Imported secrets missing")
 		return err
 	}
-	defer session.stop()
-
-	recover, err := newClusterSecretRecovery(ctx, platformNamespace)
-	if err != nil {
-		sp.Fail("Reading the cluster's synced secrets failed")
-		return err
-	}
-
-	// Imported client secrets are the IdP admin's: checked (and
-	// restored where the store lost them) before anything is written, so a
-	// missing import stops the install with nothing changed.
-	if _, err := requireImportedClientSecrets(session.seedStore(ctx, recover)); err != nil {
-		sp.Fail("Imported client secrets missing")
+	if err := s.EnsureNamespace(ctx); err != nil {
+		sp.Fail("Creating the namespace failed")
 		return err
 	}
 
 	inputs := []platformInput{
-		{"aep/anthropic-api-key", anthropicKey},
 		{"aep/opensearch-username", "admin"},
 	}
 	if administersThunder() {
@@ -1193,8 +1074,7 @@ func provisionOpenBao(ctx context.Context, platformNamespace, anthropicKey, thun
 			platformInput{"aep/thunder-admin/client-secret", thunderAdminClientSecret},
 		)
 	}
-	sp.Update("Writing secrets")
-	seeded, err := writePlatformSecrets(ctx, session, inputs, recover)
+	seeded, err := writePlatformSecrets(ctx, s, inputs)
 	if err != nil {
 		sp.Fail("Writing secrets failed")
 		// What the seed wrote before it failed stays written, and the next
@@ -1218,21 +1098,14 @@ func provisionOpenBao(ctx context.Context, platformNamespace, anthropicKey, thun
 // by legacy setup scripts (setup-aep.sh) without Helm ownership labels. Helm
 // refuses to adopt them on install, so we delete and let the chart recreate.
 func deleteOrphanedResources(ctx context.Context) error {
-	// cluster-scoped: clusterauthzrolebinding, clustertrait
-	// namespaced:     secretstore (lives in initPlatformNamespace)
 	resources := []struct {
-		kind, name, namespace string
+		kind, name string
 	}{
-		{"clusterauthzrolebinding", "aep-api-client-binding", ""},
-		{"clustertrait", "api-configuration", ""},
-		// Old namespaced SecretStore replaced by ClusterSecretStore aep-platform.
-		{"secretstore", "openbao", initPlatformNamespace},
+		{"clusterauthzrolebinding", "aep-api-client-binding"},
+		{"clustertrait", "api-configuration"},
 	}
 	for _, r := range resources {
 		args := []string{"delete", r.kind, r.name, "--ignore-not-found"}
-		if r.namespace != "" {
-			args = append(args, "-n", r.namespace)
-		}
 		if kubeconfig != "" {
 			args = append([]string{"--kubeconfig", kubeconfig}, args...)
 		}
@@ -1547,7 +1420,7 @@ func syncPostgresPassword(ctx context.Context, k8sClient *kubernetes.Clientset, 
 	// A Secret ESO has not refreshed holds a value it may be about to replace:
 	// setting the role to it is the drift this sync exists to prevent.
 	if reason, ok := unsynced[postgresSecretName]; ok {
-		sp.Fail("postgres-secrets is not in sync with OpenBao")
+		sp.Fail("postgres-secrets is not in sync with the platform's secrets")
 		return fmt.Errorf("%s/%s: %s", namespace, postgresSecretName, reason)
 	}
 

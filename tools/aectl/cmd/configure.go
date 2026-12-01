@@ -52,7 +52,7 @@ used at install time.
 
 All keys from the file are written; keys absent from the file are stored
 as empty (their zero value). thunder.admin_client_secret is intentionally
-ignored — it is managed by OpenBao/ESO and never stored in the ConfigMap.
+ignored — it is one of the platform's secrets and never stored in the ConfigMap.
 
 Start from the defaults template:
   aep platform config import --config ~/aectl-configs/defaults.yaml`,
@@ -86,7 +86,7 @@ func runConfigImport(cmd *cobra.Command, args []string) error {
 	}
 
 	if fv.IsSet("thunder.admin_client_secret") {
-		ui.Warn("thunder.admin_client_secret is managed by OpenBao/ESO — ignoring")
+		ui.Warn("thunder.admin_client_secret is one of the platform's secrets, not config — ignoring")
 	}
 
 	// Write ALL recognised keys. Keys absent from the file are stored as empty
