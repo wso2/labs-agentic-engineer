@@ -128,7 +128,7 @@ tls:
 ae_studio:
   webhook_relay:
     # Gives each org's AE Studio pod a webhook-relay container on its own
-    # smee.io channel (derived from the OpenBao seed aep/webhook-relay-seed),
+    # smee.io channel (derived from the platform secret aep/webhook-relay-seed),
     # so GitHub reaches a local k3d install's repo hooks. smee.io is a
     # third-party public relay: never true in production (absent = false).
     enabled: true
@@ -140,6 +140,14 @@ ae_studio:
     # file and drops any value set by hand. url: "" is Jev's default endpoint.
     enabled: false
     url: ""
+
+# Where aectl writes the platform's own secrets: one Secret,
+# aep-platform-secrets, in this namespace. The chart's PushSecret pushes it to
+# the secret store, where the platform's ExternalSecrets read it. aectl
+# creates the namespace and Helm never owns it, so uninstalling the chart
+# keeps the secrets. Absent is aep-kv.
+platform_secrets:
+  namespace: "aep-kv"
 
 # The ThunderID aectl administers. Read when aectl registers the platform
 # IdP's clients (platform.idp.clients thunder, below, or unset), where all

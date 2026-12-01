@@ -1,6 +1,6 @@
 # AGENTS.md — tools/aectl
 
-AEP Control Plane CLI. Single binary (`aectl`) that installs AEP, provisions OpenBao, and creates the OAuth clients of the platform IdP (on ThunderID, or in an Asgardeo organization).
+AEP Control Plane CLI. Single binary (`aectl`) that installs AEP, writes the platform's secrets, and creates the OAuth clients of the platform IdP (on ThunderID, or in an Asgardeo organization).
 
 ## Commands
 
@@ -13,7 +13,7 @@ go build -o aectl .  # build CLI
 | Package | Purpose |
 |---------|---------|
 | `cmd/` | Cobra commands for the CLI (`platform`, `config`, `secret`, `sre`, `uninstall`) |
-| `internal/openbao/` | HTTP client for OpenBao API |
+| `internal/platformsecrets/` | The source Secret of the platform's secrets (`aep-platform-secrets`): one key per store path, create-only and overwrite writes |
 | `internal/thunder/` | Thunder admin client (OAuth app registration over HTTP), port-forward |
 | `internal/asgardeo/` | Client of the Application Management API of an Asgardeo organization, for `platform.idp.clients: asgardeo`: creates AE's applications, lists the wrong settings of an application that exists, checks a secret by a token request, regenerates a secret |
 | `internal/kubernetes/` | k8s client helpers (Job runner, port-forward) |
@@ -64,14 +64,15 @@ tokens reads by them.
 ## Thunder clients and seeds
 
 - `aepThunderClients` (`cmd/thunder_cli.go`) is the canonical client list; each
-  confidential client's secret is generated once, seeded in OpenBao under
-  `aep/idp-clients/<vaultName>` (`generatedThunderClientNames`,
-  `cmd/platform.go`) and delivered OpenBao → ESO → Secret → env.
-  `ae-studio-internal-client` (vault name `ae-studio-internal`, env
+  confidential client's secret is generated once, written into the
+  platform's secrets at `aep/idp-clients/<pathName>`
+  (`generatedThunderClientNames`, `cmd/platform.go`) and delivered source
+  Secret → PushSecret → store → ESO → Secret → env (see "Platform secrets").
+  `ae-studio-internal-client` (path name `ae-studio-internal`, env
   `AE_STUDIO_INTERNAL_CLIENT_SECRET`) carries no org claims
   (`noUserAttributes`), and is `optional` (its own Secret, `aep-ae-studio-internal-secrets`; a
   missing Secret skips the client with a warning).
-  `aectl-openchoreo-client` (`aectlOpenChoreoClientID`, vault name
+  `aectl-openchoreo-client` (`aectlOpenChoreoClientID`, path name
   `aectl-openchoreo`, env `AECTL_OPENCHOREO_CLIENT_SECRET`) is aectl's own
   client: aectl calls OpenChoreo's Secret API with it. Its secret is in its
   own Secret, `aep-aectl-client-secrets`, which no pod reads. The platform
@@ -81,7 +82,7 @@ tokens reads by them.
 - `orgClients` (`cmd/thunder_cli.go`) adds the two clients of the org:
   `aep-publisher-<org>` and `ae-studio-<org>`. `aectl` registers them under
   the organization unit that `platform.idp.org_handle` names (`OrgOUHandle`,
-  `internal/thunder`). It does not create an organization unit. Their vault
+  `internal/thunder`). It does not create an organization unit. Their path
   names are `org-publisher` and `org-studio`, and aep-api reads their secrets
   from the `aep-org-client-secrets` Secret. `aectl` does not register
   `aep-system-client` on the platform ThunderID, because aep-api administers
@@ -116,19 +117,48 @@ tokens reads by them.
   of `aectl` uses `platform.idp.*`.
   `envidp` builds the environment Thunders' trust of the platform IdP from
   the same endpoints on `https://<host>:8443`.
-- `platform install` overwrites (plain PUT) every OpenBao seed it owns: the
-  `aep/idp-clients/<vaultName>` secrets,
-  `aep/anthropic-api-key`, `aep/postgres-password`, `aep/webhook-relay-seed`
-  (relay on or off), `aep/opensearch-{username,password}` and
-  `aep/thunder-admin/client-{id,secret}` (`cmd/platform.go`, the `secrets`
-  list). `install --reuse-secrets` overwrites nothing (the one exception is
-  `--replace-client-secrets`, see "Asgardeo clients"): it requires
-  `requiredOpenBaoPaths` and tops up, create-only, missing Thunder client
-  secrets and (relay on) the relay seed. `platform update` writes only
-  `aep/webhook-relay-seed`, create-only and only with
-  `ae_studio.webhook_relay.enabled` (or the legacy `webhook.local_smee.enabled`
-  while the new key is unset) (`cmd/webhook_relay.go`). `aep/agents-jwt-secret`, `aep/task-signing-key`,
-  `aep/webhook-secret` and `aep/openbao-token` are no longer seeded or required.
+
+## Platform secrets
+
+aectl does not talk to the store
+([ADR-0055](../../docs/decisions/ADR-0055-a-secrets-source-is-a-kubernetes-secret-pushed-to-the-vault.md)).
+
+- **Source.** aectl writes the platform's secrets into one Secret,
+  `aep-platform-secrets`, in the namespace `platform_secrets.namespace`
+  (default `aep-kv`, passed as the chart value `platformSecrets.namespace`)
+  (`internal/platformsecrets`). Each key is a store path without `aep/`,
+  with `/` as `.`. aectl creates the namespace. Helm owns neither.
+- **Push and pull.** The chart's PushSecret `aep-platform-secrets`
+  (`templates/external-secrets/push-secret.yaml`) pushes each key to its
+  path in the `aep-platform` ClusterSecretStore. The chart's ExternalSecrets
+  pull the paths into the Secrets that pods read. `platformSecretPaths`
+  (`cmd/platform_secrets.go`) gives the same paths for each config.
+  `TestPlatformSecretPaths_MatchTheChartsPushSecret` renders the chart and
+  compares the two.
+- **Install.** `platform install` overwrites its inputs:
+  `aep/opensearch-username`, and with `platform.idp.clients: thunder` also
+  `aep/thunder-admin/client-{id,secret}`. It writes each generated secret
+  only when its key is absent: `aep/postgres-password`,
+  `aep/opensearch-password`, `aep/webhook-relay-seed` and the secrets of
+  `generatedClientSecrets`. Before Helm it stops when an imported secret is
+  absent (`requireImportedSecrets`): the imported client secrets, and
+  `aep/jev-api-key` with `ae_studio.jev.enabled`.
+- **Other writes.** `install --reuse-secrets` writes no input. It requires
+  `requiredPlatformPaths` and the imported secrets, and writes, create-only,
+  the missing generated client secrets and (relay on) the relay seed.
+  `platform update` writes only `aep/webhook-relay-seed`, create-only and
+  only with `ae_studio.webhook_relay.enabled` (or the legacy
+  `webhook.local_smee.enabled` while the new key is unset)
+  (`cmd/webhook_relay.go`). Before Helm it stops when a key the chart
+  pushes is missing (`requirePushedSecrets`). `platform secret import` writes one key. On an
+  installed platform it then pushes and pulls that key. The one overwrite of
+  a generated secret is `--replace-client-secrets` (see "Asgardeo clients").
+- **Sync.** Before aectl reads an ESO-synced Secret, `syncPlatformSecretsNow`
+  force-syncs the PushSecret, then the ExternalSecrets. When the push does
+  not complete, every target Secret is unsynced and nothing is pulled.
+- **Not written.** `aep/anthropic-api-key`, `aep/agents-jwt-secret`,
+  `aep/task-signing-key`, `aep/webhook-secret` and `aep/openbao-token` are
+  not written or required.
 
 ## Imported clients
 
@@ -141,12 +171,11 @@ organization is an example. What differs from the sections above:
   `deployments/scripts/ae-asgardeo-apps.sh`) and imports five secrets under
   `aep/idp-clients/`: `aep-api-client`, `ae-studio-internal`,
   `aectl-openchoreo`, `org-publisher` and `org-studio` (`importedClientNames`,
-  `cmd/platform_secrets.go`). `requireImportedClientSecrets` restores a
-  secret that OpenBao lost from the cluster Secret that holds it. Then it
-  stops, with the import command, for each secret that is still missing.
+  `cmd/platform_secrets.go`). `requireImportedSecrets` stops, with the
+  import command, for each secret that is missing.
   `platform install` calls it before it writes its own inputs.
   `install --reuse-secrets` and `platform sync-clients` call it too.
-  `platformInputPaths`, `requiredOpenBaoPaths` and `generatedClientSecrets`
+  `platformInputPaths`, `requiredPlatformPaths` and `generatedClientSecrets`
   leave out the Thunder admin credentials and the Thunder client secrets.
 - **Helm values.** The JWKS and token URLs are the public ones.
   `aeStudioExtraEgress` has no IdP rule, because the pod's NetworkPolicy
@@ -187,12 +216,12 @@ What differs:
   that exists: a wrong setting stops the command.
 - **A secret that does not match.** Asgardeo does not return a secret and
   does not accept one for an application that exists. `SecretWorks` asks the
-  organization for a token with the secret of the vault. If the token is
+  organization for a token with the install's secret. If the token is
   refused, the command stops. With `--replace-client-secrets`,
   `RegenerateSecret` gets a new secret from Asgardeo, and `aectl` writes it
-  over the vault path. This is the only write of `aectl` over a client
-  secret that the vault holds, and `install --reuse-secrets` does it too
-  with the flag.
+  over the key in the platform's secrets. This is the only write of `aectl`
+  over a client secret that exists, and `install --reuse-secrets` does it
+  too with the flag.
 - **Pods that hold an old secret.** A pod takes a secret only when it
   starts. The pod template of each Deployment that reads a client Secret
   holds a checksum of the Secret (`clientSecretChecksumAnnotation`).
@@ -201,7 +230,7 @@ What differs:
   writes the checksum to each Deployment whose checksum is not the checksum
   of the Secret, in one patch for all its stale Secrets. The changed pod
   template restarts the Deployment. A Deployment that has no checksum is
-  restarted once. Thus a run that stopped after the write to the vault is
+  restarted once. Thus a run that stopped after the write of the secret is
   completed by the next run. A replaced secret whose Secret did not sync is
   an error. `waitForRollouts` then waits until each reader has rolled out,
   in every run, and a rollout that does not finish is an error.

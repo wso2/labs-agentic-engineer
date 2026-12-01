@@ -18,56 +18,47 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha3"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"github.com/spf13/viper"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/kubernetes"
 
 	"github.com/wso2/aep/aectl/internal/bootstrap"
 	"github.com/wso2/aep/aectl/internal/config"
 	k8s "github.com/wso2/aep/aectl/internal/kubernetes"
-	"github.com/wso2/aep/aectl/internal/openbao"
+	"github.com/wso2/aep/aectl/internal/platformsecrets"
 )
 
+// The platform's secrets live in one source Secret (internal/platformsecrets),
+// which the chart's PushSecret pushes to the store and its ExternalSecrets
+// pull back where pods read them.
+//
 // A platform secret aectl GENERATES (as opposed to one it is given, like the
 // Thunder admin credentials) is created once and never rewritten: something
-// outside OpenBao holds it from then on. The Postgres volume keeps the role
-// password it was initialised with, Thunder keeps each client's registered
-// secret, GitHub keeps every hook's relay channel (derived from the relay
-// seed), OpenSearch keeps its admin password. Rewriting one rotates it behind
-// those holders' backs, and ESO carries the new value into the cluster only at
-// its next refresh (up to an hour later), so the break shows up at the next pod
-// restart, far from the run that caused it.
-//
-// The local OpenBao is in memory, so a pod restart does lose every key. The
-// cluster still holds each one: ESO keeps the last value it synced in the
-// target Secret. Seeding restores a missing key from there before it would
-// generate a new one, which turns an OpenBao restart into a no-op for every
-// holder above.
+// outside the source Secret holds it from then on. The Postgres volume keeps
+// the role password it was initialised with, Thunder keeps each client's
+// registered secret, GitHub keeps every hook's relay channel (derived from the
+// relay seed), OpenSearch keeps its admin password. Rewriting one rotates it
+// behind those holders' backs.
 
 // generatedSecret is one platform secret aectl generates. generate is nil
-// for a key an operator imports (`platform secret import`): seeding then only
-// restores it from the cluster, and leaves it absent when nothing holds it.
+// for a key an operator imports (`platform secret import`), which seeding
+// never writes.
 type generatedSecret struct {
 	path     string
 	generate func() (string, error)
 }
 
-// importedPlatformSecrets are keys an operator imports that the platform reads
-// through ESO, restored like the generated ones after an OpenBao restart: the
-// Jev key and, with imported clients, the client secrets.
-func importedPlatformSecrets() []generatedSecret {
-	return append([]generatedSecret{{path: "aep/jev-api-key"}}, importedClientSecrets()...)
-}
+// jevKeyPath is the Jev key, imported, and pushed only with Jev on.
+const jevKeyPath = "aep/jev-api-key"
 
 // importedClientNames are the clients whose secrets the IdP's admin creates
 // where aectl creates none (on Asgardeo: deployments/scripts/ae-asgardeo-apps.sh)
@@ -98,36 +89,77 @@ func importedClientSecrets() []generatedSecret {
 	return out
 }
 
-// requireImportedClientSecrets is the imported-clients install's check that each
-// imported client secret is in the vault. One the vault lost and the cluster
-// still holds (the local OpenBao is in memory) is restored first, and
-// returned. One that nothing holds is an error naming the command that
-// imports it; it is never generated, since only the IdP's admin has it.
-func requireImportedClientSecrets(st seedStore) ([]seededSecret, error) {
-	secrets := importedClientSecrets()
-	restored, err := seedGeneratedSecrets(secrets, st)
-	if err != nil {
-		return restored, err
+// importedSecretPaths are the secrets this install pushes that only an
+// operator has: the imported client secrets, and the Jev key with Jev on.
+func importedSecretPaths() []string {
+	var paths []string
+	for _, s := range importedClientSecrets() {
+		paths = append(paths, s.path)
 	}
+	if viper.GetBool("ae_studio.jev.enabled") {
+		paths = append(paths, jevKeyPath)
+	}
+	return paths
+}
+
+// requireImportedSecrets checks that each of importedSecretPaths is in the
+// source Secret. A missing one is an error naming the command that imports
+// it: aectl never generates one, and the chart's PushSecret would fail on it.
+func requireImportedSecrets(st seedStore) error {
 	var missing []string
-	for _, s := range secrets {
-		ok, err := st.exists(s.path)
+	for _, path := range importedSecretPaths() {
+		ok, err := st.exists(path)
 		if err != nil {
-			return restored, fmt.Errorf("check secret %s: %w", s.path, err)
+			return fmt.Errorf("check secret %s: %w", path, err)
 		}
 		if !ok {
-			missing = append(missing, s.path)
+			missing = append(missing, path)
 		}
 	}
 	if len(missing) == 0 {
-		return restored, nil
+		return nil
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d client secret(s) of the platform IdP are not in OpenBao. With platform.idp.clients imported aectl creates no client: the IdP's admin creates them (on Asgardeo with deployments/scripts/ae-asgardeo-apps.sh, which writes one file per secret). Import each:", len(missing))
+	fmt.Fprintf(&b, "%d imported secret(s) are not in the platform's secrets. The IdP's admin creates the clients of platform.idp.clients imported (on Asgardeo with deployments/scripts/ae-asgardeo-apps.sh, which writes one file per secret), and ae_studio.jev.enabled needs the Jev key. Import each:", len(missing))
 	for _, path := range missing {
 		fmt.Fprintf(&b, "\n  aectl platform secret import --path %s --value-file <file>", path)
 	}
-	return restored, errors.New(b.String())
+	return errors.New(b.String())
+}
+
+// requirePushedSecrets checks that each path the chart pushes for the current
+// config is in the source Secret, for a command that writes none of them. A
+// missing one is an error naming what writes it: an install for a generated
+// or input secret, an import for an imported one.
+func requirePushedSecrets(st seedStore) error {
+	missing, err := missingPushedPaths(st)
+	if err != nil {
+		return err
+	}
+	imported := importedSecretPaths()
+	missing = slices.DeleteFunc(missing, func(path string) bool { return slices.Contains(imported, path) })
+	var errMissing error
+	if len(missing) > 0 {
+		errMissing = fmt.Errorf("%d secret(s) the chart pushes are not in the platform's secrets: %s. Run aectl platform install --reuse-secrets, which writes them", len(missing), strings.Join(missing, ", "))
+	}
+	return errors.Join(errMissing, requireImportedSecrets(st))
+}
+
+// missingPushedPaths returns the paths the chart pushes for the current
+// config that the source Secret lacks. While one is missing, ESO does not
+// complete the push.
+func missingPushedPaths(st seedStore) ([]string, error) {
+	var missing []string
+	for _, path := range platformSecretPaths() {
+		ok, err := st.exists(path)
+		if err != nil {
+			return nil, fmt.Errorf("check secret %s: %w", path, err)
+		}
+		if !ok {
+			missing = append(missing, path)
+		}
+	}
+	return missing, nil
 }
 
 // generatedThunderClientSecrets are the Thunder clients' generated secrets.
@@ -156,7 +188,7 @@ func generatedAsgardeoClientSecrets() []generatedSecret {
 			continue
 		}
 		out = append(out, generatedSecret{
-			path:     d.vaultPath(),
+			path:     d.storePath(),
 			generate: func() (string, error) { return bootstrap.GenerateHex(32) },
 		})
 	}
@@ -185,36 +217,34 @@ func generatedPlatformSecrets() []generatedSecret {
 	}, generatedClientSecrets()...)
 }
 
-// seededSecret is a key seedGeneratedSecrets wrote. value is held only to
-// verify the cluster caught up; it is never logged. from names the cluster
-// Secret it was restored from ("" = generated).
-type seededSecret struct{ path, value, from string }
-
-// errSecretExists is what a put returns when the store refused to overwrite an
-// existing key (KV v2 check-and-set), which seeding treats as "already there".
-var errSecretExists = errors.New("secret already exists")
-
-// recoverFunc returns the value ESO last synced from an OpenBao path into the
-// cluster and the Secret it read it from, or "" when no Secret holds one.
-type recoverFunc func(path string) (value, from string, err error)
+// seededSecret is a key seedGeneratedSecrets generated and wrote.
+type seededSecret struct{ path string }
 
 // seedStore is the store side of seeding: exists reports a key, put writes one
-// create-only (errSecretExists when it is already there), recover (optional)
-// reads a key's last synced value back out of the cluster.
+// create-only (platformsecrets.ErrExists when it is already there).
 type seedStore struct {
-	exists  func(path string) (bool, error)
-	put     func(path, value string) error
-	recover recoverFunc
+	exists func(path string) (bool, error)
+	put    func(path, value string) error
 }
 
-// seedGeneratedSecrets writes each of secrets that the store lacks and never
-// touches one it has. A missing key takes the value the cluster still holds
-// for it when there is one, a fresh value only when there is none. A key that
-// appears between the check and the write (errSecretExists) is kept. It
+// sourceSeedStore is the source Secret as a seed target.
+func sourceSeedStore(ctx context.Context, s *platformsecrets.Store) seedStore {
+	return seedStore{
+		exists: func(path string) (bool, error) { return s.Exists(ctx, path) },
+		put:    func(path, value string) error { return s.Create(ctx, path, value) },
+	}
+}
+
+// seedGeneratedSecrets generates and writes each of secrets that the store
+// lacks and never touches one it has. An imported one (no generator) is left
+// absent. A key that appears between the check and the write is kept. It
 // returns what it wrote.
 func seedGeneratedSecrets(secrets []generatedSecret, st seedStore) ([]seededSecret, error) {
 	var seeded []seededSecret
 	for _, g := range secrets {
+		if g.generate == nil {
+			continue
+		}
 		ok, err := st.exists(g.path)
 		if err != nil {
 			return seeded, fmt.Errorf("check secret %s: %w", g.path, err)
@@ -222,41 +252,19 @@ func seedGeneratedSecrets(secrets []generatedSecret, st seedStore) ([]seededSecr
 		if ok {
 			continue
 		}
-		var value, from string
-		if st.recover != nil {
-			// Fails closed: a failed read must not be taken for "the cluster
-			// holds nothing", which would rotate the key.
-			if value, from, err = st.recover(g.path); err != nil {
-				return seeded, fmt.Errorf("read the cluster's copy of %s: %w", g.path, err)
-			}
-		}
-		if value == "" && g.generate == nil {
-			continue
-		}
-		if value == "" {
-			if value, err = g.generate(); err != nil {
-				return seeded, fmt.Errorf("generate %s: %w", g.path, err)
-			}
-			from = ""
+		value, err := g.generate()
+		if err != nil {
+			return seeded, fmt.Errorf("generate %s: %w", g.path, err)
 		}
 		if err := st.put(g.path, value); err != nil {
-			if errors.Is(err, errSecretExists) {
+			if errors.Is(err, platformsecrets.ErrExists) {
 				continue
 			}
 			return seeded, fmt.Errorf("write %s: %w", g.path, err)
 		}
-		seeded = append(seeded, seededSecret{path: g.path, value: value, from: from})
+		seeded = append(seeded, seededSecret{path: g.path})
 	}
 	return seeded, nil
-}
-
-// seedStore is s as a seed target; recover may be nil.
-func (s *openBaoSession) seedStore(ctx context.Context, recover recoverFunc) seedStore {
-	return seedStore{
-		exists:  func(path string) (bool, error) { return s.pathExists(ctx, path) },
-		put:     func(path, value string) error { return s.putCreateOnly(ctx, path, value) },
-		recover: recover,
-	}
 }
 
 // platformInput is a secret an install is given, written as given.
@@ -265,15 +273,13 @@ type platformInput struct{ path, value string }
 // writePlatformSecrets writes an install's inputs (overwriting: they are what
 // the caller supplied this run) and seeds the generated secrets the store
 // lacks. It returns what it seeded.
-func writePlatformSecrets(ctx context.Context, s *openBaoSession, inputs []platformInput, recover recoverFunc) ([]seededSecret, error) {
+func writePlatformSecrets(ctx context.Context, s *platformsecrets.Store, inputs []platformInput) ([]seededSecret, error) {
 	for _, in := range inputs {
-		if _, err := openbao.Must(ctx, "PUT", s.baseURL, s.token, "/v1/secret/data/"+in.path, map[string]interface{}{
-			"data": map[string]interface{}{"value": in.value},
-		}); err != nil {
-			return nil, fmt.Errorf("write %s: %w", in.path, err)
+		if err := s.Put(ctx, in.path, in.value); err != nil {
+			return nil, err
 		}
 	}
-	return seedGeneratedSecrets(append(generatedPlatformSecrets(), importedPlatformSecrets()...), s.seedStore(ctx, recover))
+	return seedGeneratedSecrets(generatedPlatformSecrets(), sourceSeedStore(ctx, s))
 }
 
 // externalSecretAPIVersion is the ESO API the chart's ExternalSecrets use.
@@ -287,7 +293,7 @@ type externalSecretLister interface {
 }
 
 // externalSecretRef is one key of an ExternalSecret: the Secret key it fills
-// from an OpenBao path's "value" property.
+// from a store path's "value" property.
 type externalSecretRef struct {
 	namespace, externalSecret, secret, key, path string
 }
@@ -322,78 +328,26 @@ func externalSecretRefs(items []unstructured.Unstructured) []externalSecretRef {
 	return refs
 }
 
-// clusterSecretRecovery reads a path's last synced value from the Secrets the
-// cluster's ExternalSecrets fill from it, the platform namespace's first (the
-// one the platform's own pods and Thunder registration read), then the rest
-// in a stable order. The first non-empty value wins.
-func clusterSecretRecovery(ctx context.Context, es externalSecretLister, c kubernetes.Interface, platformNamespace string) (recoverFunc, error) {
-	items, err := es.List(ctx, externalSecretAPIVersion, "ExternalSecret", "")
-	if err != nil {
-		return nil, fmt.Errorf("list ExternalSecrets: %w", err)
-	}
-	byPath := map[string][]externalSecretRef{}
-	for _, r := range externalSecretRefs(items) {
-		byPath[r.path] = append(byPath[r.path], r)
-	}
-	for _, refs := range byPath {
-		sort.SliceStable(refs, func(i, j int) bool {
-			pi, pj := refs[i].namespace == platformNamespace, refs[j].namespace == platformNamespace
-			if pi != pj {
-				return pi
-			}
-			return refs[i].namespace+"/"+refs[i].secret < refs[j].namespace+"/"+refs[j].secret
-		})
-	}
-	return func(path string) (string, string, error) {
-		for _, r := range byPath[path] {
-			sec, err := c.CoreV1().Secrets(r.namespace).Get(ctx, r.secret, metav1.GetOptions{})
-			if apierrors.IsNotFound(err) {
-				continue
-			}
-			if err != nil {
-				return "", "", fmt.Errorf("read Secret %s/%s: %w", r.namespace, r.secret, err)
-			}
-			if v := string(sec.Data[r.key]); v != "" {
-				return v, r.namespace + "/" + r.secret, nil
-			}
-		}
-		return "", "", nil
-	}, nil
-}
-
-// newClusterSecretRecovery is clusterSecretRecovery on the kubeconfig's cluster.
-func newClusterSecretRecovery(ctx context.Context, platformNamespace string) (recoverFunc, error) {
-	a, err := k8s.NewApplier(kubeconfig)
-	if err != nil {
-		return nil, fmt.Errorf("connect to cluster: %w", err)
-	}
-	c, err := k8s.NewClient(kubeconfig)
-	if err != nil {
-		return nil, fmt.Errorf("connect to cluster: %w", err)
-	}
-	return clusterSecretRecovery(ctx, a, c, platformNamespace)
-}
-
-// platformSecretPaths is every OpenBao path the platform's pods read through
-// ESO that an install writes or requires: its inputs, the generated secrets,
-// and the imported client secrets. Their Secrets are synced
-// before anything reads them.
+// platformSecretPaths is every store path the chart's PushSecret pushes for
+// this config (templates/external-secrets/push-secret.yaml lists the same):
+// the install's inputs, the generated secrets (the relay seed with the relay
+// on), and the imported ones. Each must be in the source Secret before Helm,
+// and their Secrets are synced before anything reads them.
 func platformSecretPaths() []string {
 	paths := append([]string(nil), platformInputPaths()...)
 	for _, g := range generatedPlatformSecrets() {
+		if g.path == webhookRelaySeedPath && !webhookRelayEnabled() {
+			continue
+		}
 		paths = append(paths, g.path)
 	}
-	for _, g := range importedClientSecrets() {
-		paths = append(paths, g.path)
-	}
-	return paths
+	return append(paths, importedSecretPaths()...)
 }
 
 // platformInputPaths are the paths an install writes from its inputs. The
 // Thunder admin credentials are inputs only where the IdP is Thunder.
 func platformInputPaths() []string {
 	paths := []string{
-		"aep/anthropic-api-key",
 		"aep/opensearch-username",
 	}
 	if !administersThunder() {
@@ -405,54 +359,39 @@ func platformInputPaths() []string {
 	)
 }
 
-// externalSecretSyncTimeout bounds the wait for ESO to re-read OpenBao.
+// pushSecretAPIVersion is the ESO API the chart's PushSecret uses.
+const pushSecretAPIVersion = "external-secrets.io/v1alpha1"
+
+// platformPushSecretName is the chart's PushSecret of the source Secret.
+const platformPushSecretName = platformsecrets.SecretName
+
+// externalSecretSyncTimeout bounds each wait for ESO to push or pull.
 const externalSecretSyncTimeout = 90 * time.Second
 
-// syncExternalSecretsNow makes ESO re-read OpenBao now for every ExternalSecret
-// in namespace that fills a key from one of paths, and waits until each has
-// synced since. It returns the target Secrets that did not (Secret name ->
-// reason).
-//
-// A reader of an ESO-synced Secret (the Postgres role sync, Thunder client
-// registration) must run after this: the Secret otherwise holds whatever ESO
-// synced up to an hour ago, and acting on a value ESO is about to replace is
-// a rotation that lands at the next refresh.
-func syncExternalSecretsNow(ctx context.Context, es externalSecretLister, namespace string, paths []string, timeout time.Duration) (map[string]string, error) {
-	items, err := es.List(ctx, externalSecretAPIVersion, "ExternalSecret", namespace)
-	if err != nil {
-		return nil, fmt.Errorf("list ExternalSecrets in %s: %w", namespace, err)
-	}
-	want := map[string]bool{}
-	for _, p := range paths {
-		want[p] = true
-	}
-	targets := map[string]string{} // ExternalSecret -> target Secret
-	for _, r := range externalSecretRefs(items) {
-		if want[r.path] {
-			targets[r.externalSecret] = r.secret
-		}
-	}
-
-	// Second resolution: a sync in the same second as the nudge counts.
-	since := time.Now().UTC().Truncate(time.Second)
+// forceSync annotates each named ESO object so ESO reconciles it now, and
+// waits until each is Ready with a sync of the annotated object. It returns
+// the ones that did not (name -> reason).
+func forceSync(ctx context.Context, es externalSecretLister, apiVersion, kind, namespace string, names []string, timeout time.Duration) (map[string]string, error) {
 	patch := fmt.Sprintf(`{"metadata":{"annotations":{"force-sync":%q}}}`, strconv.FormatInt(time.Now().UnixNano(), 10))
-	unsynced := map[string]string{}
-	for name, secret := range targets {
-		if err := es.Patch(ctx, externalSecretAPIVersion, "ExternalSecret", namespace, name, types.MergePatchType, []byte(patch)); err != nil {
-			unsynced[secret] = fmt.Sprintf("could not nudge ExternalSecret %s: %v", name, err)
-			delete(targets, name)
+	failed := map[string]string{}
+	pending := map[string]bool{}
+	for _, name := range names {
+		if err := es.Patch(ctx, apiVersion, kind, namespace, name, types.MergePatchType, []byte(patch)); err != nil {
+			failed[name] = fmt.Sprintf("could not nudge %s %s/%s: %v", kind, namespace, name, err)
+			continue
 		}
+		pending[name] = true
 	}
 
 	deadline := time.Now().Add(timeout)
-	for len(targets) > 0 {
-		for name := range targets {
-			obj, err := es.Get(ctx, externalSecretAPIVersion, "ExternalSecret", namespace, name)
-			if err == nil && obj != nil && syncedSince(obj, since) {
-				delete(targets, name)
+	for len(pending) > 0 {
+		for name := range pending {
+			obj, err := es.Get(ctx, apiVersion, kind, namespace, name)
+			if err == nil && obj != nil && syncedAsIs(obj) {
+				delete(pending, name)
 			}
 		}
-		if len(targets) == 0 || time.Now().After(deadline) {
+		if len(pending) == 0 || time.Now().After(deadline) {
 			break
 		}
 		select {
@@ -461,17 +400,89 @@ func syncExternalSecretsNow(ctx context.Context, es externalSecretLister, namesp
 		case <-time.After(2 * time.Second):
 		}
 	}
-	for name, secret := range targets {
-		unsynced[secret] = fmt.Sprintf("ExternalSecret %s/%s did not sync from OpenBao within %s", namespace, name, timeout)
+	for name := range pending {
+		failed[name] = fmt.Sprintf("%s %s/%s did not sync within %s", kind, namespace, name, timeout)
+	}
+	return failed, nil
+}
+
+// externalSecretTargets maps each ExternalSecret in namespace that fills a key
+// from one of paths to its target Secret.
+func externalSecretTargets(ctx context.Context, es externalSecretLister, namespace string, paths []string) (map[string]string, error) {
+	items, err := es.List(ctx, externalSecretAPIVersion, "ExternalSecret", namespace)
+	if err != nil {
+		return nil, fmt.Errorf("list ExternalSecrets in %s: %w", namespace, err)
+	}
+	want := map[string]bool{}
+	for _, p := range paths {
+		want[p] = true
+	}
+	targets := map[string]string{}
+	for _, r := range externalSecretRefs(items) {
+		if want[r.path] {
+			targets[r.externalSecret] = r.secret
+		}
+	}
+	return targets, nil
+}
+
+// syncExternalSecretsNow makes ESO pull now every ExternalSecret in namespace
+// that fills a key from one of paths, and waits until each has synced since.
+// It returns the target Secrets that did not (Secret name -> reason).
+//
+// A reader of an ESO-synced Secret (the Postgres role sync, Thunder client
+// registration) must run after this: the Secret otherwise holds whatever ESO
+// synced up to an hour ago, and acting on a value ESO is about to replace is
+// a rotation that lands at the next refresh.
+func syncExternalSecretsNow(ctx context.Context, es externalSecretLister, namespace string, paths []string, timeout time.Duration) (map[string]string, error) {
+	targets, err := externalSecretTargets(ctx, es, namespace, paths)
+	if err != nil {
+		return nil, err
+	}
+	failed, err := forceSync(ctx, es, externalSecretAPIVersion, "ExternalSecret", namespace, slices.Collect(maps.Keys(targets)), timeout)
+	if err != nil {
+		return nil, err
+	}
+	unsynced := map[string]string{}
+	for name, reason := range failed {
+		unsynced[targets[name]] = reason
 	}
 	return unsynced, nil
 }
 
-// syncedSince reports an ExternalSecret Ready with a refresh at or after t.
-func syncedSince(es *unstructured.Unstructured, t time.Time) bool {
-	refreshed, _, _ := unstructured.NestedString(es.Object, "status", "refreshTime")
-	at, err := time.Parse(time.RFC3339, refreshed)
-	if err != nil || at.Before(t) {
+// syncPlatformSecretsNow pushes the source Secret in sourceNamespace to the
+// store, then pulls the ExternalSecrets of paths in platformNamespace. When
+// the push does not complete, every target Secret is unsynced: a pull would
+// only bring back what the store held before.
+func syncPlatformSecretsNow(ctx context.Context, es externalSecretLister, platformNamespace, sourceNamespace string, paths []string, timeout time.Duration) (map[string]string, error) {
+	failed, err := forceSync(ctx, es, pushSecretAPIVersion, "PushSecret", sourceNamespace, []string{platformPushSecretName}, timeout)
+	if err != nil {
+		return nil, err
+	}
+	reason, pushFailed := failed[platformPushSecretName]
+	if !pushFailed {
+		return syncExternalSecretsNow(ctx, es, platformNamespace, paths, timeout)
+	}
+	targets, err := externalSecretTargets(ctx, es, platformNamespace, paths)
+	if err != nil {
+		return nil, err
+	}
+	if len(targets) == 0 {
+		return nil, fmt.Errorf("push to the store: %s", reason)
+	}
+	unsynced := map[string]string{}
+	for _, secret := range targets {
+		unsynced[secret] = "not pushed to the store: " + reason
+	}
+	return unsynced, nil
+}
+
+// syncedAsIs reports an ESO object Ready with a sync of its current metadata:
+// status.syncedResourceVersion is the version ESO computes for the object it
+// synced.
+func syncedAsIs(es *unstructured.Unstructured) bool {
+	synced, _, _ := unstructured.NestedString(es.Object, "status", "syncedResourceVersion")
+	if synced != esoResourceVersion(es) {
 		return false
 	}
 	conds, _, _ := unstructured.NestedSlice(es.Object, "status", "conditions")
@@ -484,14 +495,50 @@ func syncedSince(es *unstructured.Unstructured, t time.Time) bool {
 	return false
 }
 
-// syncPlatformExternalSecrets is syncExternalSecretsNow of every platform
+// esoResourceVersion is ESO's GetResourceVersion (ESO 2.0.1,
+// pkg/controllers/util): the generation and a SHA3-224 of the labels and
+// annotations as fmt prints them.
+func esoResourceVersion(obj *unstructured.Unstructured) string {
+	type meta struct {
+		annotations map[string]string
+		labels      map[string]string
+	}
+	h := sha3.Sum224(fmt.Appendf(nil, "%+v", meta{obj.GetAnnotations(), obj.GetLabels()}))
+	return fmt.Sprintf("%d-%x", obj.GetGeneration(), h)
+}
+
+// syncPlatformExternalSecrets is syncPlatformSecretsNow of every platform
 // secret path on the kubeconfig's cluster.
 func syncPlatformExternalSecrets(ctx context.Context, namespace string) (map[string]string, error) {
 	a, err := k8s.NewApplier(kubeconfig)
 	if err != nil {
 		return nil, fmt.Errorf("connect to cluster: %w", err)
 	}
-	return syncExternalSecretsNow(ctx, a, namespace, platformSecretPaths(), externalSecretSyncTimeout)
+	return syncPlatformSecretsNow(ctx, a, namespace, platformSecretsNamespace(), platformSecretPaths(), externalSecretSyncTimeout)
+}
+
+// platformSecretsNamespace is the namespace of the source Secret
+// (platform_secrets.namespace), passed to the chart as
+// platformSecrets.namespace.
+func platformSecretsNamespace() string {
+	if ns := viper.GetString("platform_secrets.namespace"); ns != "" {
+		return ns
+	}
+	return platformsecrets.DefaultNamespace
+}
+
+// platformSecretsOverrides is the chart value naming that namespace.
+func platformSecretsOverrides() []string {
+	return []string{"--set", "platformSecrets.namespace=" + platformSecretsNamespace()}
+}
+
+// openPlatformSecrets is the source Secret's store on the kubeconfig's cluster.
+func openPlatformSecrets() (*platformsecrets.Store, error) {
+	c, err := k8s.NewClient(kubeconfig)
+	if err != nil {
+		return nil, fmt.Errorf("connect to cluster: %w", err)
+	}
+	return platformsecrets.New(c, platformSecretsNamespace()), nil
 }
 
 // clientsReadingUnsynced maps unsynced Secrets to the clients of idpClients
@@ -507,18 +554,18 @@ func clientsReadingUnsynced(unsynced map[string]string) map[string]string {
 	return skip
 }
 
-// orgClientVaultPaths are the vault paths of the org's two client secrets
+// orgClientStorePaths are the store paths of the org's two client secrets
 // (orgClients).
-var orgClientVaultPaths = []string{"aep/idp-clients/org-publisher", "aep/idp-clients/org-studio"}
+var orgClientStorePaths = []string{"aep/idp-clients/org-publisher", "aep/idp-clients/org-studio"}
 
 // regeneratedOrgClientSecrets lists the org's client secrets that a seed run
-// generated, and did not restore from a cluster Secret. aep-api stores these
-// two in the org's references when the org connects GitHub, so a new value
-// leaves an org that is already connected with the previous one.
+// generated. aep-api stores these two in the org's references when the org
+// connects GitHub, so a new value leaves an org that is already connected
+// with the previous one.
 func regeneratedOrgClientSecrets(seeded []seededSecret) []string {
 	var paths []string
 	for _, s := range seeded {
-		if s.from == "" && slices.Contains(orgClientVaultPaths, s.path) {
+		if slices.Contains(orgClientStorePaths, s.path) {
 			paths = append(paths, s.path)
 		}
 	}
@@ -543,11 +590,7 @@ func orgClientRepairWarning(seeded []seededSecret) string {
 func describeSeeded(seeded []seededSecret) []string {
 	var lines []string
 	for _, s := range seeded {
-		if s.from != "" {
-			lines = append(lines, fmt.Sprintf("Restored %s from Secret %s", s.path, s.from))
-		} else {
-			lines = append(lines, "Generated "+s.path)
-		}
+		lines = append(lines, "Generated "+s.path)
 	}
 	return lines
 }

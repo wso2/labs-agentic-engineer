@@ -26,6 +26,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/wso2/aep/aectl/internal/config"
+	"github.com/wso2/aep/aectl/internal/platformsecrets"
 	"github.com/wso2/aep/aectl/internal/ui"
 
 	k8s "github.com/wso2/aep/aectl/internal/kubernetes"
@@ -35,19 +36,18 @@ var syncClientsNamespace string
 
 var syncClientsCmd = &cobra.Command{
 	Use:   "sync-clients",
-	Short: "Seed missing client secrets; set the Postgres role and the platform IdP's clients from OpenBao",
+	Short: "Seed missing client secrets; set the Postgres role and the platform IdP's clients from the platform's secrets",
 	Long: `Brings an already-installed platform's secret holders in line with
-OpenBao, without a full install and without rotating anything:
+the platform's secrets (the aep-platform-secrets Secret), without a full
+install and without rotating anything:
 
-  0. Refuses, writing nothing, if OpenBao lacks any non-generated platform
-     secret (a restarted in-memory OpenBao: re-run 'make dev-env', whose
-     install restores every generated key from the cluster Secrets ESO last
-     synced it into).
-  1. Writes only the MISSING generated aep/idp-clients/* keys to OpenBao
-     (create-only), each restored from its cluster Secret when one holds it.
-  2. Makes ESO re-read OpenBao for every platform ExternalSecret and waits
-     (90s) until each has synced, so the steps below read what OpenBao holds,
-     not what ESO synced up to an hour ago.
+  0. Refuses, writing nothing, if the Secret lacks any non-generated
+     platform secret or an imported one (re-run 'aectl platform install').
+  1. Writes only the MISSING generated aep/idp-clients/* keys (create-only).
+  2. Makes ESO push the Secret to the store and pull every platform
+     ExternalSecret, and waits (90s each) until they have synced, so the
+     steps below read what the Secret holds, not what ESO synced up to an
+     hour ago.
   3. Sets the Postgres role's password to postgres-secrets (idempotent).
   4. Registers or updates every Thunder client (idempotent), skipping with a
      warning any whose Secret did not sync. With platform.idp.clients asgardeo it
@@ -70,12 +70,12 @@ func init() {
 // syncClientsSteps are the cluster-touching steps of sync-clients, injectable
 // so the sequencing is unit-testable.
 type syncClientsSteps struct {
-	// missingRequired lists the non-generated OpenBao paths that are absent.
+	// missingRequired lists the non-generated paths that are absent.
 	missingRequired func(ctx context.Context) ([]string, error)
 	// seed writes the missing generated keys and returns what it wrote.
 	seed func(ctx context.Context) ([]seededSecret, error)
-	// syncSecrets makes ESO re-read OpenBao and returns the platform Secrets
-	// that did not catch up (Secret name -> reason).
+	// syncSecrets makes ESO push and pull now and returns the platform
+	// Secrets that did not catch up (Secret name -> reason).
 	syncSecrets func(ctx context.Context) (map[string]string, error)
 	// syncPostgres sets the Postgres role's password from postgres-secrets,
 	// refusing while that Secret is unsynced.
@@ -88,21 +88,21 @@ type syncClientsSteps struct {
 	idpName      string
 }
 
-// errOpenBaoWiped is returned when non-generated vault paths are missing:
-// the store restarted (it is in memory) or was never installed. Nothing is
+// errPlatformSecretsMissing is returned when non-generated paths are missing:
+// the platform was never installed, or its secrets were deleted. Nothing is
 // written: sync-clients has no source for the install's inputs.
-func errOpenBaoWiped(missing []string) error {
-	return fmt.Errorf("OpenBao is missing %d platform secret(s) (%s): it looks wiped (the local OpenBao is in memory) or never installed.\nNothing was written. Re-run 'make dev-env' (or 'aectl platform install'): it writes the install's inputs again and restores every generated key from the cluster Secret ESO last synced it into, so nothing rotates. See Local OpenBao wipe recovery in deployments/README.md",
+func errPlatformSecretsMissing(missing []string) error {
+	return fmt.Errorf("the platform's secrets lack %d non-generated secret(s) (%s): the platform is not installed, or its secrets were deleted.\nNothing was written. Run 'aectl platform install' (or 'make dev-env')",
 		len(missing), strings.Join(missing, ", "))
 }
 
 func syncClients(ctx context.Context, st syncClientsSteps) error {
 	missing, err := st.missingRequired(ctx)
 	if err != nil {
-		return fmt.Errorf("check OpenBao secrets: %w", err)
+		return fmt.Errorf("check the platform's secrets: %w", err)
 	}
 	if len(missing) > 0 {
-		return errOpenBaoWiped(missing)
+		return errPlatformSecretsMissing(missing)
 	}
 
 	ui.Step("Seeding missing client secrets")
@@ -114,20 +114,20 @@ func syncClients(ctx context.Context, st syncClientsSteps) error {
 		return fmt.Errorf("seed client secrets: %w", err)
 	}
 	if len(seeded) == 0 {
-		ui.Success("All client secrets already in OpenBao")
+		ui.Success("All client secrets already written")
 	}
 	for _, line := range describeSeeded(seeded) {
 		ui.Success(line)
 	}
 	warnRegeneratedOrgClientSecrets(seeded)
 
-	ui.Step("Syncing platform Secrets from OpenBao")
+	ui.Step("Syncing platform Secrets through the store")
 	unsynced, err := st.syncSecrets(ctx)
 	if err != nil {
 		return fmt.Errorf("sync platform Secrets: %w", err)
 	}
 	if len(unsynced) == 0 {
-		ui.Success("Platform Secrets in sync with OpenBao")
+		ui.Success("Platform Secrets in sync")
 	}
 	for name, reason := range unsynced {
 		ui.Warn(fmt.Sprintf("%s: %s", name, reason))
@@ -234,29 +234,18 @@ func runSyncClients(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("connect to cluster: %w", err)
 	}
-	session, err := openOpenBaoSession(ctx)
-	if err != nil {
-		return fmt.Errorf("connect to OpenBao: %w", err)
-	}
-	defer session.stop()
+	secrets := platformsecrets.New(k8sClient, platformSecretsNamespace())
+	st := sourceSeedStore(ctx, secrets)
 
 	steps := syncClientsSteps{
-		missingRequired: session.missingRequiredPaths,
-		// Thunder's client secrets are generated where missing. Imported ones
-		// are restored from the cluster where the store lost them,
-		// and required.
+		missingRequired: func(context.Context) ([]string, error) { return missingRequiredPaths(st) },
+		// The generated client secrets are written where missing. Imported
+		// ones are required.
 		seed: func(ctx context.Context) ([]seededSecret, error) {
-			recover, err := newClusterSecretRecovery(ctx, syncClientsNamespace)
-			if err != nil {
+			if err := requireImportedSecrets(st); err != nil {
 				return nil, err
 			}
-			st := session.seedStore(ctx, recover)
-			restored, err := requireImportedClientSecrets(st)
-			if err != nil {
-				return restored, err
-			}
-			seeded, err := seedGeneratedSecrets(generatedClientSecrets(), st)
-			return append(restored, seeded...), err
+			return seedGeneratedSecrets(generatedClientSecrets(), st)
 		},
 		syncSecrets: func(ctx context.Context) (map[string]string, error) {
 			return syncPlatformExternalSecrets(ctx, syncClientsNamespace)
@@ -285,7 +274,7 @@ func runSyncClients(cmd *cobra.Command, args []string) error {
 		}
 		steps.idpName = idpNameAsgardeo
 		steps.setupClients = func(ctx context.Context, skip map[string]string) error {
-			return doAsgardeoSetup(ctx, k8sClient, syncClientsNamespace, consolePublicURL(), admin, session.put, skip, syncClientsRolloutTimeout)
+			return doAsgardeoSetup(ctx, k8sClient, syncClientsNamespace, consolePublicURL(), admin, secrets.Put, skip, syncClientsRolloutTimeout)
 		}
 	}
 	return syncClients(ctx, steps)

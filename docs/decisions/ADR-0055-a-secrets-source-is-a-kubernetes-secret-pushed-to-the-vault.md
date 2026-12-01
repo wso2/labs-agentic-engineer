@@ -1,0 +1,73 @@
+# ADR-0055 — A secret's source is a Kubernetes Secret, pushed to the vault
+
+**Status:** Accepted · 2026-11-30
+**Amends:** [ADR-0047](ADR-0047-an-org-secrets-value-lives-only-in-vault.md)
+(decision 2: where a write goes)
+**Detail:** `services/aep-api/internal/clients/openchoreo` (the secrets
+provider over OpenChoreo's Secret API), `tools/aectl/internal/platformsecrets`
+(the platform's source Secret), the platform chart's
+`templates/external-secrets/push-secret.yaml`, `tools/aectl/AGENTS.md` and
+`deployments/README.md` ("Local OpenBao restart recovery")
+
+## Context
+
+AE wrote secrets straight into OpenBao in two places. aep-api wrote each org
+secret under its own OpenBao policy, and aectl port-forwarded to OpenChoreo's
+OpenBao, borrowed a service account's token and wrote the platform's own
+secrets (the Postgres password, the IdP client secrets, the relay seed) under
+`aep/*`. Both knew OpenBao's address, auth and API. The local OpenBao keeps
+everything in memory, so a pod restart lost every `aep/*` key, and aectl
+carried code to restore each one from the Secret ESO had last synced it into.
+
+## Decision
+
+**AE never talks to the vault. Every secret AE writes has a Kubernetes Secret
+as its source, and an ESO PushSecret copies it to the vault.**
+
+1. **Org secrets go through OpenChoreo's Secret API.** aep-api stores each
+   one there. OpenChoreo keeps it as a Secret in `openchoreo-kv-<ns>` and
+   pushes it to the plane's store. This replaces "locally straight to OpenBao"
+   in ADR-0047 decision 2; the rest of that decision holds.
+2. **The platform's own secrets are one Secret that aectl writes.**
+   `aep-platform-secrets` in `aep-kv` (`platform_secrets.namespace`) holds one
+   key per vault path: the path without `aep/`, `/` as `.`. aectl creates the
+   namespace; Helm owns neither, so uninstalling the chart keeps them.
+3. **The chart pushes it.** One PushSecret (`updatePolicy: Replace`,
+   `deletionPolicy: None`) copies each key to its path in the
+   `aep-platform` ClusterSecretStore. The ExternalSecrets that pods read are
+   unchanged.
+4. **Write once is aectl's.** A generated secret is created only when its key
+   is absent; an input is overwritten; an imported one is only checked. aectl
+   stops before Helm when a key the chart pushes is missing.
+
+## Consequences
+
+- A plaintext copy of every secret sits in etcd: OpenChoreo's
+  `openchoreo-kv-<ns>` Secrets and `aep-platform-secrets`. Kubernetes RBAC on
+  those namespaces is what protects them.
+- OpenChoreo's Secret API returns a secret's value to a caller with read
+  rights on it.
+- A restart of the in-memory local OpenBao loses nothing: each PushSecret
+  pushes its source back within the hour, or at once on a force-sync.
+- Losing `aep-platform-secrets` loses the only copy aectl keeps. A new
+  install then generates new values, which rotates them behind the Postgres
+  volume, Thunder and GitHub.
+- The chart's store, and the vault behind it, can change without a change to
+  aep-api or aectl.
+
+## Alternatives considered
+
+- **aectl writes the vault directly** (the previous design). Rejected: it
+  ties the installer to OpenBao's address, auth and API, and needs its own
+  recovery after every local OpenBao restart.
+- **Plain Secrets, no vault.** aectl writes the Secrets the pods read.
+  Rejected: the observability namespace reads the same paths through the
+  store, and an operator could no longer put a real vault behind the chart.
+- **The platform's secrets through OpenChoreo's Secret API.** Rejected: the
+  platform's pods are not OpenChoreo components, and aectl's own client
+  secret would have to be stored through the API that needs it.
+- **PushSecret `updatePolicy: IfNotExists`.** Rejected: when the vault and
+  the source disagree, the vault silently wins and the source stays wrong, so
+  aectl would read a value the pods do not use.
+- **One Secret and one PushSecret per path.** Rejected: about twenty of each
+  for no gain once aectl checks every pushed key before Helm.

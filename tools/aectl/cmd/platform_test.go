@@ -340,7 +340,7 @@ func TestSeedGeneratedThunderClientSecrets_OnlyMissing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(wrote) != 1 || wrote[0] != "aep/idp-clients/ae-studio-internal" || len(seeded) != 1 || seeded[0].value == "" {
+	if len(wrote) != 1 || wrote[0] != "aep/idp-clients/ae-studio-internal" || len(seeded) != 1 {
 		t.Fatalf("wrote %v, seeded %v", wrote, seeded)
 	}
 }
@@ -555,6 +555,43 @@ func TestHelmUpgradeArgs_UserSetOverridesAEStudio(t *testing.T) {
 	}
 }
 
+// The chart's PushSecret must read the namespace aectl writes to, and the
+// relay must be on exactly when aectl writes its seed: a --set of another
+// value is refused, in any assignment of the argument; a matching one is kept.
+func TestHelmUpgradeArgs_PinnedValueSet(t *testing.T) {
+	setValidUpdateConfig(t)
+	for set, configKey := range map[string]string{
+		"platformSecrets.namespace=custom-kv":                            "platform_secrets.namespace",
+		"aeStudio.jev.enabled=false,platformSecrets.namespace=custom-kv": "platform_secrets.namespace",
+		"aeStudio.webhookRelay.enabled=true":                             "ae_studio.webhook_relay.enabled",
+		"aeStudio.jev.enabled=true":                                      "ae_studio.jev.enabled",
+	} {
+		updateHelmSets = []string{set}
+		if _, err := helmUpgradeArgs(updateConfigFromFlags()); err == nil || !strings.Contains(err.Error(), configKey) {
+			t.Errorf("--set %s: err = %v", set, err)
+		}
+	}
+	updateHelmSets = []string{"platformSecrets.namespace=" + platformSecretsNamespace() + ",aeStudio.webhookRelay.enabled=false,aeStudio.jev.enabled=false"}
+	if _, err := helmUpgradeArgs(updateConfigFromFlags()); err != nil {
+		t.Fatalf("matching values refused: %v", err)
+	}
+}
+
+// An update may not move the PushSecret off the namespace the installed
+// release reads; a release without the value has no PushSecret to move.
+func TestCheckInstalledPlatformSecretsNamespace(t *testing.T) {
+	if err := checkInstalledPlatformSecretsNamespace([]byte(`{"platformSecrets":{"namespace":"aep-kv"}}`), "other-kv"); err == nil ||
+		!strings.Contains(err.Error(), "aep-kv") || !strings.Contains(err.Error(), "other-kv") {
+		t.Fatalf("mismatch: err = %v", err)
+	}
+	if err := checkInstalledPlatformSecretsNamespace([]byte(`{"platformSecrets":{"namespace":"aep-kv"}}`), "aep-kv"); err != nil {
+		t.Fatalf("match: %v", err)
+	}
+	if err := checkInstalledPlatformSecretsNamespace([]byte(`{"idp":{}}`), "aep-kv"); err != nil {
+		t.Fatalf("release without the value: %v", err)
+	}
+}
+
 func TestAEStudioOverrides_EmptyGatewayHostOmitted(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	if got := strings.Join(aeStudioOverrides("wso2-aep"), " "); strings.Contains(got, "gatewayHost") {
@@ -579,8 +616,8 @@ func TestAEStudioOverrides_WebhookRelaySwitch(t *testing.T) {
 // the paths whose absence means a wiped store: an install that predates the
 // relay is not "wiped".
 func TestWebhookRelaySeed_GeneratedNotRequired(t *testing.T) {
-	if slices.Contains(requiredOpenBaoPaths(), webhookRelaySeedPath) {
-		t.Error("aep/webhook-relay-seed must not be in requiredOpenBaoPaths")
+	if slices.Contains(requiredPlatformPaths(), webhookRelaySeedPath) {
+		t.Error("aep/webhook-relay-seed must not be in requiredPlatformPaths")
 	}
 	seed, err := webhookRelaySeed()
 	if err != nil {
@@ -633,8 +670,8 @@ func TestReuseSecrets_TopsUpTheRelaySeed(t *testing.T) {
 // aep/task-signing-key: a store without it is not "wiped", which keeps an
 // existing install's --reuse-secrets working either way.
 func TestTaskSigningKey_NotRequired(t *testing.T) {
-	if slices.Contains(requiredOpenBaoPaths(), "aep/task-signing-key") {
-		t.Error("aep/task-signing-key must not be in requiredOpenBaoPaths")
+	if slices.Contains(requiredPlatformPaths(), "aep/task-signing-key") {
+		t.Error("aep/task-signing-key must not be in requiredPlatformPaths")
 	}
 }
 
@@ -642,8 +679,19 @@ func TestTaskSigningKey_NotRequired(t *testing.T) {
 // aep/openbao-token: a store without it is not "wiped", and a store that still
 // has it fails nothing.
 func TestOpenBaoToken_NotRequired(t *testing.T) {
-	if slices.Contains(requiredOpenBaoPaths(), "aep/openbao-token") {
-		t.Error("aep/openbao-token must not be in requiredOpenBaoPaths")
+	if slices.Contains(requiredPlatformPaths(), "aep/openbao-token") {
+		t.Error("aep/openbao-token must not be in requiredPlatformPaths")
+	}
+}
+
+// Agents take their key from the org's model connection, so an install
+// neither asks for nor pushes aep/anthropic-api-key.
+func TestAnthropicKey_NotAPlatformSecret(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	for _, list := range [][]string{platformInputPaths(), requiredPlatformPaths(), platformSecretPaths()} {
+		if slices.Contains(list, "aep/anthropic-api-key") {
+			t.Errorf("aep/anthropic-api-key in %v", list)
+		}
 	}
 }
 

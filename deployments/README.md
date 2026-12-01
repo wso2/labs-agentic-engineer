@@ -148,7 +148,7 @@ the four secret files. The mode:
   config then says `platform.idp.clients: asgardeo`, `ae-asgardeo-apps.sh` and
   the four secret files are not needed, and the install runs with
   `--replace-client-secrets`: the applications stay in the organization and
-  each new cluster starts with an empty vault. `AE_ASGARDEO_SECRETS_DIR` is
+  each new cluster starts with no client secrets. `AE_ASGARDEO_SECRETS_DIR` is
   then optional and only holds the secret files of OpenChoreo's publisher
   and observer clients. Do not use this on an organization that another
   install uses;
@@ -179,9 +179,8 @@ the four secret files. The mode:
 
 The secret of each of OpenChoreo's own clients, the publisher and the
 observer, comes from its file in `AE_ASGARDEO_SECRETS_DIR` and is put where
-OpenChoreo reads it. It does not go through the vault, so a restart of the
-local OpenBao does not touch it. Keep the two files: every `make dev-env`
-reads them.
+OpenChoreo reads it. It is not one of the platform's secrets. Keep the two
+files: every `make dev-env` reads them.
 
 A user needs one of OpenChoreo's groups to read a finished run's log. The
 observer checks the user's own token, which aep-api passes on, and OpenChoreo
@@ -202,7 +201,7 @@ check the AE Studio refs, upgrade the
 `aep-platform` release with `aectl platform update`, run
 `aectl platform sync-clients`, and restart the platform Deployments (never the
 `ae-studio` pod, below). The upgrade does not re-derive aectl's install
-settings (Thunder/OpenBao URLs), which is why it passes
+settings (the Thunder URL, for example), which is why it passes
 `--reset-then-reuse-values` (helm >= 3.14); it does re-apply the `aeStudio.*`
 values aectl derives from its config. The values the install set are
 kept, and the current chart's defaults apply. Plain `--reuse-values`
@@ -226,10 +225,14 @@ its Deployment belongs to OpenChoreo.
 the `aeStudio.*` values aectl derives from its config (gateway host, IdP
 issuer/JWKS/token URLs, console origins, egress). An install made before AE
 Studio existed therefore picks them up on its next `make dev-update` or
-`aectl platform update`; no existing secret is read or regenerated (the one
-secret it may write, create-only, is the relay seed below). Never run
-`aectl platform install` on an existing install to get them: it regenerates
-vault secrets (unless run with `--reuse-secrets`).
+`aectl platform update`; no existing secret is regenerated (the one secret it
+may write, create-only, is the relay seed below). Before the upgrade it checks
+that every key the chart pushes is in `aep-platform-secrets`, and stops with
+the command that writes each missing one. `aectl platform
+install` on an existing install gets them too: it keeps every generated
+secret and writes again only its inputs, `aep/opensearch-username` and the
+Thunder admin credentials (`--reuse-secrets` asks for none and writes no
+input).
 
 **Upgrading an install that used the install-wide smee client.** The per-org
 webhook relay (a `gosmee` container in each org's `ae-studio` pod) replaces the
@@ -238,7 +241,7 @@ install-wide smee client, which the upgrade removes. The switch is
 aectl reads the legacy `webhook.local_smee.enabled` in its place and warns once,
 so an install that forwarded through smee keeps a relay. Set the new key to
 silence the warning. With the relay on, `aectl platform update` (and
-`aectl platform install --reuse-secrets`) also creates the relay seed `aep/webhook-relay-seed` in OpenBao when it is missing (create-only:
+`aectl platform install --reuse-secrets`) also creates the relay seed `aep/webhook-relay-seed` in the platform's secrets when it is missing (create-only:
 an existing seed is never rewritten, and the value is never printed); every
 org's channel URL is derived from it. GitHub hooks of projects created before
 the upgrade are re-pointed by aep-api's hook repair once the org's `ae-studio`
@@ -265,13 +268,13 @@ make dev-update            # or: make dev-env AECTL_CONFIG=<your config>
 
 The switch lives in the aectl config, not in a `--set`: `aectl platform
 install` (every `make dev-env`) resets the release's values and re-derives
-`aeStudio.jev.*` from the config, as `platform update` does. A local
-OpenBao restart keeps the key: the next `make dev-env` restores it from
-`aep-jev`.
+`aeStudio.jev.*` from the config, as `platform update` does. With Jev on,
+the install stops before Helm until the key is imported.
 
 aep-api reads the key from the ESO Secret `aep-jev` (optional: it boots,
-classifying nothing, before the import) at start; ESO refreshes it hourly, so
-restart aep-api after re-importing a key
+classifying nothing, before the import) at start. `secret import` pushes the
+key and syncs `aep-jev` at once on an installed platform, so restart aep-api
+after re-importing a key
 (`kubectl rollout restart deployment/aep-api -n wso2-aep`).
 
 **Upgrading an install that mounted `/workspaces` on aep-api.** aep-api no
@@ -294,10 +297,11 @@ their logs (until `OBSERVER_LOG_RETENTION`).
 
 `make dev-update` also runs `aectl platform sync-clients` after the upgrade,
 since an update never runs the install's Thunder setup. On an install that
-predates a Thunder client (the AE-only `ae-studio-internal-client`) it seeds
-only the MISSING `aep/idp-clients/*` vault keys (an existing key is never
-rotated, and no database or Thunder admin secret is touched), nudges the
-ExternalSecrets that sync them, and registers the Thunder clients (idempotent).
+predates a Thunder client (the AE-only `ae-studio-internal-client`) it writes
+only the MISSING `aep/idp-clients/*` keys (an existing key is never
+rotated, and no database or Thunder admin secret is touched), pushes them and
+syncs the ExternalSecrets that read them, and registers the Thunder clients
+(idempotent).
 A client whose Secret is still unavailable is skipped with a warning; the
 others register.
 
@@ -467,20 +471,21 @@ What `aectl` does with the applications:
 - Before it changes the cluster it gets a management token, checks the
   scopes and prints which applications exist.
 - It creates each application the organization lacks: an M2M client with
-  the secret it generated and stored in the vault, the console's client
+  the secret it generated and wrote into the platform's secrets, the console's client
   with the console's two redirect addresses.
 - It does not change an application that exists. It reads the settings back
   and stops when one is not what AE needs, naming each. Correct it in the
   Asgardeo console, or delete the application there and run again. This
-  stop, and the one below, come after the chart is installed and the vault
-  is seeded: run the install again when the cause is removed.
+  stop, and the one below, come after the chart is installed and the
+  platform's secrets are written: run the install again when the cause is
+  removed.
 - Asgardeo does not show an application's secret and does not accept a
   chosen one for an application that exists. So `aectl` asks the
-  organization for a token with the vault's secret. If that is refused, it
-  stops. This is the normal case on a new cluster, whose vault is empty
-  while the applications are still in the organization.
+  organization for a token with the install's secret. If that is refused, it
+  stops. This is the normal case on a new cluster, which generates new
+  secrets while the applications are still in the organization.
 - With `--replace-client-secrets`, Asgardeo issues a new secret in that
-  case and `aectl` writes it over the vault path, syncs the cluster Secrets
+  case and `aectl` writes it into the platform's secrets, syncs the cluster Secrets
   and restarts the Deployments that read them. **The old secret stops
   working at once.** Do not pass the flag while another install uses the
   same organization: import the secret that install holds instead
@@ -497,7 +502,7 @@ What `aectl` does with the applications:
   (the annotation `aep.wso2.com/client-secret-checksum.<Secret>`). Every
   run writes the checksum where it is not the Secret's. That changes the
   pod template, so the Deployment restarts. If a run stops between the
-  write to the vault and the restart, or the Secret does not sync in time,
+  write of the secret and the restart, or the Secret does not sync in time,
   the command ends with an error. Run it again: the next run completes the
   restart.
 - A Deployment that has no checksum yet is restarted once, by the first run
@@ -526,7 +531,7 @@ administers nothing on the organization.
    an M2M application of their own that is authorized for the Application
    Management API. It creates the console's browser client and five M2M
    clients, and writes one file per M2M secret.
-2. **Import the five secrets** into the install's vault, one per file:
+2. **Import the five secrets** into the platform's secrets, one per file:
 
    ```bash
    aectl platform secret import --path aep/idp-clients/aep-api-client     --value-file <dir>/aep-api-client
@@ -557,10 +562,8 @@ administers nothing on the organization.
 
 - With `imported`, `aectl` asks for no admin secret, generates no client
   secret and registers no client. Before Helm runs it requires the four
-  imported paths and stops, naming the missing ones, if any is absent. One
-  the local OpenBao lost is restored from the cluster Secret ESO last synced
-  it into, like every other key. `platform sync-clients` does the same check
-  and registers nothing.
+  imported paths and stops, naming the missing ones, if any is absent.
+  `platform sync-clients` does the same check and registers nothing.
 - The chart renders no Thunder admin credentials (`aep-thunder-admin-creds`)
   and no CORS policy on Thunder's route; of `aep-idp-client-secrets` only
   `AEP_API_CLIENT_SECRET` remains.
@@ -726,16 +729,12 @@ then pruned the keys the last apply had recorded, `hostk3dinternal.override`
 among them, and died at the Agent Manager environment check. The CoreDNS step
 now also drops that stale `last-applied-configuration` annotation.
 
-**OpenBao forgets every platform secret.** It runs `bao server -dev`
-(in-memory) and its `postStart` re-seeds only OpenChoreo's own fixtures, so the
-`aep/*` paths `aectl platform install` writes are gone once that pod restarts.
-Re-run `make dev-env`: the install writes its inputs again and restores each
-generated key (Postgres password, Thunder client secrets, webhook relay seed)
-from the cluster Secret ESO last synced it into, so no holder of the old value
-breaks. It never rewrites a generated key the store still has, so a re-run on
-an intact OpenBao rotates nothing. Then follow steps 3 and 4 of
-[Local OpenBao wipe recovery](#local-openbao-wipe-recovery) for what the
-install does not own (the secrets stored through OpenChoreo, `host.k3d.internal`).
+**OpenBao forgets every secret when it restarts.** It runs `bao server -dev`
+(in-memory), so the `aep/*` paths are gone once that pod restarts. Nothing is
+lost: the platform's secrets live in the Secret `aep-platform-secrets`
+(namespace `aep-kv`), and the chart's PushSecret pushes them back within the
+hour. See [Local OpenBao restart recovery](#local-openbao-restart-recovery)
+to push them now.
 
 **`make dev-env` drops Helm values set by hand.** Its `aectl platform install`
 is a `helm upgrade --install` that resets the release to the chart's defaults
@@ -760,7 +759,8 @@ started with, so a changed `aep/*` key breaks only the NEXT pod start: an
 "aep"`, or `GET /projects` 500s on a Thunder `invalid_client`. It happens when
 the role or a client is set from a Secret ESO has not refreshed since the key
 changed. `make dev-env` and `make dev-update` (`aectl platform sync-clients`)
-make ESO re-read OpenBao first, then set the role and the clients, so either
+make ESO push the platform's secrets and pull them first, then set the role
+and the clients, so either
 repairs a drifted cluster. When the role's password does change, they restart
 every Deployment that reads `postgres-secrets`: a running `temporal-frontend`
 keeps the old password in its env and fails every persistence call
@@ -769,7 +769,7 @@ probe keeps it Ready, so aep-api logs `run: worker start failed, re-dialing
 ... context deadline exceeded` without end.
 
 ```bash
-./tools/aectl/aectl-skaffold platform sync-clients   # ESO sync, Postgres role (+ its clients), Thunder clients
+./tools/aectl/aectl-skaffold platform sync-clients   # ESO push and pull, Postgres role (+ its clients), Thunder clients
 ```
 
 ### Runs wait for a merged PR (webhooks 401 or go nowhere)
@@ -777,7 +777,7 @@ probe keeps it Ready, so aep-api logs `run: worker start failed, re-dialing
 A repository hook GitHub holds carries a delivery URL and a signing secret
 from the time it was last ensured. When the org's relay channel moves (a new
 relay seed, a rotated `CREDENTIAL_ENCRYPTION_KEY` under a derived key) or its
-webhook secret changes (an OpenBao wipe and the GitHub token re-entered), the
+webhook secret changes (the GitHub token re-entered), the
 hook posts to a channel nobody reads, or `ae-studio-tools` answers 401
 `signature_invalid` at `/webhooks/github` (`webhook.rejected` in its log).
 Either way `aep-api` hears nothing: a coding cycle's PR merges on GitHub while
@@ -813,63 +813,80 @@ Recent Deliveries once the hook is current to land it at once.
 k3d cluster delete openchoreo       # destroy cluster (loses all OC state)
 ```
 
-## Local OpenBao wipe recovery
+## Local OpenBao restart recovery
 
-The local OpenBao (OpenChoreo's dev-mode instance) is in-memory: a pod restart
-or `colima`/cluster reset wipes it. Everything else survives, including the
-ESO-synced Kubernetes Secrets, which keep their last synced value until ESO
-next syncs (refresh interval 1h). Verify that on your cluster before relying
-on it. If a Secret is already blank, recover the value from another copy.
+The local OpenBao (OpenChoreo's dev-mode instance) is in-memory: a pod restart,
+or a `colima` or cluster stop and start, empties it. Those keep the cluster's
+Kubernetes Secrets, and every secret OpenBao held has its source in one of
+them, which a PushSecret pushes back every hour. A deleted or recreated
+cluster loses the sources too; these steps do not cover it, so install again.
+The sources:
 
-`aectl platform sync-clients` detects the wipe (a non-generated `aep/*` path is
-gone) and refuses.
+- the platform's own secrets: the Secret `aep-platform-secrets` in `aep-kv`
+  (`platform_secrets.namespace`), pushed by the chart's PushSecret of the same
+  name;
+- the org secrets and each environment's Thunder binding credential
+  (`thunder-binding-<org>-<env>`): OpenChoreo's Secrets in
+  `openchoreo-kv-<ns>`, pushed by OpenChoreo's PushSecrets.
 
-A host or colima restart causes this wipe and also drops `host.k3d.internal`
-from the cluster's DNS. Repair the name first with
-`deployments/scripts/restore-host-k3d-internal.sh`, which restores it in
-CoreDNS ([After a host restart](#after-a-host-restart)).
+Until the push, the ESO-synced Secrets keep their last value, so running pods
+are not affected.
 
-**Step 1 is what `make dev-env` (`aectl platform install`) does.** It writes
-the install's inputs again and restores every generated `aep/*` key from its
-Secret before it would generate one, and never rewrites a key the store has.
-Do the manual steps below only for what it does not own (steps 3 and 4), or
-without a re-install. Never write a value with `value=-` over
-`kubectl exec -i`: it intermittently stores an empty value.
+1. **`host.k3d.internal`.** A host or colima restart that did not go through
+   `k3d cluster start` also drops `host.k3d.internal` from the node's
+   `/etc/hosts` and from CoreDNS `NodeHosts`. Run
+   `bash deployments/scripts/restore-host-k3d-internal.sh check`; on a finding,
+   run it without `check` ([After a host restart](#after-a-host-restart)). Do
+   not stop and start the cluster to fix it: that empties OpenBao again.
+2. **Push now.** Push the OpenChoreo secrets:
+
+   ```bash
+   kubectl get ns -o name | grep '^namespace/openchoreo-kv-' | cut -d/ -f2 | while read -r ns; do
+     kubectl -n "$ns" annotate pushsecret --all force-sync="$(date +%s)" --overwrite
+   done
+   ```
+3. **Sync.** Run `aectl platform sync-clients`: it pushes the platform's
+   secrets, force-syncs the platform ExternalSecrets, then sets the Postgres
+   role and the Thunder clients from them. On an install with
+   `platform.idp.clients: asgardeo` the command needs the admin credential and
+   stops without it:
+
+   ```bash
+   aectl platform sync-clients \
+     --idp-admin-client-id-file <file> --idp-admin-client-secret-file <file>
+   ```
+
+### If `aep-platform-secrets` itself is lost
+
+Deleting the `aep-kv` namespace or the Secret loses the only copy aectl keeps.
+The holders still have the old values: the Postgres volume its role password,
+Thunder each client's secret, GitHub each hook's relay channel. A plain
+`aectl platform install` would then generate new values, a rotation that
+breaks each holder. Rebuild the Secret from the copies the cluster still holds
+first, then run the install, which keeps every key it finds.
 
 Never print a value, not even to compare. Compare lengths or sha256 hashes.
-Never put a value on a command line (no `echo`, no `value=<literal>`). That
-includes the OpenBao token: log the in-pod CLI in from a 0600 file on stdin
-(`kubectl -n openbao exec -i openbao-0 -- bao login -no-print - < "$tokfile"`).
-Never `bao kv get` a multi-field document without `-field=<name>` piped to
-`wc -c`: the whole document prints its secrets.
+Never put a value on a command line (no `echo`, no literal value).
 
-1. **Re-import each `aep/*` key from the Secret it feeds.** Write each value
-   to a 0600 file straight from its Secret. The file then holds the exact
-   bytes, with no trailing newline:
+1. **Import each key from the Secret it feeds.** Write each value to a 0600
+   file straight from its Secret. The file then holds the exact bytes, with no
+   trailing newline, and `secret import` reads it:
 
    ```bash
    umask 077; f=$(mktemp)
    kubectl get secret <secret> -n wso2-aep -o jsonpath='{.data.<key>}' | base64 -d > "$f"
+   aectl platform secret import --path <path> --value-file "$f"
+   rm "$f"
    ```
 
-   Then write it to `secret/data/<path>` as `{"data":{"value": ...}}`, in one
-   of two ways:
+   Until every key the chart pushes is back, each import writes its key and
+   does not push, and it lists the keys still missing. That is expected: the
+   install in step 3 writes the generated keys still missing, and the push
+   then completes.
 
-   - **The OpenBao HTTP API** (preferred). Port-forward OpenBao and get a token
-     from the Kubernetes-auth login the aectl code uses. Build the body with
-     `jq -Rs '{data:{value:.}}' < "$f" > "$body"` (also 0600), then send it with
-     `curl --data-binary @"$body"`. Do not use `-d @file`: it strips newlines.
-   - **Inside the OpenBao pod.** Copy the file in with
-     `kubectl cp "$f" <ns>/<pod>:/tmp/v` (it needs `tar` in the image), so argv
-     carries only its path. Run
-     `bao kv put secret/<path> value=@/tmp/v`, then remove `/tmp/v`. A
-     multi-field path takes one `<field>=@/tmp/<file>` per field in the same
-     `kv put`.
+   Each key's source:
 
-   Delete `$f` (and `$body`) once the key is verified (step 2). Each key's
-   source:
-
-   | Vault path | Secret (namespace `wso2-aep`) | Key |
+   | Store path | Secret (namespace `wso2-aep`) | Key |
    |---|---|---|
    | `aep/thunder-admin/client-id`, `.../client-secret` | `aep-thunder-admin-creds` | `client-id`, `client-secret` |
    | `aep/postgres-password` | `postgres-secrets` | `POSTGRES_PASSWORD` |
@@ -877,57 +894,32 @@ Never `bao kv get` a multi-field document without `-field=<name>` piped to
    | `aep/webhook-relay-seed` | `aep-webhook-relay` | `AE_STUDIO_WEBHOOK_RELAY_SEED` |
    | `aep/jev-api-key` (only with `aeStudio.jev.enabled`) | `aep-jev` | `AE_STUDIO_JEV_API_KEY` |
    | `aep/idp-clients/org-publisher`, `.../org-studio` | `aep-org-client-secrets` | `PLATFORM_IDP_ORG_PUBLISHER_SECRET`, `PLATFORM_IDP_ORG_STUDIO_SECRET`: the secrets of the org's two pre-created clients. `aectl` generates them where it creates the clients (`platform.idp.clients: thunder` or `asgardeo`); with `platform.idp.clients: imported` the IdP's admin imports them |
+   | `aep/idp-clients/aectl-openchoreo` | `aep-aectl-client-secrets` | `AECTL_OPENCHOREO_CLIENT_SECRET` |
 
-   For `platform.idp.clients: imported` on Asgardeo, the organization's admin
-   creates the five applications and their secret files with
-   `deployments/scripts/ae-asgardeo-apps.sh` (its header is the manual), then
-   imports `aep-api-client`, `ae-studio-internal`, `org-publisher` and
-   `org-studio` with `aectl platform secret import`. For
-   `platform.idp.clients: asgardeo`, `aectl` generates those four and creates
-   the applications itself.
+   With `platform.idp.clients: imported` the client secrets are the IdP
+   admin's: import them again from the files
+   `deployments/scripts/ae-asgardeo-apps.sh` wrote.
 
-   The SRE handoff key is not in OpenBao: `aectl sre install` keeps it in the
-   Kubernetes Secrets `sre-handoff` (`wso2-aep`) and `sre-agent-aep` (the
-   observability plane), so a wipe leaves it alone.
-
-   Do NOT restore `aep/openbao-token`, `aep/task-signing-key` or
-   `aep/webhook-secret`: nothing reads them any more, even if a Secret still
-   holds an old copy.
-
-   `aep/anthropic-api-key`, `aep/opensearch-username` and `aep/opensearch-password`
-   have no ESO target Secret; re-enter them from where you hold them (the
-   OpenSearch pair is in the observability plane's own Secret, if installed).
-   A missing `aep/idp-clients/*` key is restored from its Secret by the
-   sync step's `sync-clients` (a new value only when no Secret holds one).
-   `sync-clients` refuses until every non-generated path above is back.
-2. **Verify** each written key by length (or sha256) against the Secret it came
-   from.
-3. **Secrets stored through OpenChoreo.** The org secrets and each
-   environment's Thunder binding credential (`thunder-binding-<org>-<env>`)
-   survive the wipe: OpenChoreo keeps each one as a Kubernetes Secret in
-   `openchoreo-kv-<ns>` and pushes it to OpenBao through a PushSecret every
-   hour. To push them now:
+   `aep/opensearch-username` and `aep/opensearch-password` have no Secret in
+   `wso2-aep`; take them from the observability plane's own Secret, if
+   installed. Do NOT import `aep/anthropic-api-key`, `aep/openbao-token`,
+   `aep/task-signing-key` or `aep/webhook-secret`: nothing reads them any
+   more, even if a Secret still holds an old copy.
+2. **Verify** each imported key by length (or sha256) against the Secret it
+   came from. The imported copy's length, in the namespace
+   `platform_secrets.namespace` names (default `aep-kv`), for
+   `aep/idp-clients/aep-api-client`:
 
    ```bash
-   kubectl get ns -o name | grep '^namespace/openchoreo-kv-' | cut -d/ -f2 | while read -r ns; do
-     kubectl -n "$ns" annotate pushsecret --all force-sync="$(date +%s)" --overwrite
-   done
+   kubectl get secret aep-platform-secrets -n aep-kv -o jsonpath='{.data.idp-clients\.aep-api-client}' | base64 -d | wc -c
    ```
-4. **`host.k3d.internal`.** A colima or Docker restart that did not go through
-   `k3d cluster start` also drops `host.k3d.internal` from the node's
-   `/etc/hosts` and from CoreDNS `NodeHosts`. Run
-   `bash deployments/scripts/restore-host-k3d-internal.sh check`; on a finding,
-   run it without `check` ([After a host restart](#after-a-host-restart)). Do
-   not stop and start the cluster to fix it: that wipes OpenBao again.
-5. **Sync.** Run `aectl platform sync-clients`: it force-syncs the platform
-   ExternalSecrets, then sets the Postgres role and the Thunder clients from
-   them. On an install with `platform.idp.clients: asgardeo` the command needs
-   the admin credential and stops without it:
 
-   ```bash
-   aectl platform sync-clients \
-     --idp-admin-client-id-file <file> --idp-admin-client-secret-file <file>
-   ```
+   The key is the path without `aep/`, with `/` as `.`; JSONPath needs each
+   `.` escaped as `\.`.
+3. **Install.** Run `aectl platform install --reuse-secrets`. It keeps every
+   key it finds and generates only the ones still missing. A plain
+   `aectl platform install` (or `make dev-env`) writes its inputs again:
+   `aep/opensearch-username` and the Thunder admin credentials.
 
 ## Upgrading to write-only secrets
 

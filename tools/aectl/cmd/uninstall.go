@@ -52,7 +52,8 @@ This command reverses exactly what aep platform install did:
   - optionally deletes the aep-cli-config ConfigMap (--purge-config)
 
 What it does NOT touch:
-  - OpenBao secrets or ESO-synced Secrets
+  - the platform's secrets (the aep-platform-secrets Secret, its copy in the
+    secret store, and the ESO-synced Secrets)
   - the wso2-aep namespace itself
 
 To also remove the SRE observability plane use aep sre uninstall (when available).`,
@@ -74,7 +75,7 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 		if uninstallPurgeConfig {
 			fmt.Printf("  The aep-cli-config ConfigMap will also be deleted.\n")
 		}
-		fmt.Printf("  %s OpenBao secrets and ESO are NOT affected.\n\n", ui.Gray("note:"))
+		fmt.Printf("  %s The platform's secrets are NOT affected.\n\n", ui.Gray("note:"))
 		fmt.Print("  Type \"yes\" to confirm: ")
 		scanner := bufio.NewScanner(os.Stdin)
 		scanner.Scan()
@@ -138,6 +139,6 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	fmt.Printf("\n  %s Done. %s\n\n", ui.Green("✓"), ui.Gray("OpenBao secrets and ESO are NOT affected."))
+	fmt.Printf("\n  %s Done. %s\n\n", ui.Green("✓"), ui.Gray("The platform's secrets are NOT affected."))
 	return nil
 }
