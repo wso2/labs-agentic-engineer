@@ -31,7 +31,7 @@
 #     cors:    {enabled: true}
 #     jwtAuth:
 #       enabled:  true
-#       issuers:  ["http://default-idp.amp.localhost:8080"]
+#       issuers:  ["ThunderKeyManager"]
 #       audience: ["https://aep.wso2.com/orgs/default/projects/expense-tracker"]
 #
 # Three things to read off it:
@@ -39,7 +39,7 @@
 #     `public: true` or its own `policies`, so the operations own their
 #     authentication (design note 9).
 #   - `/health` and `OPTIONS /health` carry no policy at all.
-#   - `GET /me` carries `jwt-auth` with issuer + audience and NO `scopes` key:
+#   - `GET /me` carries `jwt-auth` with key manager + audience and NO `scopes` key:
 #     "signed in, no particular permission". The trait PARAMETER for that row
 #     carries no `params` key either — an empty `scopes` object is a different
 #     request from no scope requirement, so neither side emits one.
@@ -80,7 +80,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
       version: v1
   - method: GET
     path: /claims
@@ -96,7 +96,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
         scopes:
           anyOf:
           - claims:read
@@ -115,7 +115,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
         scopes:
           anyOf:
           - claims:submit
@@ -134,7 +134,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
         scopes:
           anyOf:
           - claims:approve
@@ -153,7 +153,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
         scopes:
           anyOf:
           - claims:reject
@@ -172,7 +172,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
         scopes:
           anyOf:
           - reports:read
@@ -191,7 +191,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
         scopes:
           anyOf:
           - reports:export
@@ -212,7 +212,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
       version: v1
   - method: OPTIONS
     path: /claims
@@ -228,7 +228,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
         scopes:
           anyOf:
           - claims:read
@@ -247,7 +247,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
         scopes:
           anyOf:
           - claims:approve
@@ -266,7 +266,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
         scopes:
           anyOf:
           - claims:reject
@@ -285,7 +285,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
         scopes:
           anyOf:
           - reports:read
@@ -304,7 +304,7 @@ spec:
           sub: x-user-id
           username: x-user-name
         issuers:
-        - http://default-idp.amp.localhost:8080
+        - ThunderKeyManager
         scopes:
           anyOf:
           - reports:export

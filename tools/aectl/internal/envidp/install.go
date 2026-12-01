@@ -25,8 +25,9 @@ import (
 
 // Install installs this environment's T2 Thunder, writes its binding record,
 // and installs the environment's API Platform gateway wired to that binding —
-// in that order, since the gateway's ThunderKeyManager and the binding
-// record's contents both depend on Thunder already answering.
+// in that order, since the gateway's key manager for the IdP (read from the
+// IdP's discovery document) and the binding record's contents both depend on
+// Thunder already answering.
 //
 // Not configured by this function: the HTTPS trust chain that lets T2 fetch
 // the platform IdP's JWKS as a trusted issuer (custom CA distribution, DNS

@@ -66,12 +66,10 @@ type IDPService interface {
 	// publisher client is the platform IdP's and is not affected.
 	// Audit-logged.
 	//
-	// Operator follow-up: after this call, the platform admin must
-	// ensure the new IDP's keymanager is registered on the gateway of
-	// EVERY environment the org deploys to — the `jwtauth_v1` keymanagers
-	// of each `api-platform-<org>-<env>` release
-	// (deployments/scripts/setup-environment-gateway.sh). Keymanager
-	// registration is a manual ops step.
+	// The profile is a record only: it does not decide whose tokens a
+	// deployed API accepts. A deploy pins an API behind end-user sign-in to
+	// the environment gateway's key manager, which the Environment names
+	// (projects, sign_in_pin.go), and reads no profile.
 	UpdateProfile(ctx context.Context, orgID, actor string, req UpdateProfileRequest) (*OrganizationIDPProfile, error)
 
 	// SetProfile wholesale-replaces the org's IDP configuration behind
@@ -336,10 +334,9 @@ func (s *idpService) UpdateProfile(ctx context.Context, orgID, actor string, req
 	return after, nil
 }
 
-// validateIDPIssuer refuses a BYO IdP (any kind but platform) with no issuer.
-// A deploy pins the org's protected APIs to the profile's issuer; without one
-// they would trust every keymanager registered on the cluster, other tenants'
-// IdPs included. The platform kind takes the cluster's issuer, so it needs none.
+// validateIDPIssuer refuses a BYO IdP (any kind but platform) with no issuer:
+// the issuer is what such a profile names its IdP by, and one without it names
+// none. The platform kind takes the cluster's issuer, so it needs none.
 func validateIDPIssuer(kind, issuer string) error {
 	if kind != "platform" && strings.TrimSpace(issuer) == "" {
 		return &ValidationError{Message: "an issuer is required for an IdP of kind " + kind}

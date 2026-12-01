@@ -22,9 +22,8 @@ import (
 	"testing"
 )
 
-// A BYO IdP (custom or asgardeo) is only trusted through its issuer: a deploy
-// pins the org's protected APIs to it, and with none they trust every
-// keymanager on the cluster. So SetProfile refuses one without an issuer as a
+// A BYO IdP (custom or asgardeo) is named by its issuer, and a profile without
+// one names no IdP. So SetProfile refuses one without an issuer as a
 // validation error (400 body.idp at the edge) and writes nothing.
 func TestSetProfile_BYOKindWithoutIssuerIsRefused(t *testing.T) {
 	t.Parallel()

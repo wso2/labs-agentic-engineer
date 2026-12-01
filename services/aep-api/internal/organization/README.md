@@ -170,14 +170,16 @@ model-connection / idp services.*
   `ae-publisher-client` reference; the profile keeps `publisher_client_id`, never the secret or a reference to it. `POST /build` runs
   `RequirePublisherForBuild`: a read of the `ae-publisher-client` row (no IdP call, no write); no
   row is `delivery.ErrPublisherCredentialsMissing`, answered `409 publisher_credentials_missing`
-  "Reconnect GitHub to set up this organization's build credentials". The deploy reads only the
-  profile's issuer (`projects.OrgIDPProfiles`). There is no user rotation: a lost reference is healed
+  "Reconnect GitHub to set up this organization's build credentials". A deploy reads nothing of the
+  profile. There is no user rotation: a lost reference is healed
   by the next gitpat submit. Coding dispatch mounts the reference the row names, and refuses
   without one.
 - **A BYO IdP needs an issuer.** `SetProfile` (and `PATCH /config` before it writes any section)
   refuses an `asgardeo` or `custom` profile with a blank issuer: 400 `validation_failed` at
-  `body.idp`. The deploy pins protected APIs to that issuer, and with none they would trust every
-  keymanager on the cluster. `platform` takes the cluster's issuer, so it needs none.
+  `body.idp`. The issuer is what such a profile names its IdP by. `platform` takes the cluster's
+  issuer, so it needs none. The profile is a record only: whose tokens a deployed API accepts is
+  decided by the environment gateway's key manager, which a deploy reads off the Environment
+  (`projects`, `GatewayIDPKeyManagerReader`).
 - **The org secrets are written as a new reference per write** (`OrgSecretWriter`): new
   reference → row (compare-and-swap) → repoint → delete the previous one by its stored name, under
   a per-(org, secret) advisory lock taken after any caller lock and never inside a repoint. The

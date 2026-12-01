@@ -82,16 +82,14 @@ type DeploymentInputs struct {
 	// wiring without a pin — the shape a caller wants when it is converging an
 	// already-deployed component rather than promoting a new release.
 	ReleaseName string
-	// Issuers pins JWT validation to an org's own IDP; empty trusts any
-	// cluster-configured keymanager.
-	Issuers []string
-	// Audience is the project's resource-server identifier — the `aud` of every
-	// token minted for this project, and therefore what the gateway checks to
-	// reject a token minted for ANY other resource server (the platform's own
-	// included). Deterministic from (org, project): see
-	// identity.ResourceServerIdentifier, which is the one authority for it.
-	// Empty skips the audience check, which is the pre-scopes behaviour.
-	Audience string
+	// SignInPin is whose tokens the pass's sign-in APIs accept: the gateway key
+	// manager of the environment's IdP, and the audiences a token minted for
+	// this project carries. It is the PASS's pin, resolved once; the projection
+	// applies it only to a component whose API sits behind end-user sign-in,
+	// and every other component is composed with no pin whatever this holds.
+	// The zero value composes no pin at all, which is what a caller that
+	// writes only the trait's shape passes.
+	SignInPin SignInPin
 	// GatewayAssertion is the environment gateway's signed-assertion contract,
 	// read off the Environment's annotations. The zero value — an environment
 	// whose gateway publishes no verification half — leaves the assertion off
@@ -159,11 +157,11 @@ func DesiredDeploymentFor(in DeploymentInputs) DesiredDeployment {
 		ComponentName: in.ComponentName,
 		EndpointName:  in.Component.EndpointName(),
 		Enabled:       apiEnabled,
-		Issuers:       in.Issuers,
 		// Pinned for a sign-in component whatever the operation table does: the
-		// audience is a fact about the TOKEN (the SPA asks for this resource,
-		// Thunder binds it into the `aud`), not about the rows.
-		Audience:   audienceFor(in, apiEnabled, endUserSignIn),
+		// key manager and the audience are facts about the TOKEN (the web app
+		// signs in at the environment's IdP and asks for this project), not
+		// about the rows.
+		Pin:        signInPinFor(in, apiEnabled, endUserSignIn),
 		Operations: operations,
 		Assertion:  in.GatewayAssertion,
 	})
@@ -215,19 +213,19 @@ func DesiredDeploymentFor(in DeploymentInputs) DesiredDeployment {
 	}
 }
 
-// audienceFor decides whether the project's resource-server identifier is
-// pinned as this component's accepted `aud`.
+// signInPinFor decides whether the pass's pin is this component's.
 //
-// Only for a managed API behind END-USER sign-in. Those are the tokens the SPA
-// mints against the project's resource server, so pinning rejects a token
-// minted for any other one — including the platform's own. A `service-required`
-// API's callers present tokens the platform does not mint, whose audience it
-// therefore cannot assert, and pinning there would 401 every call it serves.
-func audienceFor(in DeploymentInputs, apiEnabled, endUserSignIn bool) string {
+// Only for a managed API behind END-USER sign-in. Those are the tokens the web
+// app gets at the environment's IdP for this project, so pinning rejects a
+// token of any other key manager and one minted for any other audience — the
+// platform's own included. A `service-required` API's callers present tokens
+// the platform does not mint, whose issuer and audience it therefore cannot
+// assert, and pinning there would 401 every call it serves.
+func signInPinFor(in DeploymentInputs, apiEnabled, endUserSignIn bool) SignInPin {
 	if !apiEnabled || !endUserSignIn {
-		return ""
+		return SignInPin{}
 	}
-	return in.Audience
+	return in.SignInPin
 }
 
 // liveTraitConfigs drops the instances whose parameters are empty and

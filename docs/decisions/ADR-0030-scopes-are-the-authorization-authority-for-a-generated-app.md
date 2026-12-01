@@ -11,7 +11,14 @@ scope table) · **point 1 amended** by
 (`security.json` no longer says which operation a screen reaches; a screen's
 gate is the scope of the operation it loads) · **the "every test account is a
 role's account" consequence amended** on 2026-09-20 (a self-service role gets a
-test login too, bound to the account). Every other point stands.
+test login too, bound to the account) · **point 4 narrowed** on 2026-11-28: the
+project's identifier is the audience where the IdP honours the `resource`
+parameter, which is every install's default (`ENVIRONMENT_IDP_AUDIENCE_RULE`,
+`resource`). Under the rule `client-id`, for an IdP that puts the OAuth
+client's id in `aud`, the gateway pins the ids of the project's sign-in
+clients instead, and those differ per environment. The ADR for the IdP of
+generated apps, written when that work ships, states the rule. Every other
+point stands.
 **Supersedes the role half of:** [ADR-0022](ADR-0022-roles-and-test-users-are-shared-directory-objects.md),
 whose group and test-account model stands unchanged.
 

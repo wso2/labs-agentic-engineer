@@ -14,12 +14,13 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package oidc reads the platform IdP's endpoints from its OIDC discovery
-// document, so no installer code knows an IdP's URL layout. The install
-// fetches the document once, over the IdP's public URL, and writes the
-// endpoints it names into the chart; an IdP reached on another address
-// inside the cluster (Thunder's in-cluster Service) gets the same paths on
-// that base through OnBase.
+// Package oidc reads an IdP's endpoints from its OIDC discovery document, so
+// no installer code knows an IdP's URL layout. The install fetches the
+// document once and writes the endpoints it names into a chart: the platform
+// IdP's over its public URL (Discover), an environment's IdP through a
+// port-forward (DiscoverVia). An IdP reached on another address inside the
+// cluster (Thunder's in-cluster Service) gets the same paths on that base
+// through OnBase.
 package oidc
 
 import (
@@ -54,19 +55,32 @@ func (e Endpoints) Configured() bool {
 // IdP rather than an address. A base that is not an absolute URL, or
 // endpoints that are not, return the endpoints as they are.
 func (e Endpoints) OnBase(base string) Endpoints {
-	b, err := url.Parse(strings.TrimRight(strings.TrimSpace(base), "/"))
-	if err != nil || b.Scheme == "" || b.Host == "" {
+	b, ok := parseBase(base)
+	if !ok {
 		return e
 	}
-	rebase := func(raw string) string {
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme == "" || u.Host == "" {
-			return raw
-		}
-		u.Scheme, u.Host = b.Scheme, b.Host
-		return u.String()
+	return Endpoints{Issuer: e.Issuer, JWKSURL: rebase(e.JWKSURL, b), TokenURL: rebase(e.TokenURL, b)}
+}
+
+// parseBase reads base as the scheme, host and port another URL is moved
+// onto. False when base is not an absolute URL.
+func parseBase(base string) (*url.URL, bool) {
+	b, err := url.Parse(strings.TrimRight(strings.TrimSpace(base), "/"))
+	if err != nil || b.Scheme == "" || b.Host == "" {
+		return nil, false
 	}
-	return Endpoints{Issuer: e.Issuer, JWKSURL: rebase(e.JWKSURL), TokenURL: rebase(e.TokenURL)}
+	return b, true
+}
+
+// rebase returns raw with base's scheme, host and port, and its own path
+// and query. A raw that is not an absolute URL is returned as it is.
+func rebase(raw string, base *url.URL) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return raw
+	}
+	u.Scheme, u.Host = base.Scheme, base.Host
+	return u.String()
 }
 
 // discoveryPath is where every OIDC provider publishes its configuration
@@ -90,6 +104,16 @@ type document struct {
 // fetched and what was wrong, never the body. The caller's client decides
 // the timeout.
 func Discover(ctx context.Context, client *http.Client, issuer string) (Endpoints, error) {
+	return DiscoverVia(ctx, client, issuer, issuer)
+}
+
+// DiscoverVia is Discover for an IdP the caller reaches on another address
+// than its issuer's: an IdP inside the cluster, through a port-forward. The
+// document is fetched at the issuer's own path on base's scheme, host and
+// port, and every check of Discover holds, the document's issuer against
+// the configured one included. The endpoints returned are the ones the
+// document names, not rebased: OnBase does that, for a caller that needs it.
+func DiscoverVia(ctx context.Context, client *http.Client, issuer, base string) (Endpoints, error) {
 	iss := strings.TrimRight(strings.TrimSpace(issuer), "/")
 	if iss == "" {
 		return Endpoints{}, fmt.Errorf("oidc discovery: the issuer URL is empty")
@@ -97,7 +121,11 @@ func Discover(ctx context.Context, client *http.Client, issuer string) (Endpoint
 	if u, err := url.Parse(iss); err != nil || u.Scheme == "" || u.Host == "" {
 		return Endpoints{}, fmt.Errorf("oidc discovery: the issuer %q is not an absolute URL", issuer)
 	}
-	target := iss + discoveryPath
+	b, ok := parseBase(base)
+	if !ok {
+		return Endpoints{}, fmt.Errorf("oidc discovery: the address %q to fetch from is not an absolute URL", base)
+	}
+	target := rebase(iss+discoveryPath, b)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return Endpoints{}, fmt.Errorf("oidc discovery: build request for %s: %w", target, err)

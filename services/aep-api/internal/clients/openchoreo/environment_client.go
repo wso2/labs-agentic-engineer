@@ -41,6 +41,10 @@ type EnvironmentClient interface {
 	// ErrNoAIGatewayBinding.
 	GetAIGatewayBinding(ctx context.Context, orgID, environment string) (AIGatewayBinding, error)
 	GetGatewayAssertion(ctx context.Context, orgID, environment string) (GatewayAssertion, error)
+	// GetGatewayIDPKeyManager names the environment gateway's key manager for
+	// the IdP of generated apps. An environment that publishes none is an
+	// error; see ErrNoGatewayIDPKeyManager.
+	GetGatewayIDPKeyManager(ctx context.Context, orgID, environment string) (string, error)
 }
 
 // EnvironmentInfo is one OpenChoreo Environment as the BFF reads it: name,
@@ -84,6 +88,21 @@ const (
 	annGatewayAssertionHeader      = "aep.wso2.com/gateway-assertion-header"
 	annGatewayAssertionCertificate = "aep.wso2.com/gateway-assertion-certificate"
 )
+
+// annGatewayIDPKeyManager names the environment gateway's key manager for the
+// IdP of generated apps: the entry of the gateway's `jwtauth_v1.keymanagers`
+// that holds that IdP's issuer and signing keys. Written by the gateway's
+// installer (aectl's envidp, idpKeyManagerAnnotation), so the name is read
+// here and derived nowhere. The installer also wrote the entry when it
+// rendered the gateway; over a gateway it found deployed it publishes the
+// name it renders with, and renders nothing.
+const annGatewayIDPKeyManager = "aep.wso2.com/gateway-idp-keymanager"
+
+// ErrNoGatewayIDPKeyManager is the answer for an environment whose gateway
+// publishes no key manager name. It is its own error because the recovery is
+// specific: the installer that set the gateway up must run again
+// (`aectl platform install`), and no retry of the read supplies the name.
+var ErrNoGatewayIDPKeyManager = errors.New("openchoreo: environment names no gateway key manager for its IdP")
 
 // ErrNoThunderBinding is the answer for an environment that exists but has no
 // identity provider bound to it. It is its own error because the recovery is
@@ -251,23 +270,61 @@ func (c *environmentClient) GetGatewayAssertion(ctx context.Context, orgID, envi
 	if strings.TrimSpace(orgID) == "" || strings.TrimSpace(environment) == "" {
 		return GatewayAssertion{}, fmt.Errorf("get gateway assertion: org and environment are both required")
 	}
+	annotations, err := c.environmentAnnotations(ctx, orgID, environment)
+	if err != nil {
+		return GatewayAssertion{}, err
+	}
+	return gatewayAssertionFromAnnotations(orgID, environment, annotations), nil
+}
+
+// GetGatewayIDPKeyManager reads the name of the environment gateway's key
+// manager for the IdP of generated apps off the Environment's annotations.
+//
+// An environment that publishes none is an ERROR, unlike a missing assertion:
+// an API behind end-user sign-in pins its tokens to this key manager, and a
+// caller handed "" would compose an API that accepts the tokens of every key
+// manager the gateway has.
+func (c *environmentClient) GetGatewayIDPKeyManager(ctx context.Context, orgID, environment string) (string, error) {
+	if strings.TrimSpace(orgID) == "" || strings.TrimSpace(environment) == "" {
+		return "", fmt.Errorf("get gateway IdP key manager: org and environment are both required")
+	}
+	annotations, err := c.environmentAnnotations(ctx, orgID, environment)
+	if err != nil {
+		return "", err
+	}
+	return gatewayIDPKeyManagerFromAnnotations(orgID, environment, annotations)
+}
+
+// gatewayIDPKeyManagerFromAnnotations is the parse, split out so it can be
+// tested without a server.
+func gatewayIDPKeyManagerFromAnnotations(orgID, environment string, annotations map[string]string) (string, error) {
+	name := strings.TrimSpace(annotations[annGatewayIDPKeyManager])
+	if name == "" {
+		return "", fmt.Errorf("%w: %s/%s has no %s annotation", ErrNoGatewayIDPKeyManager, orgID, environment, annGatewayIDPKeyManager)
+	}
+	return name, nil
+}
+
+// environmentAnnotations reads one Environment and returns its annotations:
+// the projection of every environment-level fact a gateway's installer
+// publishes for aep-api.
+func (c *environmentClient) environmentAnnotations(ctx context.Context, orgID, environment string) (map[string]string, error) {
 	resp, err := c.oc.GetEnvironmentWithResponse(ctx, orgID, environment)
 	if err != nil {
-		return GatewayAssertion{}, fmt.Errorf("failed to get environment %s/%s: %w", orgID, environment, err)
+		return nil, fmt.Errorf("failed to get environment %s/%s: %w", orgID, environment, err)
 	}
 	if resp.StatusCode() != http.StatusOK || resp.JSON200 == nil {
-		return GatewayAssertion{}, handleErrorResponse(resp.StatusCode(), ErrorResponses{
+		return nil, handleErrorResponse(resp.StatusCode(), ErrorResponses{
 			JSON401: resp.JSON401,
 			JSON403: resp.JSON403,
 			JSON404: resp.JSON404,
 			JSON500: resp.JSON500,
 		})
 	}
-	var annotations map[string]string
-	if resp.JSON200.Metadata.Annotations != nil {
-		annotations = *resp.JSON200.Metadata.Annotations
+	if resp.JSON200.Metadata.Annotations == nil {
+		return nil, nil
 	}
-	return gatewayAssertionFromAnnotations(orgID, environment, annotations), nil
+	return *resp.JSON200.Metadata.Annotations, nil
 }
 
 // gatewayAssertionFromAnnotations is the parse, split out so it can be tested

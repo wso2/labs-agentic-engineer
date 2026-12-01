@@ -290,6 +290,21 @@ idp:
   orgHandle: "default"
   orgNamespace: "default"
 
+# The IdP of the apps the platform builds: the one their users sign in to.
+# It is another IdP than the platform IdP above (on a default install, the
+# environment's own ThunderID). These values say how that IdP behaves where
+# IdPs differ. The defaults are ThunderID's.
+environmentIdp:
+  # What the IdP puts in the `aud` of a signed-in user's token, and so what
+  # the gateway pins on an API behind sign-in (ENVIRONMENT_IDP_AUDIENCE_RULE):
+  #   resource   the IdP honours the RFC 8707 `resource` parameter, and `aud`
+  #              is the project's own identifier. A ThunderID does this.
+  #   client-id  the IdP ignores `resource`, and `aud` is the id of the OAuth
+  #              client the web app signs in with. An Asgardeo organization
+  #              does this.
+  # Any other value stops aep-api at start.
+  audienceRule: "resource"
+
 platformSecrets:
   # Namespace of aectl's source Secret (aep-platform-secrets), which the
   # PushSecret pushes to the store. aectl creates it; Helm does not own it.

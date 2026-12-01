@@ -582,9 +582,6 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 		Issuer:  cfg.PlatformIDP.Issuer,
 		JWKSURL: cfg.PlatformIDP.JWKSURL,
 	}).WithSecretRefWriter(secretRefWriter).WithOrgSecretRefs(orgSecretRepo)
-	// The deployment projection reads the org's IDP profile (the issuer a
-	// protected API is pinned to); it never writes the publisher client's record.
-	deploymentService.SetIDPService(idpService)
 
 	// asServiceIdentity marks OC API calls made from inside dispatch, webhook
 	// handlers, and the watchers as orchestration / async calls: they
@@ -1160,6 +1157,11 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 		ProjectNames:      projectDisplayNamer{client: projectClient},
 	})
 	testUserCoords.svc = provisioningSvc
+	// Which audiences an API behind sign-in is pinned to. The config has
+	// refused any rule this build does not know; under `client-id` the ids
+	// come from the bindings of the project's sign-in resources, which
+	// provisioning owns.
+	deploymentService.SetSignInAudience(cfg.EnvironmentIDP.AudienceRule, provisioningSvc)
 	// The build provisions every platform resource preflight would report, so
 	// it reads "already provisioned or in flight" through the same adapter.
 	buildInputs.SetProvisionStatus(buildProvisionStatus{svc: provisioningSvc})
@@ -1472,6 +1474,10 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// Thunder binding arrives on, and the only one this process can see from
 	// outside the cluster.
 	deploymentService.SetGatewayAssertions(environmentClient)
+	// Whose tokens an API behind end-user sign-in accepts: the gateway's key
+	// manager for the environment's IdP, named on the same annotations by the
+	// installer that gave the gateway that key manager.
+	deploymentService.SetGatewayIDPKeyManagers(environmentClient)
 	configService.SetConverger(deploymentService)
 	// The cross-project access grant is the only deploy observer left. The two
 	// that rode beside it — the env-config.js re-emit and the api-configuration

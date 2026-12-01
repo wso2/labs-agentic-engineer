@@ -120,3 +120,45 @@ func TestOnBase(t *testing.T) {
 		t.Fatal("the zero value is not configured")
 	}
 }
+
+// An environment's IdP is reached through a port-forward: the document comes
+// from that address, at the issuer's own path, and still names the public
+// issuer, which is what the endpoints returned carry.
+func TestDiscoverVia_FetchesFromTheBaseAndKeepsTheIssuer(t *testing.T) {
+	const issuer = "https://idp.example/t/acme"
+	var fetched string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetched = r.URL.Path
+		_, _ = w.Write([]byte(thunderDocument(issuer)))
+	}))
+	t.Cleanup(srv.Close)
+
+	got, err := DiscoverVia(context.Background(), srv.Client(), issuer, srv.URL+"/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "/t/acme" + discoveryPath; fetched != want {
+		t.Fatalf("fetched %q, want the issuer's path on the base: %q", fetched, want)
+	}
+	want := Endpoints{Issuer: issuer, JWKSURL: issuer + "/oauth2/jwks", TokenURL: issuer + "/oauth2/token"}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestDiscoverVia_Refusals(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(thunderDocument("http://other.example")))
+	}))
+	t.Cleanup(srv.Close)
+
+	// The address answers for another IdP: a port-forward to the wrong
+	// Service must not hand its endpoints to the gateway.
+	_, err := DiscoverVia(context.Background(), srv.Client(), "http://idp.example", srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "names issuer") {
+		t.Fatalf("err = %v, want the issuer refusal", err)
+	}
+	if _, err := DiscoverVia(context.Background(), nil, "http://idp.example", "localhost:8090"); err == nil {
+		t.Fatal("a base that is not an absolute URL must be refused")
+	}
+}
