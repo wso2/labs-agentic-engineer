@@ -96,7 +96,7 @@ const (
 
 // bindingFor builds both halves of a binding record for (org, env).
 func bindingFor(org, env, issuer, adminURL, clientSecret string) []client.Object {
-	name := "thunder-binding-" + org + "-" + env
+	name := "idp-binding-" + org + "-" + env
 	labels := map[string]string{
 		labelBindingKind: bindingKind,
 		labelBindingOrg:  org,

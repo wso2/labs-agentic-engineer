@@ -36,7 +36,11 @@ const (
 	labelBindingKind = "aep.wso2.com/kind"
 	labelBindingOrg  = "aep.wso2.com/org"
 	labelBindingEnv  = "aep.wso2.com/env"
-	bindingKind      = "thunder-binding"
+	// bindingKind keeps ThunderID's name for now: the sign-in operator finds a
+	// binding by this label value, and it is released on its own line, so a
+	// new value would leave the published operator finding none. It changes
+	// with the operator's own names.
+	bindingKind = "thunder-binding"
 
 	keyIssuer          = "issuer"
 	keyAdminURL        = "adminURL"
@@ -56,7 +60,7 @@ const (
 // (org, env) pair — exported so other consumers of the binding record (e.g.
 // the thunder-app-operator addon's WaitForSecrets precondition) name the same
 // Secret without duplicating the format string.
-func BindingName(org, env string) string { return fmt.Sprintf("thunder-binding-%s-%s", org, env) }
+func BindingName(org, env string) string { return fmt.Sprintf("idp-binding-%s-%s", org, env) }
 
 func bindingLabels(org, env string) map[string]string {
 	return map[string]string{
@@ -141,11 +145,12 @@ func writeBindingRecord(ctx context.Context, c clients, cfg Config, inst *Thunde
 func bindingAnnotations(cfg Config, inst *ThunderInstance) []string {
 	name := BindingName(cfg.Org, cfg.Env)
 	return []string{
-		"aep.wso2.com/thunder-binding=" + name,
-		"aep.wso2.com/thunder-issuer=" + inst.PublicURL,
-		"aep.wso2.com/thunder-admin-url=" + inst.AdminURL,
+		"aep.wso2.com/idp-binding=" + name,
+		"aep.wso2.com/idp-issuer=" + inst.PublicURL,
+		"aep.wso2.com/idp-admin-url=" + inst.AdminURL,
+		// ThunderID's alone: it refuses a system-scope token request without it.
 		"aep.wso2.com/thunder-system-resource-identifier=" + inst.SystemResourceIdentifier,
-		"aep.wso2.com/thunder-secret-ref=" + name,
+		"aep.wso2.com/idp-secret-ref=" + name,
 	}
 }
 

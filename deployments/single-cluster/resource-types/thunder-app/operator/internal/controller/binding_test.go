@@ -158,7 +158,7 @@ func TestReconcile_BindingSecretMissing(t *testing.T) {
 	if updated.Status.Ready {
 		t.Errorf("Status.Ready = true, want false")
 	}
-	want := testPodNS + "/thunder-binding-" + testOrg + "-" + testEnv
+	want := testPodNS + "/idp-binding-" + testOrg + "-" + testEnv
 	if !strings.Contains(updated.Status.Message, want) {
 		t.Errorf("Status.Message = %q, want it to name %q", updated.Status.Message, want)
 	}
@@ -240,7 +240,7 @@ func TestClientCache_PerTargetAndInvalidation(t *testing.T) {
 
 	// Rotating the binding credential rebuilds that environment's client only.
 	var sec corev1.Secret
-	name := types.NamespacedName{Namespace: testPodNS, Name: "thunder-binding-" + testOrg + "-" + testEnv}
+	name := types.NamespacedName{Namespace: testPodNS, Name: "idp-binding-" + testOrg + "-" + testEnv}
 	if err := cl.Get(context.Background(), name, &sec); err != nil {
 		t.Fatalf("get binding Secret: %v", err)
 	}

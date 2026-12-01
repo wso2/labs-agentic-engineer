@@ -23,7 +23,7 @@ import (
 )
 
 func TestBindingName(t *testing.T) {
-	if got, want := BindingName("default", "default"), "thunder-binding-default-default"; got != want {
+	if got, want := BindingName("default", "default"), "idp-binding-default-default"; got != want {
 		t.Errorf("BindingName = %q, want %q", got, want)
 	}
 }
@@ -51,13 +51,13 @@ func TestBindingConfigMapData(t *testing.T) {
 		AdminURL:                 "http://thunder-default-default-service.thunder-default-default.svc.cluster.local:8090",
 		SystemResourceIdentifier: "http://default-idp.openchoreo.localhost:8080/mcp",
 	}
-	data := bindingConfigMapData("thunder-binding-default-default", inst)
+	data := bindingConfigMapData("idp-binding-default-default", inst)
 
 	want := map[string]string{
 		"issuer":                   inst.PublicURL,
 		"adminURL":                 inst.AdminURL,
 		"systemResourceIdentifier": inst.SystemResourceIdentifier,
-		"secretName":               "thunder-binding-default-default",
+		"secretName":               "idp-binding-default-default",
 		"secretNamespace":          operatorNamespace,
 	}
 	if len(data) != len(want) {
@@ -82,11 +82,11 @@ func TestBindingAnnotations(t *testing.T) {
 	inst := &ThunderInstance{PublicURL: "http://development-idp.openchoreo.localhost:8080", AdminURL: "http://admin", SystemResourceIdentifier: "sys"}
 	got := bindingAnnotations(cfg, inst)
 	want := []string{
-		"aep.wso2.com/thunder-binding=thunder-binding-default-development",
-		"aep.wso2.com/thunder-issuer=http://development-idp.openchoreo.localhost:8080",
-		"aep.wso2.com/thunder-admin-url=http://admin",
+		"aep.wso2.com/idp-binding=idp-binding-default-development",
+		"aep.wso2.com/idp-issuer=http://development-idp.openchoreo.localhost:8080",
+		"aep.wso2.com/idp-admin-url=http://admin",
 		"aep.wso2.com/thunder-system-resource-identifier=sys",
-		"aep.wso2.com/thunder-secret-ref=thunder-binding-default-development",
+		"aep.wso2.com/idp-secret-ref=idp-binding-default-development",
 	}
 	slices.Sort(got)
 	slices.Sort(want)
@@ -112,7 +112,7 @@ func TestWriteOpenChoreoBinding_StoresTheCredentialInTheOrgsNamespace(t *testing
 	if err := writeOpenChoreoBinding(context.Background(), cfg, &ThunderInstance{SystemClientSecret: "shh"}); err != nil {
 		t.Fatalf("writeOpenChoreoBinding: %v", err)
 	}
-	if store.namespace != "default" || store.name != "thunder-binding-default-development" || store.data["clientSecret"] != "shh" {
+	if store.namespace != "default" || store.name != "idp-binding-default-development" || store.data["clientSecret"] != "shh" {
 		t.Errorf("stored %s/%s %v", store.namespace, store.name, store.data)
 	}
 }
