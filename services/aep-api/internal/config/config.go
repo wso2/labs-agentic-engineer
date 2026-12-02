@@ -337,12 +337,13 @@ const (
 // `x-claims:read` and for project `notes-x` with `claims:read`, and
 // `ae{project}:` with project `1x` is `ae1{project}:` with project `x`.
 //
-// Set it when the install is made, before any project exists. The sign-in
-// client's scope list is written when a project's sign-in is provisioned, the
-// gateway's policy when a component is ensured, and a release keeps the
-// policy it was cut with. So a change on a running install leaves every
-// existing project refusing its users until each of its components is built
-// again.
+// Set it when the install is made, before any project exists. A change on a
+// running install is not supported and leaves every existing project
+// refusing its users: the sign-in client's scope list is written once, when
+// a project's sign-in is first provisioned (a build does not provision a
+// sign-in binding that is already Ready again), and a release keeps the
+// gateway policy it was cut with. Building the components again does not
+// restore it.
 type ScopePrefix string
 
 // scopePrefixProject is where a ScopePrefix names the project.

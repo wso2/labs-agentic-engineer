@@ -44,12 +44,9 @@ import (
 const (
 	// defaultObsNamespace is where OpenChoreo's observability plane installs.
 	defaultObsNamespace = "openchoreo-observability-plane"
-	// defaultPlatformSecretStore is the ClusterSecretStore the platform chart
-	// installs for the aep/* OpenBao paths.
-	defaultPlatformSecretStore = "aep-platform"
 
 	observerReaderClientID   = "openchoreo-observer-resource-reader-client"
-	observerReaderVaultKey   = "aep/idp-clients/oc-observer-reader"
+	observerReaderStorePath  = "aep/idp-clients/oc-observer-reader"
 	observerSecretName       = "observer-secret"
 	observerSecretKey        = "UID_RESOLVER_OAUTH_CLIENT_SECRET"
 	observerSecretRefreshCap = 2 * time.Minute
@@ -64,21 +61,22 @@ type externalSecretClient interface {
 
 // pointObserverAtReaderSecret applies sreObserverClientSecretTmpl when the
 // plane's observer-secret exists and does not already read
-// observerReaderVaultKey through store. It reports whether it wrote. An absent
+// observerReaderStorePath's store key under keyPrefix through store. It
+// reports whether it wrote. An absent
 // ExternalSecret (no plane, or a plane that does not use one) is no write and
 // no error. Only the reference is read and written, never the value.
 // forceSync is the run's force-sync annotation value (sreParams.ForceSync),
 // the same per-run stamp `aectl sre install` writes, so the two writers do
 // not flip the annotation between an empty and a set value.
-func pointObserverAtReaderSecret(ctx context.Context, es externalSecretClient, obsNamespace, store, forceSync string) (bool, error) {
+func pointObserverAtReaderSecret(ctx context.Context, es externalSecretClient, obsNamespace, store, keyPrefix, forceSync string) (bool, error) {
 	obj, err := es.Get(ctx, "external-secrets.io/v1", "ExternalSecret", obsNamespace, observerSecretName)
 	if err != nil {
 		return false, fmt.Errorf("read ExternalSecret %s/%s: %w", obsNamespace, observerSecretName, err)
 	}
-	if obj == nil || observerSecretReadsReader(obj, store) {
+	p := sreParams{ObsNamespace: obsNamespace, PlatformSecretStore: store, KeyPrefix: keyPrefix, ForceSync: forceSync}
+	if obj == nil || observerSecretReadsReader(obj, store, p.StoreKey(observerReaderStorePath)) {
 		return false, nil
 	}
-	p := sreParams{ObsNamespace: obsNamespace, PlatformSecretStore: store, ForceSync: forceSync}
 	if err := applyTemplate(ctx, es, "sre-observer-secret", obsNamespace, sreObserverClientSecretTmpl, p); err != nil {
 		return false, fmt.Errorf("apply ExternalSecret %s/%s: %w", obsNamespace, observerSecretName, err)
 	}
@@ -86,8 +84,8 @@ func pointObserverAtReaderSecret(ctx context.Context, es externalSecretClient, o
 }
 
 // observerSecretReadsReader reports whether observer-secret already carries
-// the observer's client secret from observerReaderVaultKey through store.
-func observerSecretReadsReader(obj *unstructured.Unstructured, store string) bool {
+// the observer's client secret from storeKey through store.
+func observerSecretReadsReader(obj *unstructured.Unstructured, store, storeKey string) bool {
 	if name, _, _ := unstructured.NestedString(obj.Object, "spec", "secretStoreRef", "name"); name != store {
 		return false
 	}
@@ -101,7 +99,7 @@ func observerSecretReadsReader(obj *unstructured.Unstructured, store string) boo
 			continue
 		}
 		ref, _ := m["remoteRef"].(map[string]any)
-		return ref["key"] == observerReaderVaultKey && ref["property"] == "value"
+		return ref["key"] == storeKey && ref["property"] == "value"
 	}
 	return false
 }
@@ -117,14 +115,19 @@ func syncObserverClientSecret(ctx context.Context, k8sClient *kubernetes.Clients
 		ui.Warn(fmt.Sprintf("Observer client secret not checked: %v", err))
 		return
 	}
+	store, err := platformSecretStore(ctx, applier)
+	if err != nil {
+		ui.Warn(fmt.Sprintf("Observer client secret not checked: %v", err))
+		return
+	}
 	applied := time.Now()
-	changed, err := pointObserverAtReaderSecret(ctx, applier, defaultObsNamespace, defaultPlatformSecretStore, strconv.FormatInt(applied.Unix(), 10))
+	changed, err := pointObserverAtReaderSecret(ctx, applier, defaultObsNamespace, store, platformSecretsKeyPrefix(), strconv.FormatInt(applied.Unix(), 10))
 	switch {
 	case err != nil:
 		ui.Warn(fmt.Sprintf("Observer client secret not repointed: %v (re-run `aectl platform sync-clients`)", err))
 		return
 	case !changed:
-		ui.Detail(fmt.Sprintf("Observer client secret: %s/%s absent or already on %s; nothing to do", defaultObsNamespace, observerSecretName, observerReaderVaultKey))
+		ui.Detail(fmt.Sprintf("Observer client secret: %s/%s absent or already on %s; nothing to do", defaultObsNamespace, observerSecretName, observerReaderStorePath))
 		return
 	}
 	if err := waitForExternalSecretRefresh(ctx, applier, defaultObsNamespace, observerSecretName, applied, observerSecretRefreshCap); err != nil {
@@ -135,5 +138,5 @@ func syncObserverClientSecret(ctx context.Context, k8sClient *kubernetes.Clients
 		ui.Warn(fmt.Sprintf("Observer client secret repointed; restart deploy/observer in %s to load it: %v", defaultObsNamespace, err))
 		return
 	}
-	ui.Success(fmt.Sprintf("Observer pointed at %s (restarted)", observerReaderVaultKey))
+	ui.Success(fmt.Sprintf("Observer pointed at %s (restarted)", observerReaderStorePath))
 }

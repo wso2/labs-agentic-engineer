@@ -67,7 +67,7 @@ const roles: ProjectRolesView = {
   signIn: {
     issuer: "http://localhost:8097",
     clientId: "acme-expenses-public",
-    scopes: ["openid", "profile", "email", "group", "ou", "expenses:write", "expenses:approve"],
+    scopes: ["openid", "profile", "email", "group", "ou", "expenses:write", "expenses:approve", "payroll:export"],
   },
   resourceServer: "https://api.acme-expenses.example",
   testUsers: [

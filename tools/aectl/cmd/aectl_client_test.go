@@ -36,14 +36,14 @@ func TestAectlOpenChoreoClient_IsRegisteredOnThunder(t *testing.T) {
 	if d.clientType != "confidential" || !d.noUserAttributes {
 		t.Errorf("clientType = %q, noUserAttributes = %v; want a confidential machine client with no user attributes", d.clientType, d.noUserAttributes)
 	}
-	if d.vaultName != "aectl-openchoreo" || d.secretKey != "AECTL_OPENCHOREO_CLIENT_SECRET" {
-		t.Errorf("vaultName = %q, secretKey = %q; want aectl-openchoreo / AECTL_OPENCHOREO_CLIENT_SECRET", d.vaultName, d.secretKey)
+	if d.pathName != "aectl-openchoreo" || d.secretKey != "AECTL_OPENCHOREO_CLIENT_SECRET" {
+		t.Errorf("pathName = %q, secretKey = %q; want aectl-openchoreo / AECTL_OPENCHOREO_CLIENT_SECRET", d.pathName, d.secretKey)
 	}
 	if d.secretNameOrDefault() != aectlClientSecretsName || aectlClientSecretsName == thunderSecretsName {
 		t.Errorf("secret = %q; want its own Secret %q, not the shared %q", d.secretNameOrDefault(), aectlClientSecretsName, thunderSecretsName)
 	}
-	if !slices.Contains(generatedThunderClientNames, d.vaultName) {
-		t.Errorf("%s is not a generated client secret", d.vaultName)
+	if !slices.Contains(generatedThunderClientNames, d.pathName) {
+		t.Errorf("%s is not a generated client secret", d.pathName)
 	}
 }
 

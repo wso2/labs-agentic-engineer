@@ -100,8 +100,12 @@ AEP selects one secrets provider per process (no fallback chain):
 
 ### `OpenBao`
 HashiCorp Vault fork. The local/OSS secret store behind OpenChoreo's planes
-(their `ClusterSecretStore`); aep-api stores secrets through OpenChoreo, not in
-OpenBao directly. Cloud overlay may use a different backend via SM-API.
+(their `ClusterSecretStore`). Neither aep-api nor aectl talks to it: aep-api
+stores secrets through OpenChoreo, and aectl writes the platform's own
+secrets into a Kubernetes Secret (`aep-platform-secrets`) that the platform
+chart's PushSecret pushes to that same store, whose name aectl reads from the
+plane. Cloud overlay may use a different
+backend via SM-API.
 
 ### `effective-key` — retired
 The git-service endpoint that returned the org's Anthropic key for the spec
@@ -275,7 +279,7 @@ other key is rejected with 401.
 
 - `lab-aep/` — this repo. Platform code.
 - `agent-manager/` — OSS open-core AM (the reference "right way"). Source of
-  the `secretmanagersvc` interfaces + the `openbao` provider to port.
+  the `secretmanagersvc` interfaces.
 - `agent-platform/` — Enterprise AM superset deployed on WSO2 Cloud. Source
   of the `secret-manager-api` provider (private overlay artifact).
 - `wso2cloud/` — wso2cloud platform code. `backend/core/internal/ou/` is the
@@ -320,7 +324,7 @@ The org-namespaced OpenChoreo `ResourceType` (ADR-0009). Domain terms live in
 External resource**, **consumption instructions**.
 
 A Registered External's values are org-held (org-catalog vault path); a Project
-External's values are per-project. Secret bytes never leave SM-API/OpenBao.
+External's values are per-project. Secret bytes never leave the secret store.
 After aep-api restart the ResourceType still marks Registered (ADR-0021). The
 design agent discovers rows via MCP `list_external_resources`.
 

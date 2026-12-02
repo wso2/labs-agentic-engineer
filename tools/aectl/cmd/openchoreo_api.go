@@ -33,7 +33,7 @@ import (
 
 // ocAPIServiceName is the Service OpenChoreo's control-plane chart gives its
 // API (the default of openchoreoApi.name). aectl port-forwards to it in
-// oc.system_namespace, as it does to Thunder's and OpenBao's fixed names.
+// oc.system_namespace, as it does to Thunder's fixed name.
 const ocAPIServiceName = "openchoreo-api"
 
 // ocAPIPort is the port of OpenChoreo's API Service to forward to: the one

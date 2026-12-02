@@ -17,8 +17,8 @@
 // Package validate provides handler-boundary input validators for identifiers
 // (orgHandle, projectName, componentName, taskId, ocOrgId) before they reach
 // services / repositories / OpenChoreo proxies / shell templates. Validation
-// here is conservative — anything that can land in a filesystem path, OpenBao
-// path, or k8s resource name has to pass these checks.
+// here is conservative — anything that can land in a filesystem path, a
+// secret store key, or a k8s resource name has to pass these checks.
 package validate
 
 import (
@@ -31,8 +31,7 @@ var ErrInvalidSlug = errors.New("invalid identifier: must be a DNS-label-shaped 
 
 // slugRE matches a DNS-label-shaped slug: lowercase, must start with
 // alphanumeric, alphanumeric + hyphen otherwise, max 63 chars. Mirrors
-// git-service's pkg/credentials/openbao_store.go regex and remote-worker's
-// lib/uuid.ts isSlug.
+// remote-worker's lib/uuid.ts isSlug.
 var slugRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // Slug enforces that v is a DNS-label-shaped slug. Used at handler

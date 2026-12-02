@@ -54,9 +54,7 @@ const (
 	// bindingKind is the value of labelBindingKind that marks a binding record.
 	bindingKind = "thunder-binding"
 
-	// Keys of the binding ConfigMap this operator reads. The record carries
-	// more (trusted-issuer triple, OpenBao path, release name); those are for
-	// the other consumers.
+	// Keys of the binding ConfigMap this operator reads.
 	keyIssuer          = "issuer"
 	keyAdminURL        = "adminURL"
 	keySystemResource  = "systemResourceIdentifier"

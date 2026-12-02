@@ -191,7 +191,7 @@ type submitOptions struct {
 }
 
 func withVaultError() submitOption {
-	return func(o *submitOptions) { o.vaultErr = errors.New("openbao: sealed") }
+	return func(o *submitOptions) { o.vaultErr = errors.New("store: sealed") }
 }
 
 func withConvergeNotConfigured() submitOption {
