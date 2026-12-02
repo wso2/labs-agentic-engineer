@@ -46,6 +46,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/gen"
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
@@ -1069,6 +1070,92 @@ func Test_FilesForComponent(t *testing.T) {
 		var svc *RuntimeConfigService
 		if err := mustFiles(t, svc, ctx, "acme", "proj", "web"); err != nil {
 			t.Errorf("nil receiver EmitForComponent should be nil; got %v", err)
+		}
+	})
+}
+
+// signInMarkers is the marker set of a type that IS sign-in: the role label
+// beside the consumer-URL annotation. Built through the real MarkersFrom, so
+// the test keys on the marker the way production does.
+func signInMarkers(resourceType string) map[string]dependencies.TypeMarkers {
+	return map[string]dependencies.TypeMarkers{
+		resourceType: dependencies.MarkersFrom(
+			map[string]string{dependencies.LabelRole: dependencies.RoleEndUserAuth},
+			map[string]string{dependencies.AnnotationConsumerURLEnvConfig: "redirectUris"},
+		),
+	}
+}
+
+// The scope prefix is the one key of `window._env_` that is not a binding
+// output. An IdP that needs scope names unique beyond one project has a text
+// before each permission scope, and the web app must know it to read a token's
+// scopes as handles. The platform says it, for a sign-in dependency, and only
+// where the install has such a text.
+func Test_buildEnvValues_scopePrefix(t *testing.T) {
+	ctx := context.Background()
+	prefix := config.ScopePrefix("ae1:{project}:")
+	webWith := func(depName, resourceType string) (*spec.DesignFile, *spec.DesignComponent) {
+		files := map[string]string{
+			spec.DesignRootFile:          rootDesignMd(),
+			"components/web/design.json": webappWithPR("web", []prDep{{depName, resourceType}}),
+		}
+		design := readDesign(t, files)
+		return design, componentNamed(t, design, "web")
+	}
+
+	t.Run("a sign-in dependency on an install with a prefix gets the key, named as its other settings are", func(t *testing.T) {
+		t.Parallel()
+		design, web := webWith("user-auth", "idp-app")
+		svc := svcWithCatalog(ocResolving(map[string]string{"web": "http://web.local"}),
+			rcOutputs(authOutputs(), nil), nil, &fakeCatalog{markers: signInMarkers("idp-app")})
+		svc.SetScopePrefix(prefix)
+
+		out, ready := svc.buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
+		if !ready {
+			t.Fatalf("want ready=true; out=%v", out)
+		}
+		if got := out["USER_AUTH_SCOPE_PREFIX"]; got != "ae1:proj:" {
+			t.Fatalf("USER_AUTH_SCOPE_PREFIX = %v, want %q", got, "ae1:proj:")
+		}
+		if len(out) != len(authOutputs())+1 {
+			t.Fatalf("emitted %v; want the binding's outputs and the one prefix key", keySet(out))
+		}
+	})
+
+	t.Run("an install with no prefix emits the binding's outputs and nothing else", func(t *testing.T) {
+		t.Parallel()
+		design, web := webWith("user-auth", "idp-app")
+		for name, set := range map[string]func(*RuntimeConfigService){
+			"no prefix wired":       func(*RuntimeConfigService) {},
+			"an empty prefix wired": func(s *RuntimeConfigService) { s.SetScopePrefix("") },
+		} {
+			svc := svcWithCatalog(ocResolving(map[string]string{"web": "http://web.local"}),
+				rcOutputs(authOutputs(), nil), nil, &fakeCatalog{markers: signInMarkers("idp-app")})
+			set(svc)
+			out, ready := svc.buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
+			if !ready {
+				t.Fatalf("%s: want ready=true; out=%v", name, out)
+			}
+			if _, set := out["USER_AUTH_SCOPE_PREFIX"]; set || len(out) != len(authOutputs()) {
+				t.Fatalf("%s: emitted %v; want exactly the binding's outputs", name, keySet(out))
+			}
+		}
+	})
+
+	t.Run("a dependency that is not sign-in never gets the key", func(t *testing.T) {
+		t.Parallel()
+		design, web := webWith("orders-db", "postgres-cnpg")
+		outputs := map[string]string{"host": "db.local", "port": "5432"}
+		svc := svcWithCatalog(ocResolving(map[string]string{"web": "http://web.local"}),
+			rcOutputs(outputs, nil), nil, &fakeCatalog{markers: map[string]dependencies.TypeMarkers{}})
+		svc.SetScopePrefix(prefix)
+
+		out, ready := svc.buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
+		if !ready {
+			t.Fatalf("want ready=true; out=%v", out)
+		}
+		if _, set := out["ORDERS_DB_SCOPE_PREFIX"]; set || len(out) != len(outputs) {
+			t.Fatalf("emitted %v; want the database's outputs only", keySet(out))
 		}
 	})
 }

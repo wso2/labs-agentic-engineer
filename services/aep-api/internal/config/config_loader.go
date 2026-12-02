@@ -78,6 +78,9 @@ func Load() (Config, error) {
 			// Trimmed, and an empty value is the default too: a chart value
 			// left blank must not read as a third rule.
 			AudienceRule: audienceRuleOrDefault(r.readOptionalString("ENVIRONMENT_IDP_AUDIENCE_RULE", "")),
+			// Trimmed: a chart value left blank is no prefix, not a prefix of
+			// spaces.
+			ScopePrefix: ScopePrefix(strings.TrimSpace(r.readOptionalString("ENVIRONMENT_IDP_SCOPE_PREFIX", ""))),
 		},
 		PlatformIDP: PlatformIDPDefaults{
 			Issuer: r.readOptionalString("PLATFORM_IDP_ISSUER", "http://thunder.openchoreo.localhost:8080"),

@@ -106,7 +106,8 @@ delivery's kernel: shared behaviour belongs in the root the slices import.
   `ClusterTrait` one attached here.
 - **The gateway's operation table is projected, and refused rather than guessed** (`api_operations.go`).
   A component behind END-USER sign-in gets one `operations` row per (method, path) in its openapi.yaml —
-  `public: true`, a `jwt-auth v1` policy carrying one `scopes.anyOf` handle, or a `jwt-auth v1` policy with
+  `public: true`, a `jwt-auth v1` policy carrying one `scopes.anyOf` scope (the operation's handle under its
+  name on the IdP), or a `jwt-auth v1` policy with
   NO `scopes` param, which is how "signed in, no particular permission" is expressed (`anyOf: [openid]`
   would admit every signed-in account in the org, silently). Three rules hold it together. The document is
   read by `spec.OpenAPIOperations` — the SAME classifier the openapi.yaml security gate judges it with, so
@@ -121,6 +122,13 @@ delivery's kernel: shared behaviour belongs in the root the slices import.
   The scope rides the trait PARAMETER (the contract, one value for every environment) while the key manager
   (the trait's `issuers`) and the audience ride `traitEnvironmentConfigs` (the environment): the operation
   names the permission, the environment names whose tokens count.
+  A scope is written under its name on the IdP of generated apps (`securityspec.ScopeName`): the
+  project's scope prefix (`ENVIRONMENT_IDP_SCOPE_PREFIX`, `config.ScopePrefix`, empty for none) followed
+  by the handle. It is one value of the install with two writers here, each given it by the composition
+  root: `ComponentService` writes each operation's scope with the trait's shape, before a build, and the
+  deployer writes `jwtAuth.scopePrefix` on the binding, which the trait hands a service as
+  `GATEWAY_SCOPE_PREFIX` only when it is set, with or without a gateway assertion. Like the pin, both
+  apply it only to an API behind end-user sign-in.
 - **A protected sibling is addressed through the gateway** (`gateway_address.go`). OpenChoreo resolves a
   `component`-kind dependency to the provider's project Service — right for a trusted service-to-service
   caller, wrong for a consumer that forwards UNTRUSTED traffic, because a SPA's nginx proxying the browser's

@@ -59,7 +59,7 @@ import {
   type ReactNode,
 } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
-import { currentUser } from "./session";
+import { SCOPE_PREFIX, currentUser } from "./session";
 import {
   canCall,
   heldRoles as rolesFor,
@@ -75,6 +75,14 @@ import {
   type Role,
   type Scope,
 } from "./roles.gen";
+
+/**
+ * The handles a session holds: its token's scopes as the contract spells them,
+ * without the prefix an IdP may put before each one (see SCOPE_PREFIX).
+ */
+function handlesHeld(user: { scope?: string } | null): Set<string> {
+  return parseScopes(user?.scope, SCOPE_PREFIX);
+}
 
 // --- the session, resolved once ---------------------------------------------
 
@@ -117,7 +125,7 @@ export function AuthzProvider({
     let live = true;
     void (async () => {
       const user = await currentUser();
-      const scopes = parseScopes(user?.scope);
+      const scopes = handlesHeld(user);
       snapshot = scopes;
       if (!live) return;
       setState({ scopes, username: displayName(user), signedIn: user !== null });
@@ -164,7 +172,7 @@ export function useScopes(): ReadonlySet<string> {
 /** Every scope the signed-in caller holds. Empty when signed out. */
 export async function granted(): Promise<Set<string>> {
   const user = await currentUser();
-  return parseScopes(user?.scope);
+  return handlesHeld(user);
 }
 
 /**
@@ -173,7 +181,7 @@ export async function granted(): Promise<Set<string>> {
  */
 export async function can(op: OperationKey): Promise<boolean> {
   const user = await currentUser();
-  return canCall(OPERATIONS[op], parseScopes(user?.scope), user !== null);
+  return canCall(OPERATIONS[op], handlesHeld(user), user !== null);
 }
 
 /**

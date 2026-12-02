@@ -20,12 +20,17 @@ import "context"
 
 // SignInCoords is the public half of a project's sign-in, read off the
 // sign-in resource's resolved binding: the OAuth client a person signs in AS,
-// the resource server the token is minted for, and the issuer that mints it.
-// Empty fields mean "no sign-in resource, or its binding has not resolved".
+// the resource server the token is minted for, the issuer that mints it and
+// the scopes the client asks for. Empty fields mean "no sign-in resource, or
+// its binding has not resolved".
 type SignInCoords struct {
 	ClientID string
 	Resource string
 	Issuer   string
+	// Scopes are the client's scopes under their names on the IdP. A
+	// permission scope's name there is not always its handle in the design,
+	// so a reader that signs in passes these on and builds none.
+	Scopes []string
 }
 
 // SignInCoordinates reads a project's SignInCoords. Provisioning owns the

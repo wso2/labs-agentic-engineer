@@ -64,7 +64,7 @@ slices.
 | ProviderResolver (endpoint targets) | needs | root `Catalog` — any-visibility provider lookup for an access request, namespace/project-visible resolves for the wiring block |
 | DesignReader / DesignBundleReader | needs | `spec` — design at HEAD (what to provision) + provider design bundles |
 | ResourceMarkerCatalog | needs | root `ResourceTypeCatalog.MarkersByName` — CRT `end-user-auth` marker lookup for thunder overlay at platform-resource create. Nil skips overlay |
-| SecurityJSONReader | needs | `spec.ArtifactService` — `security.json` bytes at HEAD (empty tag) or a `v<N>` spec tag (`GetDesignAtSpecTag`). Absent file is no overlay; parse of a present file is provisioning's job. The overlay DERIVES both CRT parameters: `scopes` is the OIDC scopes plus every catalog handle, and nothing in the document names the client |
+| SecurityJSONReader | needs | `spec.ArtifactService` — `security.json` bytes at HEAD (empty tag) or a `v<N>` spec tag (`GetDesignAtSpecTag`). Absent file is no overlay; parse of a present file is provisioning's job. The overlay DERIVES both CRT parameters: `scopes` is the OIDC scopes plus every catalog handle, each handle under its name on the IdP (`securityspec.ScopeName`: the project's scope prefix first, `Deps.ScopePrefix`, which is `config.ScopePrefix.For`; empty on an install with none), and nothing in the document names the client |
 | ProjectNamer | needs | `openchoreo` project client — the project's display name, which becomes the sign-in client's `displayName` (suffixed `· <web app>` when the project has several). Best-effort: an unreadable name falls back to the project id rather than failing a provision |
 | RolesEnsurer | needs | `identity` — the build-time roles ensure. The roles gate calls it inside `ProvisionForBuild`, driven by the DESIGN at the tag rather than the drawer inputs, so a role added in a later version is still created. Reports a `RolesEnsureOutcome`, never an identity entity. The outcome carries each test account's login, which the gate publishes as its own comment on the ticket before closing it — that comment is where a validation agent reads the credentials it signs in with, and a failure to publish fails the build |
 | AgentRegistrar | needs | `delivery/agentgovernance` (through an app-root adapter, wired by `SetAgentRegistrar` because the governor is built after this service). The build-time Agent Manager gate calls it inside `ProvisionForBuild`, driven by the DESIGN at the tag like the roles gate beside it: ONE gate per version, listing every `ai-agent`. It registers the org's LLM provider, each agent's record and each agent's model binding — and deliberately NOT the credential, which only a deploy can carry into a pod. A failure fails the run at planning, because an agent built before these records exist ends in a 503 from its own `/healthz` and a verdict that means nothing |
@@ -88,7 +88,11 @@ slices.
 ## Invariants — don't break
 - **`env-config.js` is ready or absent, never partial** — and "ready" means exactly *the keys the SPA needs
   to START*: a sibling backend's address, a platform resource's outputs. `src/env.ts` throws on a missing
-  key at module load, so half a file is worse than the stale one the pod already has. The SPA's OWN
+  key at module load, so half a file is worse than the stale one the pod already has. One key is not an
+  output: `<DEP>_SCOPE_PREFIX`, which `runtimeconfig` adds for a dependency whose type carries the
+  `end-user-auth` marker, and only on an install with a scope prefix (`ENVIRONMENT_IDP_SCOPE_PREFIX`,
+  given to it as `config.ScopePrefix.For`). ADR-0007's amendment of 2026-11-29 says why it is not an
+  output. The SPA's OWN
   external URL is deliberately not one of those keys: it exists only once the SPA has a rendered binding,
   so requiring it before the first write is a demand the SPA cannot meet until it has already been
   deployed — and the one thing that needs it (registering the callback URL with an OIDC dependency) is not

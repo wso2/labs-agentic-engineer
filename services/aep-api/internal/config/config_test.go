@@ -440,3 +440,65 @@ func TestLoad_EnvironmentIDPAudienceRule(t *testing.T) {
 		}
 	})
 }
+
+// The scope prefix is what an IdP that needs unique scope names has before
+// each permission scope. An install that sets nothing has none, which is a
+// ThunderID's case. A set value names the project, because a prefix two
+// projects share makes their scopes one name on the IdP.
+func TestLoad_EnvironmentIDPScopePrefix(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env     string
+		project string
+		want    string
+	}{
+		"unset is no prefix":            {"", "notes", ""},
+		"blank is no prefix":            {"   ", "notes", ""},
+		"the project":                   {"{project}:", "notes", "notes:"},
+		"a label before the project":    {"ae1:{project}:", "notes", "ae1:notes:"},
+		"trimmed":                       {" {project}: ", "notes", "notes:"},
+		"the project's name, lowercase": {"{project}:", "Notes", "notes:"},
+		"a path form":                   {"ae/{project}/", "notes", "ae/notes/"},
+		"a dot after the project":       {"{project}.", "notes", "notes."},
+		"underscores as the fences":     {"ae1_{project}_", "notes", "ae1_notes_"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setMinimalEnv(t)
+			t.Setenv("ENVIRONMENT_IDP_SCOPE_PREFIX", tc.env)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got := cfg.EnvironmentIDP.ScopePrefix.For(tc.project); got != tc.want {
+				t.Fatalf("ScopePrefix.For(%q) = %q, want %q", tc.project, got, tc.want)
+			}
+		})
+	}
+	for name, env := range map[string]string{
+		"no project in it":  "ae1:",
+		"the project twice": "{project}:{project}:",
+		// A project's name can hold `-`, a letter or a digit, so none of them
+		// says where the name ends: `notes` + `x-claims:read` and `notes-x` +
+		// `claims:read` would be one name.
+		"a hyphen after the project": "{project}-",
+		"a letter after the project": "{project}x:",
+		"nothing after the project":  "ae1:{project}",
+		// The same, before the project: `ae{project}:` with project `1x`
+		// and `ae1{project}:` with project `x` are both `ae1x:`.
+		"a letter before the project": "ae{project}:",
+		"a hyphen before the project": "ae1-{project}:",
+		"a space":                     "ae {project}:",
+		"a quote":                     `"{project}:`,
+		"another placeholder":         "{org}-{project}:",
+		"an unclosed brace":           "{project:",
+		"a character not in ASCII":    "é{project}:",
+	} {
+		t.Run(name+" is refused by name", func(t *testing.T) {
+			setMinimalEnv(t)
+			t.Setenv("ENVIRONMENT_IDP_SCOPE_PREFIX", env)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_SCOPE_PREFIX") {
+				t.Fatalf("Load error = %v, want one naming ENVIRONMENT_IDP_SCOPE_PREFIX", err)
+			}
+		})
+	}
+}

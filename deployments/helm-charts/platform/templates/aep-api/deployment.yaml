@@ -203,6 +203,10 @@ spec:
             # sign-in (values.yaml environmentIdp.audienceRule).
             - name: ENVIRONMENT_IDP_AUDIENCE_RULE
               value: {{ .Values.environmentIdp.audienceRule | quote }}
+            # What that IdP has before each permission scope of a project
+            # (values.yaml environmentIdp.scopePrefix). Empty is no prefix.
+            - name: ENVIRONMENT_IDP_SCOPE_PREFIX
+              value: {{ .Values.environmentIdp.scopePrefix | quote }}
             - name: AGENT_PLATFORM_URL
               value: "http://aep-api.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.aepApi.port }}"
             # The Claude Code runner image, used by both task kinds.

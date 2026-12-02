@@ -68,7 +68,7 @@ your app's roles, and the platform will not grant it your app's scopes.
 
 ## Order of work
 
-`src/env.ts` (add the four `<DEP>_*` keys the SPA reads to the `react-webapp` shim) →
+`src/env.ts` (add the five `<DEP>_*` keys the SPA reads to the `react-webapp` shim) →
 copy the `assets/app/` tree (below) → `scripts/gen-authz.mjs` wired into the
 build and run once, so the three generated files exist → the `USER_AUTH_`
 prefix in `src/authz/session.ts` → **`src/api.ts` stripped of every
@@ -142,8 +142,9 @@ resource type outputs `client_id`, `issuer`, `jwks_url`, `scopes` and
 | `USER_AUTH_CLIENT_ID` | `<DEP>_CLIENT_ID` | this app's platform-owned OAuth client id |
 | `USER_AUTH_ISSUER` | `<DEP>_ISSUER` | OIDC issuer / authority for `oidc-client-ts` |
 | `USER_AUTH_JWKS_URL` | `<DEP>_JWKS_URL` | JWKS endpoint. Emitted, and **not** in the SPA's `Env`: the browser never validates a token — the API gateway does — so no asset reads it. Leave it out of `src/env.ts` and out of `mock/env.ts` |
-| `USER_AUTH_SCOPES` | `<DEP>_SCOPES` | space-separated scopes to request: the OIDC ones (`openid profile email group ou`) plus the project's catalog handles |
+| `USER_AUTH_SCOPES` | `<DEP>_SCOPES` | space-separated scopes to request: the OIDC ones (`openid profile email group ou`) plus the project's catalog handles, each under its name on the IdP. Pass the value to the IdP as it is |
 | `USER_AUTH_RESOURCE` | `<DEP>_RESOURCE` | the project's **resource-server identifier** — the RFC 8707 `resource` indicator, and the `aud` the gateway pins |
+| `USER_AUTH_SCOPE_PREFIX` | `<DEP>_SCOPE_PREFIX` | the **scope prefix**: the text the IdP puts before each catalog handle in a token's `scope`. Not an output of the resource type: the platform adds the key only where the IdP puts such a text, and it is absent everywhere else. Declare it optional in `src/env.ts` (`USER_AUTH_SCOPE_PREFIX?: string`). `src/authz/session.ts` reads it and `parseScopes` removes that text, so your code compares the handles the contract declares. Leave it out of `mock/env.ts` |
 
 Hardcoding a fixed prefix — or any prefix other than YOUR dependency's name —
 gives `undefined` at module load and a redirect to `undefined/oauth2/authorize`.
@@ -351,8 +352,9 @@ What it emits, and what each export is for:
 
 ### 2 · `src/authz/session.ts`
 
-Add the four `<DEP>_*` keys the SPA reads — `CLIENT_ID`, `ISSUER`, `SCOPES`,
-`RESOURCE`; not `JWKS_URL` — to the `Env` type in the `react-webapp` shim, and
+Add the five `<DEP>_*` keys the SPA reads — `CLIENT_ID`, `ISSUER`, `SCOPES`,
+`RESOURCE` and the optional `SCOPE_PREFIX`; not `JWKS_URL` — to the `Env` type
+in the `react-webapp` shim, and
 change only the `USER_AUTH_` prefix in the copied file to YOUR dependency's. It
 is `env.ts` and this module that make the import graph browser-only: `env.ts`
 throws at module load when `/env-config.js` did not run, and the `UserManager`
@@ -599,6 +601,12 @@ and temporary case — an environment gateway provisioned before the backend-JWT
 keypair existed sets none of them, and the asset then reads the caller without
 verifying any signature and warns on every boot. That fallback is tracked for
 removal in issue #789; author nothing that relies on it.
+
+Both assets also read one optional variable, `GATEWAY_SCOPE_PREFIX`: the
+scope prefix (see `<DEP>_SCOPE_PREFIX` above). The platform sets it only where
+the IdP puts a text before each catalog handle. The
+assets remove that text, so `Caller.Scopes` (Go) and `GatewayCaller.scopes`
+(Ballerina) hold the handles the contract declares.
 
 **You author no new check.** The asset verifies the signature, pins the issuer
 to the gateway (never the IdP), checks the expiry and puts the caller on the

@@ -90,6 +90,13 @@ type DeploymentInputs struct {
 	// The zero value composes no pin at all, which is what a caller that
 	// writes only the trait's shape passes.
 	SignInPin SignInPin
+	// ProjectScopePrefix is what the IdP of generated apps has before each of
+	// this project's permission scopes (config.ScopePrefix.For), empty for
+	// none. Like the pin, the projection applies it only to a component whose
+	// API sits behind end-user sign-in. Both callers of this function pass
+	// it: the operation table is written with the trait's shape, before a
+	// build, and the service's copy with the binding, at deploy.
+	ProjectScopePrefix string
 	// GatewayAssertion is the environment gateway's signed-assertion contract,
 	// read off the Environment's annotations. The zero value — an environment
 	// whose gateway publishes no verification half — leaves the assertion off
@@ -153,6 +160,7 @@ func DesiredDeploymentFor(in DeploymentInputs) DesiredDeployment {
 	// CORS: omit allowedOrigins so the api-configuration trait schema default
 	// ["*"] applies. Do not set cors.enabled false — that would deny all
 	// origins, including curl-from-the-gateway clients.
+	signIn := signInFactsFor(in, apiEnabled, endUserSignIn)
 	traits, configs := DesiredAPIConfigurationTrait(APIConfigurationDesired{
 		ComponentName: in.ComponentName,
 		EndpointName:  in.Component.EndpointName(),
@@ -161,9 +169,10 @@ func DesiredDeploymentFor(in DeploymentInputs) DesiredDeployment {
 		// key manager and the audience are facts about the TOKEN (the web app
 		// signs in at the environment's IdP and asks for this project), not
 		// about the rows.
-		Pin:        signInPinFor(in, apiEnabled, endUserSignIn),
-		Operations: operations,
-		Assertion:  in.GatewayAssertion,
+		Pin:                signIn.pin,
+		Operations:         operations,
+		ProjectScopePrefix: signIn.projectScopePrefix,
+		Assertion:          in.GatewayAssertion,
 	})
 
 	// Appended to the SAME slice/map: `spec.traits` is replaced wholesale on
@@ -213,19 +222,29 @@ func DesiredDeploymentFor(in DeploymentInputs) DesiredDeployment {
 	}
 }
 
-// signInPinFor decides whether the pass's pin is this component's.
+// signInFacts are the facts about a web app's sign-in that a component's API
+// carries: whose tokens it accepts (the pin) and how the IdP names the
+// project's scopes (the prefix).
+type signInFacts struct {
+	pin                SignInPin
+	projectScopePrefix string
+}
+
+// signInFactsFor decides whether the pass's sign-in facts are this
+// component's.
 //
 // Only for a managed API behind END-USER sign-in. Those are the tokens the web
 // app gets at the environment's IdP for this project, so pinning rejects a
 // token of any other key manager and one minted for any other audience — the
-// platform's own included. A `service-required` API's callers present tokens
-// the platform does not mint, whose issuer and audience it therefore cannot
+// platform's own included — and the scopes on them carry the project's
+// prefix. A `service-required` API's callers present tokens the platform does
+// not mint, whose issuer, audience and scope names it therefore cannot
 // assert, and pinning there would 401 every call it serves.
-func signInPinFor(in DeploymentInputs, apiEnabled, endUserSignIn bool) SignInPin {
+func signInFactsFor(in DeploymentInputs, apiEnabled, endUserSignIn bool) signInFacts {
 	if !apiEnabled || !endUserSignIn {
-		return SignInPin{}
+		return signInFacts{}
 	}
-	return in.SignInPin
+	return signInFacts{pin: in.SignInPin, projectScopePrefix: in.ProjectScopePrefix}
 }
 
 // liveTraitConfigs drops the instances whose parameters are empty and

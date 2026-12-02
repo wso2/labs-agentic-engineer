@@ -425,8 +425,24 @@ func catalogTree(doc *Document) []PlannedResource {
 // ClientScopes is what the project's OAuth client is allowed to ask for: the
 // OIDC scopes every access token carries plus every catalog handle,
 // space-joined, exactly as the `idp-app` CRT's `scopes` parameter wants it.
-func ClientScopes(doc *Document) string {
-	return strings.Join(append(slices.Clone(OIDCScopes), CatalogHandles(doc)...), " ")
+//
+// A handle goes in under its name on the IdP (ScopeName). The OIDC scopes are
+// the IdP's own names and take no prefix.
+func ClientScopes(doc *Document, projectScopePrefix string) string {
+	scopes := slices.Clone(OIDCScopes)
+	for _, handle := range CatalogHandles(doc) {
+		scopes = append(scopes, ScopeName(projectScopePrefix, handle))
+	}
+	return strings.Join(scopes, " ")
+}
+
+// ScopeName is a permission scope's name on the IdP of generated apps: the
+// project's scope prefix (config.ScopePrefix.For, empty for none) followed by
+// the handle the design declares. It is the one spelling of that rule. The
+// sign-in client asks for a scope by this name and the gateway requires it by
+// this name, so both call here and cannot name one scope two ways.
+func ScopeName(projectScopePrefix, handle string) string {
+	return projectScopePrefix + handle
 }
 
 // PlannedGroup is one org group the build must ensure exists.

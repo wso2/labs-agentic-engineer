@@ -60,6 +60,9 @@ type DeploymentService struct {
 	// signInClients reads the ids of a project's sign-in clients. Used only
 	// under config.AudienceRuleClientID, where a nil one refuses the deploy.
 	signInClients SignInClientReader
+	// scopePrefix is what the IdP of generated apps has before each
+	// permission scope of a project. The zero value is no prefix.
+	scopePrefix config.ScopePrefix
 	// envVars reads the user's component config — the canonical record for
 	// `workloadOverrides.container.env`. Optional: nil leaves that field
 	// unmanaged rather than writing an empty list over the user's values.
@@ -274,6 +277,16 @@ type ComponentEnsurer interface {
 func (s *DeploymentService) SetComponentEnsurer(c ComponentEnsurer) {
 	if s != nil {
 		s.ensurer = c
+	}
+}
+
+// SetScopePrefix sets the prefix a service behind end-user sign-in is told,
+// so it can take it off the scopes of the gateway's assertion. It must agree
+// with ComponentService's, which writes each operation's scope with it; the
+// composition root passes both the one value of the install.
+func (s *DeploymentService) SetScopePrefix(prefix config.ScopePrefix) {
+	if s != nil {
+		s.scopePrefix = prefix
 	}
 }
 
@@ -547,6 +560,8 @@ func (s *DeploymentService) deployOne(ctx context.Context, orgID, projectID, com
 		// Whose tokens a sign-in API accepts. The projection drops it for a
 		// component whose API is not behind end-user sign-in.
 		SignInPin: auth.Pin,
+		// How the IdP names this project's scopes. Dropped the same way.
+		ProjectScopePrefix: s.scopePrefix.For(projectID),
 		// How a service proves the request reached it through the gateway. The
 		// zero value — an environment gateway with no published key — leaves the
 		// assertion off rather than handing over half a contract.

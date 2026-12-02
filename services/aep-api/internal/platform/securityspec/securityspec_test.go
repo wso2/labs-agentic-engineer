@@ -642,7 +642,7 @@ func TestClientScopesAreTheOIDCScopesPlusTheWholeCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	got := ClientScopes(doc)
+	got := ClientScopes(doc, "")
 	if !strings.HasPrefix(got, "openid profile email group ou ") {
 		t.Fatalf("client scopes must start with the OIDC scopes: %q", got)
 	}
@@ -650,6 +650,38 @@ func TestClientScopesAreTheOIDCScopesPlusTheWholeCatalog(t *testing.T) {
 		if !slices.Contains(strings.Fields(got), handle) {
 			t.Fatalf("client scopes %q omit the catalog handle %q", got, handle)
 		}
+	}
+}
+
+// On an IdP that needs unique scope names, a handle is asked for under its
+// name there: the project's prefix, then the handle. The OIDC scopes are the
+// IdP's own and take none, and no handle is left in its bare form, which the
+// IdP would not know.
+func TestClientScopesCarryTheScopePrefixOnHandlesOnly(t *testing.T) {
+	doc, err := Parse(fixture(t, expenseTracker))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	const prefix = "ae1:expense-tracker:"
+	got := ClientScopes(doc, prefix)
+	if !strings.HasPrefix(got, "openid profile email group ou ") {
+		t.Fatalf("the OIDC scopes take no prefix: %q", got)
+	}
+	fields := strings.Fields(got)
+	handles := CatalogHandles(doc)
+	if len(handles) == 0 {
+		t.Fatal("the fixture declares no handle; the test proves nothing")
+	}
+	for _, handle := range handles {
+		if !slices.Contains(fields, prefix+handle) {
+			t.Fatalf("client scopes %q omit %q", got, prefix+handle)
+		}
+		if slices.Contains(fields, handle) {
+			t.Fatalf("client scopes %q hold the bare handle %q", got, handle)
+		}
+	}
+	if want := len(OIDCScopes) + len(handles); len(fields) != want {
+		t.Fatalf("client scopes hold %d names, want %d: %q", len(fields), want, got)
 	}
 }
 

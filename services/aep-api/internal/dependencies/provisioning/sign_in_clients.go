@@ -47,6 +47,9 @@ type SignInClient struct {
 	ClientID string
 	Resource string
 	Issuer   string
+	// Scopes are the scopes the client asks for, each under its name on the
+	// IdP, as the binding publishes them.
+	Scopes []string
 }
 
 // SignInCoordinates reads the project's SignInClient off the same resolved
@@ -102,6 +105,7 @@ func (s *Service) SignInCoordinates(ctx context.Context, orgID, projectID string
 		ClientID: outputs["client_id"],
 		Resource: outputs["resource"],
 		Issuer:   outputs["issuer"],
+		Scopes:   strings.Fields(outputs["scopes"]),
 	}
 }
 

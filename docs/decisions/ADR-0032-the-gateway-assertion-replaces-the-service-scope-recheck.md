@@ -1,6 +1,14 @@
 # ADR-0032 — The gateway's signed assertion replaces the service-side scope re-check
 
-**Status:** Accepted · 2026-09-16
+**Status:** Accepted · 2026-09-16 · **point 2 extended** on 2026-11-29:
+where the IdP puts a text before each permission scope of a project
+(`ENVIRONMENT_IDP_SCOPE_PREFIX`; none on every install by default), the
+assertion still carries the token's `scope` as the token has it. The platform
+gives the service one more variable, `GATEWAY_SCOPE_PREFIX`, only where there
+is such a text, and the assertion's reader removes the text, so the scopes a
+service sees are the handles its contract declares. The variable is optional
+and stands apart from the three a service cannot start without. Point 4 is
+unchanged: `scope` is not the service's gate.
 **Supersedes point 5 of:** [ADR-0030](ADR-0030-scopes-are-the-authorization-authority-for-a-generated-app.md)
 ("the service enforces the same scope the gateway does"), and the sentence in
 [ADR-0031](ADR-0031-reach-is-the-path.md)'s consequences that left it standing.

@@ -46,9 +46,31 @@
  * nothing here can tell them apart, and `granted()` only ever asks about a
  * catalog handle, so `openid` can never satisfy one. Filter against the
  * generated `SCOPES` list if you need the project subset for display.
+ *
+ * `scopePrefix` is what the IdP has before each of the project's permission
+ * scopes, on a platform whose IdP needs a scope's name to be unique beyond one
+ * project (`SCOPE_PREFIX` in ./session; empty where there is none). The token
+ * then carries `<prefix>claims:read`, and this is the ONE place the prefix
+ * comes off, so every caller keeps asking about `claims:read`, the handle the
+ * contract declares.
+ *
+ * With a prefix, an entry is a handle only if it carries the prefix: the
+ * prefix is removed from it, and an entry without it is left out. The
+ * project's own scopes all carry it there, so a bare `claims:read` is some
+ * other source's and must not open a screen.
  */
-export function parseScopes(scopeClaim: string | undefined): Set<string> {
-  return new Set((scopeClaim ?? "").split(/\s+/).filter(Boolean));
+export function parseScopes(
+  scopeClaim: string | undefined,
+  scopePrefix = "",
+): Set<string> {
+  const entries = (scopeClaim ?? "").split(/\s+/).filter(Boolean);
+  if (scopePrefix === "") return new Set(entries);
+  return new Set(
+    entries
+      .filter((entry) => entry.startsWith(scopePrefix))
+      .map((entry) => entry.slice(scopePrefix.length))
+      .filter(Boolean),
+  );
 }
 
 /**
