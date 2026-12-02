@@ -27,6 +27,8 @@ package cmd
 // client secret the chart's rca.secretName requires; the agent's LLM key,
 // model and handoff token come from the AE-owned sre-agent-aep Secret
 // aep-api's reconciler writes (wired via rca.extraEnvs, not this template).
+// `aectl platform install` and `sync-clients` apply it too, to a plane that
+// has the ExternalSecret (sre_reader_secrets.go).
 const sreAgentSecretsTmpl = `
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
@@ -54,7 +56,7 @@ spec:
 // one. Otherwise its project lookups 401 and every query the SRE agent makes
 // through it comes back empty. Takes over the plane installer's ExternalSecret
 // of the same name; srePlaneSecretsTmpl carries the same key. `aectl platform
-// install` and `sync-clients` apply it too (observer_client_secret.go).
+// install` and `sync-clients` apply it too (sre_reader_secrets.go).
 const sreObserverClientSecretTmpl = `
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret

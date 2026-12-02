@@ -281,10 +281,10 @@ func doThunderSetup(
 			return fmt.Errorf("register Thunder client %q: %w", def.clientID, err)
 		}
 		clientSp.Success(def.clientID)
-		if def.clientID == observerReaderClientID {
-			// Thunder now holds aep/idp-clients/oc-observer-reader for the
-			// observer's client, so the plane's observer must read that one.
-			syncObserverClientSecret(ctx, k8sClient)
+		if r, ok := sreReaderSecretOf(def.clientID); ok {
+			// Thunder now holds the platform's secret for this client, so
+			// the plane workload that logs in with it must read that one.
+			syncReaderSecret(ctx, k8sClient, r)
 		}
 	}
 

@@ -305,15 +305,18 @@ syncs the ExternalSecrets that read them, and registers the Thunder clients
 A client whose Secret is still unavailable is skipped with a warning; the
 others register.
 
-Registering `openchoreo-observer-resource-reader-client` (install and
-sync-clients alike) also writes to the observability plane, which OpenChoreo
-owns: when its `observer-secret` ExternalSecret in
-`openchoreo-observability-plane` does not already read
-`aep/idp-clients/oc-observer-reader`, aectl rewrites it to do so, waits for
-ESO to sync it and restarts `deploy/observer`, so expect a short observer
-outage on that run. A plane already pointed there, or no plane, is left alone.
-This holds for `platform.idp.clients: thunder`. On an Asgardeo dev cluster
-aectl does not create that client and does not touch `observer-secret`: the
+Registering `openchoreo-observer-resource-reader-client` or
+`openchoreo-rca-agent` (install and sync-clients alike) also writes to the
+observability plane, which OpenChoreo owns: when its `observer-secret` or
+`rca-agent-secret` ExternalSecret in `openchoreo-observability-plane` does not
+already read the client's key (`idp-clients.oc-observer-reader` or
+`idp-clients.openchoreo-rca-agent`) of the platform's store entry, aectl
+rewrites it to do so, waits for ESO to sync it and restarts the Deployment
+that reads it (`deploy/observer`, or the SRE agent's), so expect a short
+outage on that run. A plane already pointed there, or one without the
+ExternalSecret, is left alone. This holds for `platform.idp.clients: thunder`.
+On an Asgardeo dev cluster aectl does not create those clients and does not
+touch `observer-secret`: the
 dev-env makes that Secret from the secret file of the client that
 `ae-asgardeo-apps.sh --with-openchoreo-observer` created.
 
