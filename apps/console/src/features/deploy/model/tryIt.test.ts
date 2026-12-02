@@ -87,9 +87,14 @@ describe("agentLaunch", () => {
     expect(tryItAppUrl("http://tryit.example/", launch!)).toMatch(/^http:\/\/tryit\.example\/#\/agent\?project=acme-expenses&component=expense-agent&/);
   });
 
-  it("asks for enough to sign in when the sign-in client publishes no scopes", () => {
-    const bare: ProjectRolesView = { ...view, signIn: { ...view.signIn!, scopes: [] } };
-    expect(agentLaunch("acme-expenses", component({}), bare)!.scopes).toEqual(["openid", "profile", "email"]);
+  it("falls back to the test users' grants when the sign-in client publishes no scopes", () => {
+    // An aep-api older than this console sends no list, and has no scope
+    // prefix: there the test users' handles are the identity provider's names.
+    const want = ["openid", "profile", "email", "expenses:write", "expenses:approve"];
+    const empty: ProjectRolesView = { ...view, signIn: { ...view.signIn!, scopes: [] } };
+    expect(agentLaunch("acme-expenses", component({}), empty)!.scopes).toEqual(want);
+    const absent = { ...view, signIn: { ...view.signIn!, scopes: undefined } } as unknown as ProjectRolesView;
+    expect(agentLaunch("acme-expenses", component({}), absent)!.scopes).toEqual(want);
   });
 
   it("has no launch without a sign-in client or a test user to sign in as", () => {

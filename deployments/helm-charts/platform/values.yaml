@@ -324,11 +324,11 @@ environmentIdp:
   # value: a YAML value that starts with `{` is a mapping otherwise. On the
   # command line write the braces as `\{project\}`: `--set` and
   # `--set-string` read a bare `{…}` as a list.
-  # Set it when the install is made, before any project exists. A project's
-  # sign-in client and the gateway's policy are written with the prefix of
-  # their time, and a release keeps the policy it was cut with, so a change
-  # on a running install makes every existing project refuse its users until
-  # each of its components is built again. On a ThunderID it must stay empty:
+  # Set it when the install is made, before any project exists. A change on
+  # a running install is not supported: every existing project then refuses
+  # its users, and building its components again does not restore it,
+  # because a project's sign-in client keeps the scope list it was first
+  # provisioned with. On a ThunderID it must stay empty:
   # ThunderID cannot issue a prefixed scope, so every scoped operation would
   # be refused.
   scopePrefix: ""

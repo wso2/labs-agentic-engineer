@@ -221,7 +221,8 @@ point at enforcement, they don't restate it.
   spelled by `securityspec.ScopeName`; a service's `GATEWAY_SCOPE_PREFIX` (`projects`, through the
   `api-configuration` trait); and a web app's `<DEP>_SCOPE_PREFIX` (`dependencies/runtimeconfig`).
   The empty value is no prefix, and then none of them changes a thing. The value is set when the
-  install is made: a release keeps the policy it was cut with →
+  install is made and is not changed after: a project's sign-in client keeps the scope list it was
+  first provisioned with, and a release keeps the policy it was cut with →
   `platform/securityspec` (`TestClientScopesCarryTheScopePrefixOnHandlesOnly`) ·
   `projects/api_operations_test.go` (`TestDesiredDeploymentFor_ScopePrefixNamesTheScopeAsTheIdPDoes`)
 
