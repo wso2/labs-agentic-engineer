@@ -37,6 +37,13 @@ port=47990
 dir="$(mktemp -d)"
 git -C "$dir" init -q
 log="$(mktemp)"
+# OpenCode installs the plugin with npm's library and npm's defaults, so it
+# also runs `npm audit`. The audit only reports, and OpenCode ignores the
+# result. But when an advisory matches a pinned dependency, npm walks every
+# version of the packages that depend on it to find a fix. That took 97 s
+# natively, and the arm64 build under QEMU went past the deadline below
+# (#1001). OpenCode reads npm settings from the environment.
+export npm_config_audit=false
 
 cd "$dir"
 opencode serve --hostname=127.0.0.1 --port="$port" >"$log" 2>&1 &
