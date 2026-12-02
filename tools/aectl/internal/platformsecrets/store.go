@@ -16,7 +16,7 @@
 
 // Package platformsecrets is the source copy of the platform's secrets: one
 // Kubernetes Secret that aectl writes and the platform chart's PushSecret
-// pushes to the store, one key per store path.
+// pushes to the store as one entry, one key per path.
 package platformsecrets
 
 import (
@@ -38,8 +38,8 @@ const (
 	SecretName = "aep-platform-secrets"
 	// DefaultNamespace is the chart's default platformSecrets.namespace.
 	DefaultNamespace = "aep-kv"
-	// DefaultKeyPrefix is the chart's default platformSecrets.keyPrefix.
-	DefaultKeyPrefix = "aep"
+	// DefaultStoreKey is the chart's default platformSecrets.storeKey.
+	DefaultStoreKey = "aep-platform-secrets"
 	// writeAttempts bounds the retries of a write that lost a race.
 	writeAttempts = 5
 )
@@ -52,32 +52,28 @@ var labels = map[string]string{
 	"app.kubernetes.io/managed-by": "aectl",
 }
 
-// segments is the store key rule: lowercase letters, digits and "-", with
-// "/" between segments. OpenChoreo's own keys meet it.
+// segments is the path rule: lowercase letters, digits and "-", with "/"
+// between segments.
 var segments = regexp.MustCompile(`^[a-z0-9-]+(/[a-z0-9-]+)*$`)
 
 // Key is the source Secret key of a path: the path without "aep/", with "/"
-// as ".". The chart's PushSecret derives its keys by the same rule.
+// as ".". It is also the property the platform's ExternalSecrets read from
+// the store entry.
 func Key(path string) string {
 	return strings.ReplaceAll(strings.TrimPrefix(path, "aep/"), "/", ".")
 }
 
-// StoreKey is the store key of a path: prefix, then the path without "aep/".
-// The chart's aep.storeKey derives its keys by the same rule.
-func StoreKey(prefix, path string) string {
-	return strings.TrimSuffix(prefix, "/") + "/" + strings.TrimPrefix(path, "aep/")
-}
-
-// ValidateKeyPrefix refuses a prefix that breaks the store key rule.
-func ValidateKeyPrefix(prefix string) error {
-	if !segments.MatchString(strings.TrimSuffix(prefix, "/")) {
-		return fmt.Errorf("key prefix %q: use lowercase letters, digits and -, with / between segments", prefix)
+// ValidateStoreKey refuses a store key outside the path rule. A store that
+// rejects "/" in names, such as Azure Key Vault, needs a key without it.
+func ValidateStoreKey(key string) error {
+	if !segments.MatchString(key) {
+		return fmt.Errorf("store key %q: use lowercase letters, digits and -, with / between segments", key)
 	}
 	return nil
 }
 
-// ValidatePath refuses a path that breaks the store key rule, which also
-// keeps "." out of it: two paths never share a source key.
+// ValidatePath refuses a path that breaks the path rule, which also keeps "."
+// out of it: two paths never share a source key.
 func ValidatePath(path string) error {
 	if !strings.HasPrefix(path, "aep/") {
 		return fmt.Errorf("path %q must start with aep/", path)

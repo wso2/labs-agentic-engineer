@@ -22,12 +22,16 @@ import (
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/wso2/aep/aectl/internal/platformsecrets"
 )
 
 // testForceSync stands in for the per-run force-sync stamp.
 const (
 	testForceSync = "1790592655"
 	testStore     = "platform-store"
+	testStoreKey  = platformsecrets.DefaultStoreKey
+	readerProp    = "idp-clients.oc-observer-reader"
 )
 
 // fakeExternalSecrets is the cluster's ExternalSecrets as the observer repoint
@@ -49,8 +53,8 @@ func (f *fakeExternalSecrets) ApplyYAML(_ context.Context, _, _ string, manifest
 }
 
 // observerExternalSecret is observer-secret as an installer left it, reading
-// the given store path through the given store.
-func observerExternalSecret(store, key string) *unstructured.Unstructured {
+// property of the key entry through the given store.
+func observerExternalSecret(store, key, property string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "external-secrets.io/v1",
 		"kind":       "ExternalSecret",
@@ -61,7 +65,7 @@ func observerExternalSecret(store, key string) *unstructured.Unstructured {
 			"target":          map[string]any{"name": "observer-secret"},
 			"data": []any{map[string]any{
 				"secretKey": "UID_RESOLVER_OAUTH_CLIENT_SECRET",
-				"remoteRef": map[string]any{"key": key, "property": "value"},
+				"remoteRef": map[string]any{"key": key, "property": property},
 			}},
 		},
 	}}
@@ -69,7 +73,7 @@ func observerExternalSecret(store, key string) *unstructured.Unstructured {
 
 func TestPointObserverAtReaderSecret_PlaneAbsent_NoApply(t *testing.T) {
 	es := &fakeExternalSecrets{}
-	changed, err := pointObserverAtReaderSecret(context.Background(), es, defaultObsNamespace, testStore, "aep", testForceSync)
+	changed, err := pointObserverAtReaderSecret(context.Background(), es, defaultObsNamespace, testStore, testStoreKey, testForceSync)
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -82,8 +86,8 @@ func TestPointObserverAtReaderSecret_PlaneAbsent_NoApply(t *testing.T) {
 }
 
 func TestPointObserverAtReaderSecret_OldKey_PatchedToTheAEPKey(t *testing.T) {
-	es := &fakeExternalSecrets{obj: observerExternalSecret("default", "observer-oauth-client-secret")}
-	changed, err := pointObserverAtReaderSecret(context.Background(), es, defaultObsNamespace, testStore, "aep", testForceSync)
+	es := &fakeExternalSecrets{obj: observerExternalSecret("default", "observer-oauth-client-secret", "value")}
+	changed, err := pointObserverAtReaderSecret(context.Background(), es, defaultObsNamespace, testStore, testStoreKey, testForceSync)
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -93,14 +97,14 @@ func TestPointObserverAtReaderSecret_OldKey_PatchedToTheAEPKey(t *testing.T) {
 	got := es.applied[0]
 	// The SAME manifest `aectl sre install` applies: one source of truth.
 	want, err := renderTemplate("sre-observer-secret", sreObserverClientSecretTmpl,
-		sreParams{ObsNamespace: defaultObsNamespace, PlatformSecretStore: testStore, KeyPrefix: "aep", ForceSync: testForceSync})
+		sreParams{ObsNamespace: defaultObsNamespace, PlatformSecretStore: testStore, StoreKey: testStoreKey, ForceSync: testForceSync})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
 	if got != want {
 		t.Errorf("applied manifest differs from sreObserverClientSecretTmpl\n--- got\n%s\n--- want\n%s", got, want)
 	}
-	for _, s := range []string{"key: aep/idp-clients/oc-observer-reader", "name: " + testStore, "namespace: openchoreo-observability-plane", `force-sync: "` + testForceSync + `"`} {
+	for _, s := range []string{`key: "` + testStoreKey + `", property: ` + readerProp, "name: " + testStore, "namespace: openchoreo-observability-plane", `force-sync: "` + testForceSync + `"`} {
 		if !strings.Contains(got, s) {
 			t.Errorf("applied manifest missing %q\n%s", s, got)
 		}
@@ -110,8 +114,8 @@ func TestPointObserverAtReaderSecret_OldKey_PatchedToTheAEPKey(t *testing.T) {
 // A store mismatch is as wrong as a key mismatch: the AEP key lives only
 // behind the platform's store.
 func TestPointObserverAtReaderSecret_RightKeyWrongStore_Patched(t *testing.T) {
-	es := &fakeExternalSecrets{obj: observerExternalSecret("default", observerReaderStorePath)}
-	changed, err := pointObserverAtReaderSecret(context.Background(), es, defaultObsNamespace, testStore, "aep", testForceSync)
+	es := &fakeExternalSecrets{obj: observerExternalSecret("default", testStoreKey, readerProp)}
+	changed, err := pointObserverAtReaderSecret(context.Background(), es, defaultObsNamespace, testStore, testStoreKey, testForceSync)
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -121,8 +125,8 @@ func TestPointObserverAtReaderSecret_RightKeyWrongStore_Patched(t *testing.T) {
 }
 
 func TestPointObserverAtReaderSecret_AlreadyCorrect_NoWrite(t *testing.T) {
-	es := &fakeExternalSecrets{obj: observerExternalSecret(testStore, observerReaderStorePath)}
-	changed, err := pointObserverAtReaderSecret(context.Background(), es, defaultObsNamespace, testStore, "aep", testForceSync)
+	es := &fakeExternalSecrets{obj: observerExternalSecret(testStore, testStoreKey, readerProp)}
+	changed, err := pointObserverAtReaderSecret(context.Background(), es, defaultObsNamespace, testStore, testStoreKey, testForceSync)
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -131,15 +135,27 @@ func TestPointObserverAtReaderSecret_AlreadyCorrect_NoWrite(t *testing.T) {
 	}
 }
 
-// Under another key prefix the reader's key moves with it: the old key is
-// patched to the prefixed one.
-func TestPointObserverAtReaderSecret_KeyPrefix(t *testing.T) {
-	es := &fakeExternalSecrets{obj: observerExternalSecret(testStore, observerReaderStorePath)}
+// An observer-secret that reads the reader's own store entry, one entry per
+// path, is moved to its property of the platform's one entry.
+func TestPointObserverAtReaderSecret_PerPathEntry_Patched(t *testing.T) {
+	es := &fakeExternalSecrets{obj: observerExternalSecret(testStore, observerReaderStorePath, "value")}
+	changed, err := pointObserverAtReaderSecret(context.Background(), es, defaultObsNamespace, testStore, testStoreKey, testForceSync)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if !changed || len(es.applied) != 1 {
+		t.Fatalf("changed=%v applied=%d, want one apply", changed, len(es.applied))
+	}
+}
+
+// Under another store key the reader's entry moves with it.
+func TestPointObserverAtReaderSecret_StoreKey(t *testing.T) {
+	es := &fakeExternalSecrets{obj: observerExternalSecret(testStore, testStoreKey, readerProp)}
 	changed, err := pointObserverAtReaderSecret(context.Background(), es, defaultObsNamespace, testStore, "org/ae", testForceSync)
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
-	if !changed || len(es.applied) != 1 || !strings.Contains(es.applied[0], "key: org/ae/idp-clients/oc-observer-reader") {
-		t.Fatalf("changed=%v applied=%v, want the prefixed key", changed, es.applied)
+	if !changed || len(es.applied) != 1 || !strings.Contains(es.applied[0], `key: "org/ae", property: `+readerProp) {
+		t.Fatalf("changed=%v applied=%v, want the other store key", changed, es.applied)
 	}
 }

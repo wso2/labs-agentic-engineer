@@ -61,20 +61,20 @@ type externalSecretClient interface {
 
 // pointObserverAtReaderSecret applies sreObserverClientSecretTmpl when the
 // plane's observer-secret exists and does not already read
-// observerReaderStorePath's store key under keyPrefix through store. It
+// observerReaderStorePath's property of the storeKey entry through store. It
 // reports whether it wrote. An absent
 // ExternalSecret (no plane, or a plane that does not use one) is no write and
 // no error. Only the reference is read and written, never the value.
 // forceSync is the run's force-sync annotation value (sreParams.ForceSync),
 // the same per-run stamp `aectl sre install` writes, so the two writers do
 // not flip the annotation between an empty and a set value.
-func pointObserverAtReaderSecret(ctx context.Context, es externalSecretClient, obsNamespace, store, keyPrefix, forceSync string) (bool, error) {
+func pointObserverAtReaderSecret(ctx context.Context, es externalSecretClient, obsNamespace, store, storeKey, forceSync string) (bool, error) {
 	obj, err := es.Get(ctx, "external-secrets.io/v1", "ExternalSecret", obsNamespace, observerSecretName)
 	if err != nil {
 		return false, fmt.Errorf("read ExternalSecret %s/%s: %w", obsNamespace, observerSecretName, err)
 	}
-	p := sreParams{ObsNamespace: obsNamespace, PlatformSecretStore: store, KeyPrefix: keyPrefix, ForceSync: forceSync}
-	if obj == nil || observerSecretReadsReader(obj, store, p.StoreKey(observerReaderStorePath)) {
+	p := sreParams{ObsNamespace: obsNamespace, PlatformSecretStore: store, StoreKey: storeKey, ForceSync: forceSync}
+	if obj == nil || observerSecretReadsReader(obj, store, storeKey, p.Property(observerReaderStorePath)) {
 		return false, nil
 	}
 	if err := applyTemplate(ctx, es, "sre-observer-secret", obsNamespace, sreObserverClientSecretTmpl, p); err != nil {
@@ -84,8 +84,9 @@ func pointObserverAtReaderSecret(ctx context.Context, es externalSecretClient, o
 }
 
 // observerSecretReadsReader reports whether observer-secret already carries
-// the observer's client secret from storeKey through store.
-func observerSecretReadsReader(obj *unstructured.Unstructured, store, storeKey string) bool {
+// the observer's client secret from property of the storeKey entry through
+// store.
+func observerSecretReadsReader(obj *unstructured.Unstructured, store, storeKey, property string) bool {
 	if name, _, _ := unstructured.NestedString(obj.Object, "spec", "secretStoreRef", "name"); name != store {
 		return false
 	}
@@ -99,7 +100,7 @@ func observerSecretReadsReader(obj *unstructured.Unstructured, store, storeKey s
 			continue
 		}
 		ref, _ := m["remoteRef"].(map[string]any)
-		return ref["key"] == storeKey && ref["property"] == "value"
+		return ref["key"] == storeKey && ref["property"] == property
 	}
 	return false
 }
@@ -121,7 +122,7 @@ func syncObserverClientSecret(ctx context.Context, k8sClient *kubernetes.Clients
 		return
 	}
 	applied := time.Now()
-	changed, err := pointObserverAtReaderSecret(ctx, applier, defaultObsNamespace, store, platformSecretsKeyPrefix(), strconv.FormatInt(applied.Unix(), 10))
+	changed, err := pointObserverAtReaderSecret(ctx, applier, defaultObsNamespace, store, platformSecretsStoreKey(), strconv.FormatInt(applied.Unix(), 10))
 	switch {
 	case err != nil:
 		ui.Warn(fmt.Sprintf("Observer client secret not repointed: %v (re-run `aectl platform sync-clients`)", err))

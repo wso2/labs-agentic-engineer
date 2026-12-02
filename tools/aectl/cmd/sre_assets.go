@@ -19,7 +19,8 @@ package cmd
 // Manifest + Helm-values templates for `aectl sre install`. Rendered against
 // sreParams. Secrets are pulled from the secret store via ESO (never
 // plaintext), through the ClusterSecretStore the platform chart pushes the
-// platform's secrets to (sreParams.PlatformSecretStore), at their store keys.
+// platform's secrets to (sreParams.PlatformSecretStore), as properties of
+// their one entry (sreParams.StoreKey).
 
 // The SRE agent's own ExternalSecret, sourced from the platform's store keys. Applied
 // whether or not aectl installs the plane itself. Carries only the OAuth
@@ -43,7 +44,7 @@ spec:
     name: rca-agent-secret
   data:
     - secretKey: OAUTH_CLIENT_SECRET
-      remoteRef: { key: {{.StoreKey "aep/idp-clients/openchoreo-rca-agent"}}, property: value }
+      remoteRef: { key: "{{.StoreKey}}", property: {{.Property "aep/idp-clients/openchoreo-rca-agent"}} }
 `
 
 // The observer's Thunder client secret, for a plane aectl did not install.
@@ -71,7 +72,7 @@ spec:
     name: observer-secret
   data:
     - secretKey: UID_RESOLVER_OAUTH_CLIENT_SECRET
-      remoteRef: { key: {{.StoreKey "aep/idp-clients/oc-observer-reader"}}, property: value }
+      remoteRef: { key: "{{.StoreKey}}", property: {{.Property "aep/idp-clients/oc-observer-reader"}} }
 `
 
 // The plane's own secrets, applied only when aectl installs the plane: an
@@ -93,9 +94,9 @@ spec:
     name: opensearch-admin-credentials
   data:
     - secretKey: username
-      remoteRef: { key: {{.StoreKey "aep/opensearch-username"}}, property: value }
+      remoteRef: { key: "{{.StoreKey}}", property: {{.Property "aep/opensearch-username"}} }
     - secretKey: password
-      remoteRef: { key: {{.StoreKey "aep/opensearch-password"}}, property: value }
+      remoteRef: { key: "{{.StoreKey}}", property: {{.Property "aep/opensearch-password"}} }
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
@@ -113,11 +114,11 @@ spec:
     name: observer-secret
   data:
     - secretKey: OPENSEARCH_USERNAME
-      remoteRef: { key: {{.StoreKey "aep/opensearch-username"}}, property: value }
+      remoteRef: { key: "{{.StoreKey}}", property: {{.Property "aep/opensearch-username"}} }
     - secretKey: OPENSEARCH_PASSWORD
-      remoteRef: { key: {{.StoreKey "aep/opensearch-password"}}, property: value }
+      remoteRef: { key: "{{.StoreKey}}", property: {{.Property "aep/opensearch-password"}} }
     - secretKey: UID_RESOLVER_OAUTH_CLIENT_SECRET
-      remoteRef: { key: {{.StoreKey "aep/idp-clients/oc-observer-reader"}}, property: value }
+      remoteRef: { key: "{{.StoreKey}}", property: {{.Property "aep/idp-clients/oc-observer-reader"}} }
 `
 
 // rcaExtraEnvsYAML is the RCA/SRE agent's rca.extraEnvs block, shared between

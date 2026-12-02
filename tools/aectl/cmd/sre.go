@@ -163,9 +163,8 @@ func init() {
 
 // sreParams holds everything the value/manifest templates need.
 type sreParams struct {
-	ObsNamespace, PlatformSecretStore string
-	// KeyPrefix is platform_secrets.key_prefix, which StoreKey applies.
-	KeyPrefix                                                 string
+	ObsNamespace, PlatformSecretStore                         string
+	StoreKey                                                  string
 	OCApiURL, ThunderJwksURL, ThunderTokenURL, ThunderAuthURL string
 	RcaImageRepo, RcaImageTag, RcaPullPolicy                  string
 	AdapterRepo, AdapterTag                                   string
@@ -194,9 +193,10 @@ type sreParams struct {
 	ForceSync string
 }
 
-// StoreKey is the store key of a platform secret path, for the templates.
-func (p sreParams) StoreKey(path string) string {
-	return platformsecrets.StoreKey(p.KeyPrefix, path)
+// Property is the property of a platform secret path in the store entry, for
+// the templates.
+func (p sreParams) Property(path string) string {
+	return platformsecrets.Key(path)
 }
 
 // sreHandoffMCPPath is aep-api's SRE handoff MCP mount, the one path the
@@ -230,9 +230,9 @@ func sreInstallPreflight() error {
 	if err := requireAEStudioConfig(); err != nil {
 		return err
 	}
-	// The SRE ExternalSecrets are applied with store keys under this prefix
-	// before the platform update would refuse it.
-	return validatePlatformSecretsKeyPrefix()
+	// The SRE ExternalSecrets are applied with this store key before the
+	// platform update would refuse it.
+	return validatePlatformSecretsStoreKey()
 }
 
 // sreIDPSupported refuses `sre install` where the platform IdP is not a
@@ -304,7 +304,7 @@ func runSreInstall(cmd *cobra.Command, args []string) error {
 	p := sreParams{
 		ObsNamespace:        sreObsNamespace,
 		PlatformSecretStore: store,
-		KeyPrefix:           platformSecretsKeyPrefix(),
+		StoreKey:            platformSecretsStoreKey(),
 		OCApiURL:            viper.GetString("oc.api_url"),
 		ThunderJwksURL:      idp.InCluster.JWKSURL,
 		ThunderTokenURL:     idp.InCluster.TokenURL,

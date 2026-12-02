@@ -311,12 +311,13 @@ platformSecrets:
   namespace: aep-kv
   # The ClusterSecretStore the platform's secrets are pushed to and read from.
   # Required: aectl passes the one its OpenChoreo plane names
-  # (spec.secretStoreRef). The store must accept "/" in key names and a
-  # property on a push, as OpenChoreo's Secret API needs too.
+  # (spec.secretStoreRef).
   secretStore: ""
-  # The root of the platform's keys in that store: a key is
-  # <keyPrefix>/<path without aep/>, e.g. aep/postgres-password.
-  keyPrefix: aep
+  # The one entry in that store that holds the platform's secrets, one
+  # property per key of the source Secret. Lowercase letters, digits and -,
+  # with / between segments; a store that rejects / in names (Azure Key
+  # Vault) needs a key without it.
+  storeKey: aep-platform-secrets
 
 aectl:
   openchoreoClient:

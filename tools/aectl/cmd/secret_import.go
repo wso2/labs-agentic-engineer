@@ -42,9 +42,10 @@ var secretImportCmd = &cobra.Command{
 	Long: `Writes a single secret value into the aep-platform-secrets Secret
 (namespace platform_secrets.namespace, default aep-kv), under the key of its
 path: the path without "aep/", with "/" as ".". The chart's PushSecret pushes
-it to the secret store of the OpenChoreo plane oc.secret_target_plane, at
-<platform_secrets.key_prefix>/<path without aep/> (default aep/<...>),
-property "value", where the platform's ExternalSecrets read it.
+the whole Secret to the secret store of the OpenChoreo plane
+oc.secret_target_plane as one entry, platform_secrets.store_key (default
+aep-platform-secrets), where the platform's ExternalSecrets read the key as a
+property.
 
 A path is lowercase letters, digits and "-", with "/" between segments.
 
@@ -103,7 +104,7 @@ func runSecretImport(cmd *cobra.Command, args []string) error {
 	}
 	ui.Success(fmt.Sprintf("Wrote %s to %s", secretImportPath, s.Ref()))
 	if !slices.Contains(platformSecretPaths(), secretImportPath) {
-		ui.Warn(fmt.Sprintf("The chart does not push %s with this config: no platform pod reads it", secretImportPath))
+		ui.Warn(fmt.Sprintf("No platform pod reads %s with this config", secretImportPath))
 		return nil
 	}
 	return syncImportedSecret(ctx, s, secretImportPath)
@@ -125,12 +126,12 @@ func syncImportedSecret(ctx context.Context, s *platformsecrets.Store, path stri
 		ui.Detail("The platform is not installed yet: its install pushes the secret")
 		return nil
 	}
-	missing, err := missingPushedPaths(sourceSeedStore(ctx, s))
+	missing, err := missingPlatformPaths(sourceSeedStore(ctx, s))
 	if err != nil {
 		return err
 	}
 	if len(missing) > 0 {
-		ui.Detail(fmt.Sprintf("Not pushed yet: the push completes once the source Secret holds every key the chart pushes. Still missing: %s", strings.Join(missing, ", ")))
+		ui.Detail(fmt.Sprintf("Not pushed yet: a push replaces the store entry with the source Secret, so it waits until the Secret holds every key the platform reads. Still missing: %s", strings.Join(missing, ", ")))
 		return nil
 	}
 	unsynced, err := syncPlatformSecretsNow(ctx, a, secretImportNamespace, platformSecretsNamespace(), []string{path}, externalSecretSyncTimeout)

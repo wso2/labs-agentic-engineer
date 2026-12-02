@@ -127,12 +127,12 @@ func requireImportedSecrets(st seedStore) error {
 	return errors.New(b.String())
 }
 
-// requirePushedSecrets checks that each path the chart pushes for the current
-// config is in the source Secret, for a command that writes none of them. A
-// missing one is an error naming what writes it: an install for a generated
-// or input secret, an import for an imported one.
-func requirePushedSecrets(st seedStore) error {
-	missing, err := missingPushedPaths(st)
+// requirePlatformSecrets checks that each path the platform reads for the
+// current config is in the source Secret, for a command that writes none of
+// them. A missing one is an error naming what writes it: an install for a
+// generated or input secret, an import for an imported one.
+func requirePlatformSecrets(st seedStore) error {
+	missing, err := missingPlatformPaths(st)
 	if err != nil {
 		return err
 	}
@@ -140,15 +140,15 @@ func requirePushedSecrets(st seedStore) error {
 	missing = slices.DeleteFunc(missing, func(path string) bool { return slices.Contains(imported, path) })
 	var errMissing error
 	if len(missing) > 0 {
-		errMissing = fmt.Errorf("%d secret(s) the chart pushes are not in the platform's secrets: %s. Run aectl platform install --reuse-secrets, which writes them", len(missing), strings.Join(missing, ", "))
+		errMissing = fmt.Errorf("%d secret(s) the platform reads are not in the platform's secrets: %s. Run aectl platform install --reuse-secrets, which writes them", len(missing), strings.Join(missing, ", "))
 	}
 	return errors.Join(errMissing, requireImportedSecrets(st))
 }
 
-// missingPushedPaths returns the paths the chart pushes for the current
-// config that the source Secret lacks. While one is missing, ESO does not
-// complete the push.
-func missingPushedPaths(st seedStore) ([]string, error) {
+// missingPlatformPaths returns the paths the platform reads for the current
+// config that the source Secret lacks. A push replaces the store entry with
+// the Secret, so a push while one is missing drops it from the store.
+func missingPlatformPaths(st seedStore) ([]string, error) {
 	var missing []string
 	for _, path := range platformSecretPaths() {
 		ok, err := st.exists(path)
@@ -293,13 +293,13 @@ type externalSecretLister interface {
 }
 
 // externalSecretRef is one key of an ExternalSecret: the Secret key it fills
-// from a store key's "value" property.
+// from a property of a store entry.
 type externalSecretRef struct {
-	namespace, externalSecret, secret, key, storeKey string
+	namespace, externalSecret, secret, key, storeKey, property string
 }
 
 // externalSecretRefs flattens ExternalSecrets into their per-key refs. Keys
-// reading another property than "value" are left out: aectl writes "value".
+// that read a whole entry, with no property, are left out.
 func externalSecretRefs(items []unstructured.Unstructured) []externalSecretRef {
 	var refs []externalSecretRef
 	for _, es := range items {
@@ -316,23 +316,24 @@ func externalSecretRefs(items []unstructured.Unstructured) []externalSecretRef {
 			key, _, _ := unstructured.NestedString(m, "secretKey")
 			storeKey, _, _ := unstructured.NestedString(m, "remoteRef", "key")
 			prop, _, _ := unstructured.NestedString(m, "remoteRef", "property")
-			if key == "" || storeKey == "" || (prop != "" && prop != "value") {
+			if key == "" || storeKey == "" || prop == "" {
 				continue
 			}
 			refs = append(refs, externalSecretRef{
 				namespace: es.GetNamespace(), externalSecret: es.GetName(),
-				secret: target, key: key, storeKey: storeKey,
+				secret: target, key: key, storeKey: storeKey, property: prop,
 			})
 		}
 	}
 	return refs
 }
 
-// platformSecretPaths is every store path the chart's PushSecret pushes for
-// this config (templates/external-secrets/push-secret.yaml lists the same):
-// the install's inputs, the generated secrets (the relay seed with the relay
-// on), and the imported ones. Each must be in the source Secret before Helm,
-// and their Secrets are synced before anything reads them.
+// platformSecretPaths is every path the platform reads for this config, each
+// a property of the store entry that the chart's or the SRE ExternalSecrets
+// read (TestPlatformSecrets_ChartAndAectlAgree): the install's inputs, the
+// generated secrets (the relay seed with the relay on), and the imported
+// ones. Each must be in the source Secret before Helm, and their Secrets are
+// synced before anything reads them.
 func platformSecretPaths() []string {
 	paths := append([]string(nil), platformInputPaths()...)
 	for _, g := range generatedPlatformSecrets() {
@@ -413,13 +414,14 @@ func externalSecretTargets(ctx context.Context, es externalSecretLister, namespa
 	if err != nil {
 		return nil, fmt.Errorf("list ExternalSecrets in %s: %w", namespace, err)
 	}
+	storeKey := platformSecretsStoreKey()
 	want := map[string]bool{}
 	for _, p := range paths {
-		want[platformStoreKey(p)] = true
+		want[platformsecrets.Key(p)] = true
 	}
 	targets := map[string]string{}
 	for _, r := range externalSecretRefs(items) {
-		if want[r.storeKey] {
+		if r.storeKey == storeKey && want[r.property] {
 			targets[r.externalSecret] = r.secret
 		}
 	}
@@ -527,41 +529,36 @@ func platformSecretsNamespace() string {
 	return platformsecrets.DefaultNamespace
 }
 
-// platformSecretsKeyPrefix is the root of the platform's store keys
-// (platform_secrets.key_prefix), passed to the chart as
-// platformSecrets.keyPrefix.
-func platformSecretsKeyPrefix() string {
-	if p := viper.GetString("platform_secrets.key_prefix"); p != "" {
-		return p
+// platformSecretsStoreKey is the store entry that holds the platform's
+// secrets (platform_secrets.store_key), passed to the chart as
+// platformSecrets.storeKey.
+func platformSecretsStoreKey() string {
+	if k := viper.GetString("platform_secrets.store_key"); k != "" {
+		return k
 	}
-	return platformsecrets.DefaultKeyPrefix
-}
-
-// platformStoreKey is the store key of path under this config's prefix.
-func platformStoreKey(path string) string {
-	return platformsecrets.StoreKey(platformSecretsKeyPrefix(), path)
+	return platformsecrets.DefaultStoreKey
 }
 
 // platformSecretsOverrides are the chart values of the platform's secrets:
-// the source namespace, the key prefix, and store, the ClusterSecretStore
+// the source namespace, the store key, and store, the ClusterSecretStore
 // platformSecretStore discovered. Each is a name that may look like a
 // number, so it is passed as a string.
 func platformSecretsOverrides(store string) ([]string, error) {
-	if err := validatePlatformSecretsKeyPrefix(); err != nil {
+	if err := validatePlatformSecretsStoreKey(); err != nil {
 		return nil, err
 	}
 	return []string{
 		"--set-string", "platformSecrets.namespace=" + platformSecretsNamespace(),
-		"--set-string", "platformSecrets.keyPrefix=" + platformSecretsKeyPrefix(),
+		"--set-string", "platformSecrets.storeKey=" + platformSecretsStoreKey(),
 		"--set-string", "platformSecrets.secretStore=" + store,
 	}, nil
 }
 
-// validatePlatformSecretsKeyPrefix refuses a platform_secrets.key_prefix that
-// breaks the store key rule.
-func validatePlatformSecretsKeyPrefix() error {
-	if err := platformsecrets.ValidateKeyPrefix(platformSecretsKeyPrefix()); err != nil {
-		return fmt.Errorf("platform_secrets.key_prefix: %w", err)
+// validatePlatformSecretsStoreKey refuses a platform_secrets.store_key
+// outside the path rule.
+func validatePlatformSecretsStoreKey() error {
+	if err := platformsecrets.ValidateStoreKey(platformSecretsStoreKey()); err != nil {
+		return fmt.Errorf("platform_secrets.store_key: %w", err)
 	}
 	return nil
 }

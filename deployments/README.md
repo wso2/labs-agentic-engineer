@@ -227,7 +227,7 @@ issuer/JWKS/token URLs, console origins, egress). An install made before AE
 Studio existed therefore picks them up on its next `make dev-update` or
 `aectl platform update`; no existing secret is regenerated (the one secret it
 may write, create-only, is the relay seed below). Before the upgrade it checks
-that every key the chart pushes is in `aep-platform-secrets`, and stops with
+that every key the chart reads is in `aep-platform-secrets`, and stops with
 the command that writes each missing one. `aectl platform
 install` on an existing install gets them too: it keeps every generated
 secret and writes again only its inputs, `aep/opensearch-username` and the
@@ -824,7 +824,9 @@ The sources:
 
 - the platform's own secrets: the Secret `aep-platform-secrets` in `aep-kv`
   (`platform_secrets.namespace`), pushed by the chart's PushSecret of the same
-  name to the store OpenChoreo's plane names (`oc.secret_target_plane`);
+  name to the store OpenChoreo's plane names (`oc.secret_target_plane`), as
+  one entry (`platform_secrets.store_key`, default `aep-platform-secrets`;
+  on Azure Key Vault, a name without `/`);
 - the org secrets and each environment's Thunder binding credential
   (`thunder-binding-<org>-<env>`): OpenChoreo's Secrets in
   `openchoreo-kv-<ns>`, pushed by OpenChoreo's PushSecrets.
@@ -879,14 +881,14 @@ Never put a value on a command line (no `echo`, no literal value).
    rm "$f"
    ```
 
-   Until every key the chart pushes is back, each import writes its key and
+   Until every key the chart reads is back, each import writes its key and
    does not push, and it lists the keys still missing. That is expected: the
    install in step 3 writes the generated keys still missing, and the push
    then completes.
 
    Each key's source:
 
-   | Store path | Secret (namespace `wso2-aep`) | Key |
+   | Path | Secret (namespace `wso2-aep`) | Key |
    |---|---|---|
    | `aep/thunder-admin/client-id`, `.../client-secret` | `aep-thunder-admin-creds` | `client-id`, `client-secret` |
    | `aep/postgres-password` | `postgres-secrets` | `POSTGRES_PASSWORD` |

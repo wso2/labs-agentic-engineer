@@ -34,20 +34,21 @@ as its source, and an ESO PushSecret copies it to the vault.**
    key per path: the path without `aep/`, `/` as `.`. aectl creates the
    namespace; Helm owns neither, so uninstalling the chart keeps them.
 3. **The chart pushes it to OpenChoreo's store.** One PushSecret
-   (`updatePolicy: Replace`, `deletionPolicy: None`) copies each key to the
+   (`updatePolicy: Replace`, `deletionPolicy: None`) copies the Secret to the
    ClusterSecretStore that the OpenChoreo plane `oc.secret_target_plane`
    names (`spec.secretStoreRef`), the same store OpenChoreo's Secret API
    writes the org secrets to. The chart creates no store: aectl reads the
    name from the plane and passes it as `platformSecrets.secretStore`, and
    the chart does not render without it. The ExternalSecrets that pods read
    use the same store.
-4. **Store keys follow OpenChoreo's convention.** A key is
-   `<platformSecrets.keyPrefix>/<path without aep/>` (prefix `aep` by
-   default), read and written as property `value`. Only the prefix is
-   configurable, as OpenChoreo's `secretManagement.remoteKeyPrefix` is. Every
-   key is lowercase letters, digits and `-`, with `/` between segments; the
-   chart refuses to render one that is not, and a test renders every config
-   and checks that the chart and aectl derive the same keys.
+4. **The Secret is one store entry, as OpenChoreo pushes its secrets.** The
+   PushSecret pushes the whole Secret as one value to the entry
+   `platformSecrets.storeKey` (default `aep-platform-secrets`), and each
+   ExternalSecret reads its key as a property of that entry. The entry name
+   is lowercase letters, digits and `-`, with `/` between segments; the chart
+   refuses to render one that is not. A test renders every config and checks
+   that each property the chart and the SRE ExternalSecrets read is a key
+   aectl writes.
 5. **Write once is aectl's.** A generated secret is created only when its key
    is absent; an input is overwritten; an imported one is only checked. aectl
    stops before Helm when a key the chart pushes is missing.
@@ -67,10 +68,15 @@ as its source, and an ESO PushSecret copies it to the vault.**
 - The vault behind the store is OpenChoreo's choice. Replacing it, or
   renaming the store, needs no change to aep-api, aectl or the chart.
 - AE runs on the stores OpenChoreo's Secret API runs on: the store must
-  accept `/` in key names and a `property` on a push. In ESO 2.0.1 that is
-  Vault, OpenBao, AWS Secrets Manager and Akeyless. It is not GCP Secret
-  Manager or the Kubernetes provider (no `/` in a name), Azure Key Vault
-  (reads `/` as an object type) or AWS Parameter Store (ignores `property`).
+  accept a whole Secret pushed as one value, which OpenChoreo's Secret API
+  needs too. One entry also keeps the push free of per-key deletes, which
+  AWS Secrets Manager and Azure Key Vault apply to the whole secret.
+- The entry name is the only name AE puts in the store. A store that rejects
+  `/` in names, such as Azure Key Vault, takes the default or any name
+  without `/`.
+- An install upgraded from the per-path layout keeps its old `aep/*` entries
+  in the store: `deletionPolicy: None` never deletes them, and nothing reads
+  them.
 
 ## Alternatives considered
 
