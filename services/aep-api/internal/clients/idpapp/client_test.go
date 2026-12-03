@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-package thunderapp_test
+package idpapp_test
 
 import (
 	"context"
@@ -29,7 +29,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/wso2/aep/aep-api/internal/clients/thunderapp"
+	"github.com/wso2/aep/aep-api/internal/clients/idpapp"
 )
 
 const (
@@ -37,9 +37,9 @@ const (
 	testEnv      = "default"
 )
 
-func mustClient(t *testing.T, cfg thunderapp.Config) *thunderapp.Client {
+func mustClient(t *testing.T, cfg idpapp.Config) *idpapp.Client {
 	t.Helper()
-	c, err := thunderapp.New(cfg)
+	c, err := idpapp.New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -58,7 +58,7 @@ func listJSON(items ...map[string]any) map[string]any {
 	if items == nil {
 		items = []map[string]any{}
 	}
-	return map[string]any{"kind": "ThunderApplicationList", "items": items}
+	return map[string]any{"kind": "IDPApplicationList", "items": items}
 }
 
 // TestFindByResource_200DecodesSpecStatusGeneration pins the cluster-wide LIST
@@ -76,7 +76,7 @@ func TestFindByResource_200DecodesSpecStatusGeneration(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c := mustClient(t, thunderapp.Config{
+	c := mustClient(t, idpapp.Config{
 		BaseURL:     srv.URL,
 		BearerToken: tok,
 		HTTPClient:  tlsClientFor(t, srv),
@@ -88,7 +88,7 @@ func TestFindByResource_200DecodesSpecStatusGeneration(t *testing.T) {
 	if view == nil {
 		t.Fatal("FindByResource: want view, got nil")
 	}
-	if gotPath != "/apis/aep.wso2.com/v1alpha1/thunderapplications" {
+	if gotPath != "/apis/aep.wso2.com/v1alpha1/idpapplications" {
 		t.Errorf("path = %q, want cluster-wide list (no namespace)", gotPath)
 	}
 	wantSel := "openchoreo.dev/resource=" + testResource + ",openchoreo.dev/environment=" + testEnv
@@ -116,7 +116,7 @@ func TestFindByResource_EmptyListReturnsNilNil(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c := mustClient(t, thunderapp.Config{
+	c := mustClient(t, idpapp.Config{
 		BaseURL:     srv.URL,
 		BearerToken: "t",
 		HTTPClient:  tlsClientFor(t, srv),
@@ -140,7 +140,7 @@ func TestFindByResource_TwoItemsReturnsError(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c := mustClient(t, thunderapp.Config{
+	c := mustClient(t, idpapp.Config{
 		BaseURL:     srv.URL,
 		BearerToken: "t",
 		HTTPClient:  tlsClientFor(t, srv),
@@ -152,7 +152,7 @@ func TestFindByResource_TwoItemsReturnsError(t *testing.T) {
 	if view != nil {
 		t.Fatalf("want nil view on two matches; got %+v", view)
 	}
-	if !strings.Contains(err.Error(), "2 ThunderApplications") {
+	if !strings.Contains(err.Error(), "2 IDPApplications") {
 		t.Errorf("error = %v, want match count", err)
 	}
 }
@@ -165,7 +165,7 @@ func TestFindByResource_404IsNotFound(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c := mustClient(t, thunderapp.Config{
+	c := mustClient(t, idpapp.Config{
 		BaseURL:     srv.URL,
 		BearerToken: "t",
 		HTTPClient:  tlsClientFor(t, srv),
@@ -174,7 +174,7 @@ func TestFindByResource_404IsNotFound(t *testing.T) {
 	if view != nil {
 		t.Fatalf("want nil view on 404; got %+v", view)
 	}
-	if !thunderapp.IsNotFound(err) {
+	if !idpapp.IsNotFound(err) {
 		t.Fatalf("IsNotFound(%v) = false, want true", err)
 	}
 }
@@ -187,7 +187,7 @@ func TestFindByResource_5xxReturnsError(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c := mustClient(t, thunderapp.Config{
+	c := mustClient(t, idpapp.Config{
 		BaseURL:     srv.URL,
 		BearerToken: "t",
 		HTTPClient:  tlsClientFor(t, srv),
@@ -217,7 +217,7 @@ func TestFindByResource_TokenFileReadPerRequest(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c := mustClient(t, thunderapp.Config{
+	c := mustClient(t, idpapp.Config{
 		BaseURL:    srv.URL,
 		TokenFile:  tokPath,
 		HTTPClient: tlsClientFor(t, srv),
@@ -244,7 +244,7 @@ func TestFindByResource_TokenFileReadPerRequest(t *testing.T) {
 
 func TestNew_CAFileUnreadable(t *testing.T) {
 	t.Parallel()
-	_, err := thunderapp.New(thunderapp.Config{
+	_, err := idpapp.New(idpapp.Config{
 		BaseURL: "https://kube.example",
 		CAFile:  filepath.Join(t.TempDir(), "missing.crt"),
 	})
@@ -262,7 +262,7 @@ func TestNew_CAFileNotPEM(t *testing.T) {
 	if err := os.WriteFile(p, []byte("not-a-cert"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := thunderapp.New(thunderapp.Config{
+	_, err := idpapp.New(idpapp.Config{
 		BaseURL: "https://kube.example",
 		CAFile:  p,
 	})

@@ -246,11 +246,11 @@ func (r *configReader) thunderEnvAdminRoute() string {
 	return r.readOptionalString("THUNDER_ENV_ADMIN_ROUTE", "issuer")
 }
 
-// kubeAPI resolves the Kubernetes API endpoint for ThunderApplication CR LISTs.
+// kubeAPI resolves the Kubernetes API endpoint for IDPApplication CR LISTs.
 // Empty BaseURL is valid (local compose) — Assemble leaves the thunder reader nil.
 //
 // KUBE_API_BASE_URL wins over the in-cluster apiserver. Split-plane installs
-// render ThunderApplication on the data-plane cluster; aep-api runs on the
+// render IDPApplication on the data-plane cluster; aep-api runs on the
 // control-plane cluster, so the in-cluster host 404s the CRD. When the
 // override is set, in-cluster SA token/CA are NOT used — they belong to the
 // other cluster. Pair the override with KUBE_API_BEARER or KUBE_API_TOKEN_FILE

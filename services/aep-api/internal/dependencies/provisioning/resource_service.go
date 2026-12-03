@@ -165,7 +165,7 @@ func (s *Service) provisionResource(ctx context.Context, orgID, projectID, env, 
 // `validityPeriod` is deliberately NOT overlaid: the CRT's 86400 default is
 // what every project wants, and there is no design surface that would say
 // otherwise. A short-lived fixture app is made by patching its
-// ThunderApplication CR directly.
+// IDPApplication CR directly.
 //
 // Before the overlay it deletes `scopes` so a design.json or request parameter
 // cannot reach the provisioner. A nil catalog or reader, a type that is not

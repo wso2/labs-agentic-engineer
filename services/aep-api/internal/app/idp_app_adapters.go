@@ -19,32 +19,32 @@ package app
 import (
 	"context"
 
-	"github.com/wso2/aep/aep-api/internal/clients/thunderapp"
+	"github.com/wso2/aep/aep-api/internal/clients/idpapp"
 	"github.com/wso2/aep/aep-api/internal/dependencies"
 	"github.com/wso2/aep/aep-api/internal/projects"
 )
 
-// thunderApplicationReader adapts thunderapp.Client to projects.ThunderApplicationReader
+// idpApplicationReader adapts idpapp.Client to projects.IDPApplicationReader
 // so the clients package stays free of the projects domain import.
-type thunderApplicationReader struct {
-	client *thunderapp.Client
+type idpApplicationReader struct {
+	client *idpapp.Client
 }
 
-func (r thunderApplicationReader) FindByResource(ctx context.Context, resourceName, environment string) (*projects.ThunderApplicationView, error) {
+func (r idpApplicationReader) FindByResource(ctx context.Context, resourceName, environment string) (*projects.IDPApplicationView, error) {
 	if r.client == nil {
 		return nil, nil
 	}
 	app, err := r.client.FindByResource(ctx, resourceName, environment)
 	if err != nil {
-		if thunderapp.IsNotFound(err) {
-			return nil, projects.ErrThunderApplicationAPIMissing
+		if idpapp.IsNotFound(err) {
+			return nil, projects.ErrIDPApplicationAPIMissing
 		}
 		return nil, err
 	}
 	if app == nil {
 		return nil, nil
 	}
-	return &projects.ThunderApplicationView{
+	return &projects.IDPApplicationView{
 		RedirectURIs:       app.RedirectURIs,
 		Ready:              app.Ready,
 		Generation:         app.Generation,
@@ -52,14 +52,14 @@ func (r thunderApplicationReader) FindByResource(ctx context.Context, resourceNa
 	}, nil
 }
 
-// thunderWaitMarkerCatalog adapts dependencies.ResourceTypeCatalog onto the
+// idpAppWaitMarkerCatalog adapts dependencies.ResourceTypeCatalog onto the
 // projects-owned consumerURLMarker vocabulary so projects never imports
 // dependencies (domains import ports only).
-type thunderWaitMarkerCatalog struct {
+type idpAppWaitMarkerCatalog struct {
 	cat *dependencies.ResourceTypeCatalog
 }
 
-func (c thunderWaitMarkerCatalog) MarkersByName(ctx context.Context) (map[string]projects.ConsumerURLMarker, error) {
+func (c idpAppWaitMarkerCatalog) MarkersByName(ctx context.Context) (map[string]projects.ConsumerURLMarker, error) {
 	markers, err := c.cat.MarkersByName(ctx)
 	if err != nil {
 		return nil, err

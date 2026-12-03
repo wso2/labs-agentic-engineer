@@ -224,7 +224,7 @@ func (g *EndpointGate) withinNegativeWindow(key string) bool {
 }
 
 // SetEndpointGate wires the reachability gate. A nil gate skips it, which is
-// today's OC-only verdict — the same off-switch the thunder wait uses, so
+// today's OC-only verdict — the same off-switch the sign-in wait uses, so
 // existing DeploymentState tests stay green without new wiring.
 func (s *DeploymentService) SetEndpointGate(g *EndpointGate) {
 	if s != nil {

@@ -746,7 +746,7 @@ func Test_buildEnvValues_defers(t *testing.T) {
 	//
 	// FilesForComponent / buildEnvValues stays ready=true with
 	// USER_AUTH_CLIENT_ID even when the SPA origin is absent — the callback wait
-	// is DeploymentState (applyThunderWait), not env-config.
+	// is DeploymentState (applyIDPAppWait), not env-config.
 	t.Run("an unresolved SPA URL still emits the keys the SPA starts with", func(t *testing.T) {
 		t.Parallel()
 		design := readDesign(t, authWebFiles)

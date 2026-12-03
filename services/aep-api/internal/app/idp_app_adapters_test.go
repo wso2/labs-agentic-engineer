@@ -26,7 +26,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/wso2/aep/aep-api/internal/clients/thunderapp"
+	"github.com/wso2/aep/aep-api/internal/clients/idpapp"
 	"github.com/wso2/aep/aep-api/internal/dependencies"
 	"github.com/wso2/aep/aep-api/internal/projects"
 )
@@ -61,7 +61,7 @@ func TestToConsumerURLMarker_NoEnvConfigStaysEmpty(t *testing.T) {
 	}
 }
 
-func TestThunderApplicationReader_FindByResource_404IsAPIMissing(t *testing.T) {
+func TestIDPApplicationReader_FindByResource_404IsAPIMissing(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -69,21 +69,21 @@ func TestThunderApplicationReader_FindByResource_404IsAPIMissing(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	client, err := thunderapp.New(thunderapp.Config{
+	client, err := idpapp.New(idpapp.Config{
 		BaseURL:     srv.URL,
 		BearerToken: "t",
 		HTTPClient:  tlsClientFor(t, srv),
 	})
 	if err != nil {
-		t.Fatalf("thunderapp.New: %v", err)
+		t.Fatalf("idpapp.New: %v", err)
 	}
 
-	view, err := thunderApplicationReader{client: client}.FindByResource(context.Background(), "proj-idp", "default")
+	view, err := idpApplicationReader{client: client}.FindByResource(context.Background(), "proj-idp", "default")
 	if view != nil {
 		t.Fatalf("want nil view on LIST 404; got %+v", view)
 	}
-	if !errors.Is(err, projects.ErrThunderApplicationAPIMissing) {
-		t.Fatalf("FindByResource err = %v, want %v", err, projects.ErrThunderApplicationAPIMissing)
+	if !errors.Is(err, projects.ErrIDPApplicationAPIMissing) {
+		t.Fatalf("FindByResource err = %v, want %v", err, projects.ErrIDPApplicationAPIMissing)
 	}
 }
 

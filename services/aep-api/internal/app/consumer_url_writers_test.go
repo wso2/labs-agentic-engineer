@@ -142,8 +142,8 @@ func (pinRuntimeCatalog) MarkersByName(context.Context) (map[string]dependencies
 // to what gets WRITTEN — a nil reader would skip the whole pass.
 type pinThunderReader struct{}
 
-func (pinThunderReader) FindByResource(context.Context, string, string) (*projects.ThunderApplicationView, error) {
-	return &projects.ThunderApplicationView{
+func (pinThunderReader) FindByResource(context.Context, string, string) (*projects.IDPApplicationView, error) {
+	return &projects.IDPApplicationView{
 		RedirectURIs: pinBothSorted, Ready: true, Generation: 1, ObservedGeneration: 1,
 	}, nil
 }
@@ -161,7 +161,7 @@ func writtenByDeployRead(t *testing.T) (binding, value string) {
 	svc := projects.NewDeploymentService(pinOriginsClient(), pinStore())
 	svc.SetResourceCatalog(pinProjectsCatalog{})
 	svc.SetResourceClient(rc)
-	svc.SetThunderApplicationReader(pinThunderReader{})
+	svc.SetIDPApplicationReader(pinThunderReader{})
 	svc.SetWriteTargets(pinWriteTarget{})
 
 	if _, err := svc.DeploymentState(context.Background(), pinOrg, pinProject, []string{pinGuest, pinAdmin}); err != nil {

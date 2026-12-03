@@ -28,40 +28,40 @@ import (
 	"github.com/wso2/aep/aep-api/internal/spec"
 )
 
-// UNIT tier for the deploy-verdict thunder wait: DeploymentState is not
+// UNIT tier for the deploy-verdict sign-in wait: DeploymentState is not
 // Ready for a web-app that declares a consumer-URL CRT until the
-// ThunderApplication CR carries the SPA callback. Seam is
+// IDPApplication CR carries the SPA callback. Seam is
 // DeploymentService.DeploymentState; OC status, origin, patch, catalog, and
-// Thunder CR are fakes. Design parse is the real ArtifactStore.
+// IDPApplication CR are fakes. Design parse is the real ArtifactStore.
 
 const (
-	thunderWaitOrg     = "acme"
-	thunderWaitProject = "proj"
-	thunderWaitWeb     = "web"
-	thunderWaitAPI     = "api"
-	thunderWaitDep     = "idp"
+	idpAppWaitOrg     = "acme"
+	idpAppWaitProject = "proj"
+	idpAppWaitWeb     = "web"
+	idpAppWaitAPI     = "api"
+	idpAppWaitDep     = "idp"
 	// Origin fixture with a trailing slash — the wait must trim before joining /callback.
-	thunderWaitOrigin   = "http://web.local/"
-	thunderWaitCallback = "http://web.local/callback"
-	thunderWaitPending  = "https://pending.invalid/callback"
+	idpAppWaitOrigin   = "http://web.local/"
+	idpAppWaitCallback = "http://web.local/callback"
+	idpAppWaitPending  = "https://pending.invalid/callback"
 	// Known-good OC names: ExternalResourceName("proj","idp") /
 	// ExternalResourceBindingName("proj","idp","default").
-	// thunderWaitCRName is the Resource name on openchoreo.dev/resource, not
+	// idpAppWaitCRName is the Resource name on openchoreo.dev/resource, not
 	// the rendered object name r-<resource>-default-<hash8>.
-	thunderWaitCRName      = "proj-idp"
-	thunderWaitBindingName = "proj-idp-default"
+	idpAppWaitCRName      = "proj-idp"
+	idpAppWaitBindingName = "proj-idp-default"
 )
 
-// fakeThunderReader is a hand double of ThunderApplicationReader.
-type fakeThunderReader struct {
-	view     *ThunderApplicationView
+// fakeIDPAppReader is a hand double of IDPApplicationReader.
+type fakeIDPAppReader struct {
+	view     *IDPApplicationView
 	err      error
 	resource string
 	env      string
 	gets     int
 }
 
-func (f *fakeThunderReader) FindByResource(_ context.Context, resourceName, environment string) (*ThunderApplicationView, error) {
+func (f *fakeIDPAppReader) FindByResource(_ context.Context, resourceName, environment string) (*IDPApplicationView, error) {
 	f.gets++
 	f.resource = resourceName
 	f.env = environment
@@ -83,7 +83,7 @@ func (f *fakeMarkerCatalog) MarkersByName(context.Context) (map[string]ConsumerU
 	return f.byName, nil
 }
 
-func thunderWaitCatalog() *fakeMarkerCatalog {
+func idpAppWaitCatalog() *fakeMarkerCatalog {
 	return &fakeMarkerCatalog{byName: map[string]ConsumerURLMarker{
 		"idp-app":       {EnvConfig: "redirectUris", Path: "/callback"},
 		"postgres-cnpg": {},
@@ -102,27 +102,27 @@ func ocReadySummary() *openchoreo.ReleaseBindingSummary {
 	return &openchoreo.ReleaseBindingSummary{ReadyStatus: "True"}
 }
 
-type thunderWaitOpts struct {
+type idpAppWaitOpts struct {
 	component  string
 	designBody string
 	origin     string
 	summary    *openchoreo.ReleaseBindingSummary
-	cr         *ThunderApplicationView
+	cr         *IDPApplicationView
 	patchErr   error
-	thunderErr error
+	idpAppErr  error
 }
 
-type thunderWaitHarness struct {
+type idpAppWaitHarness struct {
 	svc     *DeploymentService
 	oc      *mocks.ComponentClientMock
 	rc      *mocks.ResourceClientMock
-	thunder *fakeThunderReader
+	idpApps *fakeIDPAppReader
 }
 
-func newThunderWaitHarness(t *testing.T, opts thunderWaitOpts) *thunderWaitHarness {
+func newIDPAppWaitHarness(t *testing.T, opts idpAppWaitOpts) *idpAppWaitHarness {
 	t.Helper()
 	if opts.component == "" {
-		opts.component = thunderWaitWeb
+		opts.component = idpAppWaitWeb
 	}
 	if opts.summary == nil {
 		opts.summary = ocReadySummary()
@@ -143,20 +143,20 @@ func newThunderWaitHarness(t *testing.T, opts thunderWaitOpts) *thunderWaitHarne
 			return opts.patchErr
 		},
 	}
-	thunder := &fakeThunderReader{view: opts.cr, err: opts.thunderErr}
+	idpApps := &fakeIDPAppReader{view: opts.cr, err: opts.idpAppErr}
 	svc := newTestDeploymentService(oc, traitStoreWith(map[string]string{
 		spec.DesignRootFile:                             traitRootMd(),
 		"components/" + opts.component + "/design.json": opts.designBody,
 	}))
-	svc.SetResourceCatalog(thunderWaitCatalog())
+	svc.SetResourceCatalog(idpAppWaitCatalog())
 	svc.SetResourceClient(rc)
-	svc.SetThunderApplicationReader(thunder)
-	return &thunderWaitHarness{svc: svc, oc: oc, rc: rc, thunder: thunder}
+	svc.SetIDPApplicationReader(idpApps)
+	return &idpAppWaitHarness{svc: svc, oc: oc, rc: rc, idpApps: idpApps}
 }
 
-func (h *thunderWaitHarness) state(t *testing.T, component string) (ready, failed bool) {
+func (h *idpAppWaitHarness) state(t *testing.T, component string) (ready, failed bool) {
 	t.Helper()
-	got, err := h.svc.DeploymentState(context.Background(), thunderWaitOrg, thunderWaitProject, []string{component})
+	got, err := h.svc.DeploymentState(context.Background(), idpAppWaitOrg, idpAppWaitProject, []string{component})
 	if err != nil {
 		t.Fatalf("DeploymentState: %v", err)
 	}
@@ -173,11 +173,11 @@ func assertRedirectPatch(t *testing.T, rc *mocks.ResourceClientMock, wantCallbac
 		t.Fatalf("want %d PatchBindingEnvironmentConfigs call(s), got %d", wantN, len(calls))
 	}
 	last := calls[wantN-1]
-	if last.OrgID != thunderWaitOrg {
-		t.Errorf("patch org = %q, want %q", last.OrgID, thunderWaitOrg)
+	if last.OrgID != idpAppWaitOrg {
+		t.Errorf("patch org = %q, want %q", last.OrgID, idpAppWaitOrg)
 	}
-	if last.BindingName != thunderWaitBindingName {
-		t.Errorf("patch binding = %q, want %q", last.BindingName, thunderWaitBindingName)
+	if last.BindingName != idpAppWaitBindingName {
+		t.Errorf("patch binding = %q, want %q", last.BindingName, idpAppWaitBindingName)
 	}
 	if got := last.Configs["redirectUris"]; got != wantCallback {
 		t.Errorf("patch redirectUris = %q, want %q", got, wantCallback)
@@ -189,7 +189,7 @@ func assertRedirectPatch(t *testing.T, rc *mocks.ResourceClientMock, wantCallbac
 
 // patchedCallbacks returns the callback set the LAST registration wrote, split
 // back out of the comma-joined field.
-func patchedCallbacks(t *testing.T, h *thunderWaitHarness) []string {
+func patchedCallbacks(t *testing.T, h *idpAppWaitHarness) []string {
 	t.Helper()
 	calls := h.rc.PatchBindingEnvironmentConfigsCalls()
 	if len(calls) == 0 {
@@ -202,7 +202,7 @@ func patchedCallbacks(t *testing.T, h *thunderWaitHarness) []string {
 	return strings.Split(raw, ",")
 }
 
-// assertVerdictDidNotConsultThunder is the narrower claim for a component whose
+// assertVerdictDidNotConsultIDPApp is the narrower claim for a component whose
 // OpenChoreo verdict already decided the answer: the WAIT never reads the CR.
 //
 // It does not claim the callback registration was skipped, and that is the
@@ -211,174 +211,174 @@ func patchedCallbacks(t *testing.T, h *thunderWaitHarness) []string {
 // verdict. A failed release in particular must not de-register anything: the
 // previous release is usually still serving at the same URL, and dropping its
 // callback would sign users out of an app that works.
-func assertVerdictDidNotConsultThunder(t *testing.T, h *thunderWaitHarness) {
+func assertVerdictDidNotConsultIDPApp(t *testing.T, h *idpAppWaitHarness) {
 	t.Helper()
-	if h.thunder.gets != 0 {
-		t.Errorf("Thunder GET called %d time(s); the verdict must not consult the CR", h.thunder.gets)
+	if h.idpApps.gets != 0 {
+		t.Errorf("IDPApplication GET called %d time(s); the verdict must not consult the CR", h.idpApps.gets)
 	}
 }
 
-// assertNoThunderConsult is the total claim: nothing about this dependency was
+// assertNoIDPAppConsult is the total claim: nothing about this dependency was
 // read or written. Only a WITHDRAWING component earns it — it is leaving, so it
 // is neither registered nor waited on.
-func assertNoThunderConsult(t *testing.T, h *thunderWaitHarness) {
+func assertNoIDPAppConsult(t *testing.T, h *idpAppWaitHarness) {
 	t.Helper()
 	if n := len(h.rc.PatchBindingEnvironmentConfigsCalls()); n != 0 {
-		t.Errorf("patch called %d time(s); wait must not consult Thunder", n)
+		t.Errorf("patch called %d time(s); wait must not consult the IDPApplication CR", n)
 	}
-	if h.thunder.gets != 0 {
-		t.Errorf("Thunder GET called %d time(s); wait must not consult Thunder", h.thunder.gets)
+	if h.idpApps.gets != 0 {
+		t.Errorf("IDPApplication GET called %d time(s); wait must not consult the IDPApplication CR", h.idpApps.gets)
 	}
 	if n := len(h.oc.ListDeploymentsCalls()); n != 0 {
 		t.Errorf("ListDeployments called %d time(s); wait must not resolve origin", n)
 	}
 }
 
-func webAppThunderOpts(origin string, cr *ThunderApplicationView) thunderWaitOpts {
-	return thunderWaitOpts{
-		component:  thunderWaitWeb,
-		designBody: webAppWithPlatformResource(thunderWaitWeb, thunderWaitDep, "idp-app"),
+func webAppIDPAppOpts(origin string, cr *IDPApplicationView) idpAppWaitOpts {
+	return idpAppWaitOpts{
+		component:  idpAppWaitWeb,
+		designBody: webAppWithPlatformResource(idpAppWaitWeb, idpAppWaitDep, "idp-app"),
 		origin:     origin,
 		cr:         cr,
 	}
 }
 
-func matchingThunderCR() *ThunderApplicationView {
-	return &ThunderApplicationView{
-		RedirectURIs:       thunderWaitCallback,
+func matchingIDPAppCR() *IDPApplicationView {
+	return &IDPApplicationView{
+		RedirectURIs:       idpAppWaitCallback,
 		Ready:              true,
 		Generation:         2,
 		ObservedGeneration: 2,
 	}
 }
 
-func placeholderThunderCR() *ThunderApplicationView {
-	return &ThunderApplicationView{
-		RedirectURIs:       thunderWaitPending,
+func placeholderIDPAppCR() *IDPApplicationView {
+	return &IDPApplicationView{
+		RedirectURIs:       idpAppWaitPending,
 		Ready:              true,
 		Generation:         1,
 		ObservedGeneration: 1,
 	}
 }
 
-// OpenChoreo Ready is not deployed while Thunder still has the placeholder
+// OpenChoreo Ready is not deployed while the IDPApplication CR still has the placeholder
 // callback. The wait must patch origin+/callback and leave Ready false.
-func TestDeploymentState_WebAppThunderPlaceholderIsNotReady(t *testing.T) {
+func TestDeploymentState_WebAppIDPAppPlaceholderIsNotReady(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, webAppThunderOpts(thunderWaitOrigin, placeholderThunderCR()))
+	h := newIDPAppWaitHarness(t, webAppIDPAppOpts(idpAppWaitOrigin, placeholderIDPAppCR()))
 
-	ready, failed := h.state(t, thunderWaitWeb)
+	ready, failed := h.state(t, idpAppWaitWeb)
 	if ready {
-		t.Fatal("Ready=true while Thunder CR still has the placeholder callback")
+		t.Fatal("Ready=true while IDPApplication CR still has the placeholder callback")
 	}
 	if failed {
 		t.Fatal("placeholder mismatch must stay pending, not Failed")
 	}
-	assertRedirectPatch(t, h.rc, thunderWaitCallback, 1)
-	if h.thunder.gets != 1 || h.thunder.resource != thunderWaitCRName || h.thunder.env != testWriteTarget {
-		t.Errorf("Thunder FindByResource = %d %s/%s, want 1 %s/%s", h.thunder.gets, h.thunder.resource, h.thunder.env, thunderWaitCRName, testWriteTarget)
+	assertRedirectPatch(t, h.rc, idpAppWaitCallback, 1)
+	if h.idpApps.gets != 1 || h.idpApps.resource != idpAppWaitCRName || h.idpApps.env != testWriteTarget {
+		t.Errorf("IDPApplication FindByResource = %d %s/%s, want 1 %s/%s", h.idpApps.gets, h.idpApps.resource, h.idpApps.env, idpAppWaitCRName, testWriteTarget)
 	}
 }
 
-func TestDeploymentState_WebAppThunderCRNotReadyIsPending(t *testing.T) {
+func TestDeploymentState_WebAppIDPAppCRNotReadyIsPending(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, webAppThunderOpts(thunderWaitOrigin, &ThunderApplicationView{
-		RedirectURIs:       thunderWaitCallback,
+	h := newIDPAppWaitHarness(t, webAppIDPAppOpts(idpAppWaitOrigin, &IDPApplicationView{
+		RedirectURIs:       idpAppWaitCallback,
 		Ready:              false,
 		Generation:         2,
 		ObservedGeneration: 2,
 	}))
-	ready, failed := h.state(t, thunderWaitWeb)
+	ready, failed := h.state(t, idpAppWaitWeb)
 	if ready || failed {
 		t.Fatalf("ready/failed = %v/%v; CR Ready=false must stay pending", ready, failed)
 	}
-	assertRedirectPatch(t, h.rc, thunderWaitCallback, 1)
+	assertRedirectPatch(t, h.rc, idpAppWaitCallback, 1)
 }
 
-func TestDeploymentState_WebAppThunderStaleObservedGenerationIsPending(t *testing.T) {
+func TestDeploymentState_WebAppIDPAppStaleObservedGenerationIsPending(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, webAppThunderOpts(thunderWaitOrigin, &ThunderApplicationView{
-		RedirectURIs:       thunderWaitCallback,
+	h := newIDPAppWaitHarness(t, webAppIDPAppOpts(idpAppWaitOrigin, &IDPApplicationView{
+		RedirectURIs:       idpAppWaitCallback,
 		Ready:              true,
 		Generation:         3,
 		ObservedGeneration: 2,
 	}))
-	ready, failed := h.state(t, thunderWaitWeb)
+	ready, failed := h.state(t, idpAppWaitWeb)
 	if ready || failed {
 		t.Fatalf("ready/failed = %v/%v; stale observedGeneration must stay pending", ready, failed)
 	}
-	assertRedirectPatch(t, h.rc, thunderWaitCallback, 1)
+	assertRedirectPatch(t, h.rc, idpAppWaitCallback, 1)
 }
 
-func TestDeploymentState_WebAppThunderMissingCRIsPending(t *testing.T) {
+func TestDeploymentState_WebAppIDPAppMissingCRIsPending(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, webAppThunderOpts(thunderWaitOrigin, nil))
-	ready, failed := h.state(t, thunderWaitWeb)
+	h := newIDPAppWaitHarness(t, webAppIDPAppOpts(idpAppWaitOrigin, nil))
+	ready, failed := h.state(t, idpAppWaitWeb)
 	if ready || failed {
 		t.Fatalf("ready/failed = %v/%v; missing CR must stay pending", ready, failed)
 	}
-	assertRedirectPatch(t, h.rc, thunderWaitCallback, 1)
+	assertRedirectPatch(t, h.rc, idpAppWaitCallback, 1)
 }
 
-func TestDeploymentState_WebAppThunderEmptyOriginIsPending(t *testing.T) {
+func TestDeploymentState_WebAppIDPAppEmptyOriginIsPending(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, webAppThunderOpts("", matchingThunderCR()))
-	ready, failed := h.state(t, thunderWaitWeb)
+	h := newIDPAppWaitHarness(t, webAppIDPAppOpts("", matchingIDPAppCR()))
+	ready, failed := h.state(t, idpAppWaitWeb)
 	if ready || failed {
 		t.Fatalf("ready/failed = %v/%v; empty origin must stay pending", ready, failed)
 	}
 	if n := len(h.rc.PatchBindingEnvironmentConfigsCalls()); n != 0 {
 		t.Errorf("empty origin must not patch, got %d call(s)", n)
 	}
-	if h.thunder.gets != 0 {
-		t.Errorf("empty origin must not GET the CR, got %d", h.thunder.gets)
+	if h.idpApps.gets != 0 {
+		t.Errorf("empty origin must not GET the CR, got %d", h.idpApps.gets)
 	}
 }
 
 // Matching callback + CR ready at that generation is the wait's green.
-func TestDeploymentState_WebAppThunderCallbackReady(t *testing.T) {
+func TestDeploymentState_WebAppIDPAppCallbackReady(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, webAppThunderOpts(thunderWaitOrigin, matchingThunderCR()))
-	ready, failed := h.state(t, thunderWaitWeb)
+	h := newIDPAppWaitHarness(t, webAppIDPAppOpts(idpAppWaitOrigin, matchingIDPAppCR()))
+	ready, failed := h.state(t, idpAppWaitWeb)
 	if !ready || failed {
 		t.Fatalf("ready/failed = %v/%v; matching CR must be Ready", ready, failed)
 	}
-	assertRedirectPatch(t, h.rc, thunderWaitCallback, 1)
+	assertRedirectPatch(t, h.rc, idpAppWaitCallback, 1)
 }
 
 // Rebuild with the same origin re-patches (idempotent at the client) and stays
 // Ready when the CR already matches.
-func TestDeploymentState_WebAppThunderRebuildSameOriginRepatchesAndStaysReady(t *testing.T) {
+func TestDeploymentState_WebAppIDPAppRebuildSameOriginRepatchesAndStaysReady(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, webAppThunderOpts(thunderWaitOrigin, matchingThunderCR()))
+	h := newIDPAppWaitHarness(t, webAppIDPAppOpts(idpAppWaitOrigin, matchingIDPAppCR()))
 	for i := 0; i < 2; i++ {
-		ready, failed := h.state(t, thunderWaitWeb)
+		ready, failed := h.state(t, idpAppWaitWeb)
 		if !ready || failed {
 			t.Fatalf("pass %d: ready/failed = %v/%v; same-origin rebuild must stay Ready", i+1, ready, failed)
 		}
 	}
-	assertRedirectPatch(t, h.rc, thunderWaitCallback, 2)
+	assertRedirectPatch(t, h.rc, idpAppWaitCallback, 2)
 }
 
 // A new origin patches the new callback and stays pending until the CR matches it.
-func TestDeploymentState_WebAppThunderNewOriginPendingUntilCRMatches(t *testing.T) {
+func TestDeploymentState_WebAppIDPAppNewOriginPendingUntilCRMatches(t *testing.T) {
 	t.Parallel()
 	const newOrigin = "http://web-v2.local/"
 	const newCallback = "http://web-v2.local/callback"
-	h := newThunderWaitHarness(t, webAppThunderOpts(newOrigin, matchingThunderCR())) // CR still has the old callback
-	ready, failed := h.state(t, thunderWaitWeb)
+	h := newIDPAppWaitHarness(t, webAppIDPAppOpts(newOrigin, matchingIDPAppCR())) // CR still has the old callback
+	ready, failed := h.state(t, idpAppWaitWeb)
 	if ready || failed {
 		t.Fatalf("ready/failed = %v/%v; new origin must stay pending until CR matches", ready, failed)
 	}
 	assertRedirectPatch(t, h.rc, newCallback, 1)
 
-	h.thunder.view = &ThunderApplicationView{
+	h.idpApps.view = &IDPApplicationView{
 		RedirectURIs:       newCallback,
 		Ready:              true,
 		Generation:         4,
 		ObservedGeneration: 4,
 	}
-	ready, failed = h.state(t, thunderWaitWeb)
+	ready, failed = h.state(t, idpAppWaitWeb)
 	if !ready || failed {
 		t.Fatalf("after CR match: ready/failed = %v/%v; want Ready", ready, failed)
 	}
@@ -388,137 +388,137 @@ func TestDeploymentState_WebAppThunderNewOriginPendingUntilCRMatches(t *testing.
 // Service/API components never enter the wait, even when they declare idp-app.
 func TestDeploymentState_ServiceWithIDPAppSkipsWait(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, thunderWaitOpts{
-		component:  thunderWaitAPI,
-		designBody: serviceWithPlatformResource(thunderWaitAPI, thunderWaitDep, "idp-app"),
-		origin:     thunderWaitOrigin,
-		cr:         placeholderThunderCR(),
+	h := newIDPAppWaitHarness(t, idpAppWaitOpts{
+		component:  idpAppWaitAPI,
+		designBody: serviceWithPlatformResource(idpAppWaitAPI, idpAppWaitDep, "idp-app"),
+		origin:     idpAppWaitOrigin,
+		cr:         placeholderIDPAppCR(),
 	})
-	ready, failed := h.state(t, thunderWaitAPI)
+	ready, failed := h.state(t, idpAppWaitAPI)
 	if !ready || failed {
-		t.Fatalf("ready/failed = %v/%v; service OC-Ready must be Ready without Thunder wait", ready, failed)
+		t.Fatalf("ready/failed = %v/%v; service OC-Ready must be Ready without sign-in wait", ready, failed)
 	}
-	assertNoThunderConsult(t, h)
+	assertNoIDPAppConsult(t, h)
 }
 
 // A web-app whose only platform-resource has no ConsumerURLEnvConfig skips the wait.
 func TestDeploymentState_WebAppPostgresOnlySkipsWait(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, thunderWaitOpts{
-		component:  thunderWaitWeb,
-		designBody: webAppWithPlatformResource(thunderWaitWeb, "orders-db", "postgres-cnpg"),
-		origin:     thunderWaitOrigin,
-		cr:         placeholderThunderCR(),
+	h := newIDPAppWaitHarness(t, idpAppWaitOpts{
+		component:  idpAppWaitWeb,
+		designBody: webAppWithPlatformResource(idpAppWaitWeb, "orders-db", "postgres-cnpg"),
+		origin:     idpAppWaitOrigin,
+		cr:         placeholderIDPAppCR(),
 	})
-	ready, failed := h.state(t, thunderWaitWeb)
+	ready, failed := h.state(t, idpAppWaitWeb)
 	if !ready || failed {
-		t.Fatalf("ready/failed = %v/%v; postgres-only web-app must be Ready without Thunder wait", ready, failed)
+		t.Fatalf("ready/failed = %v/%v; postgres-only web-app must be Ready without sign-in wait", ready, failed)
 	}
-	assertNoThunderConsult(t, h)
+	assertNoIDPAppConsult(t, h)
 }
 
-func TestDeploymentState_ThunderPatchErrorSurfaces(t *testing.T) {
+func TestDeploymentState_IDPAppPatchErrorSurfaces(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, thunderWaitOpts{
-		component:  thunderWaitWeb,
-		designBody: webAppWithPlatformResource(thunderWaitWeb, thunderWaitDep, "idp-app"),
-		origin:     thunderWaitOrigin,
-		cr:         matchingThunderCR(),
+	h := newIDPAppWaitHarness(t, idpAppWaitOpts{
+		component:  idpAppWaitWeb,
+		designBody: webAppWithPlatformResource(idpAppWaitWeb, idpAppWaitDep, "idp-app"),
+		origin:     idpAppWaitOrigin,
+		cr:         matchingIDPAppCR(),
 		patchErr:   errors.New("patch boom"),
 	})
-	_, err := h.svc.DeploymentState(context.Background(), thunderWaitOrg, thunderWaitProject, []string{thunderWaitWeb})
+	_, err := h.svc.DeploymentState(context.Background(), idpAppWaitOrg, idpAppWaitProject, []string{idpAppWaitWeb})
 	if err == nil {
 		t.Fatal("want patch error from DeploymentState, got nil")
 	}
-	if h.thunder.gets != 0 {
-		t.Errorf("GET after a patch error: %d call(s)", h.thunder.gets)
+	if h.idpApps.gets != 0 {
+		t.Errorf("GET after a patch error: %d call(s)", h.idpApps.gets)
 	}
 }
 
-func TestDeploymentState_ThunderGetErrorSurfaces(t *testing.T) {
+func TestDeploymentState_IDPAppGetErrorSurfaces(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, thunderWaitOpts{
-		component:  thunderWaitWeb,
-		designBody: webAppWithPlatformResource(thunderWaitWeb, thunderWaitDep, "idp-app"),
-		origin:     thunderWaitOrigin,
-		thunderErr: errors.New("get boom"),
+	h := newIDPAppWaitHarness(t, idpAppWaitOpts{
+		component:  idpAppWaitWeb,
+		designBody: webAppWithPlatformResource(idpAppWaitWeb, idpAppWaitDep, "idp-app"),
+		origin:     idpAppWaitOrigin,
+		idpAppErr:  errors.New("get boom"),
 	})
-	_, err := h.svc.DeploymentState(context.Background(), thunderWaitOrg, thunderWaitProject, []string{thunderWaitWeb})
+	_, err := h.svc.DeploymentState(context.Background(), idpAppWaitOrg, idpAppWaitProject, []string{idpAppWaitWeb})
 	if err == nil {
 		t.Fatal("want CR GET error from DeploymentState, got nil")
 	}
-	assertRedirectPatch(t, h.rc, thunderWaitCallback, 1)
+	assertRedirectPatch(t, h.rc, idpAppWaitCallback, 1)
 }
 
 // Split-plane: the CRD is not on this kube API. The wait still patches the
 // callback onto the binding, then lets OpenChoreo Ready stand.
-func TestDeploymentState_ThunderAPIMissingIsReady(t *testing.T) {
+func TestDeploymentState_IDPAppAPIMissingIsReady(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, thunderWaitOpts{
-		component:  thunderWaitWeb,
-		designBody: webAppWithPlatformResource(thunderWaitWeb, thunderWaitDep, "idp-app"),
-		origin:     thunderWaitOrigin,
-		thunderErr: ErrThunderApplicationAPIMissing,
+	h := newIDPAppWaitHarness(t, idpAppWaitOpts{
+		component:  idpAppWaitWeb,
+		designBody: webAppWithPlatformResource(idpAppWaitWeb, idpAppWaitDep, "idp-app"),
+		origin:     idpAppWaitOrigin,
+		idpAppErr:  ErrIDPApplicationAPIMissing,
 	})
-	ready, failed := h.state(t, thunderWaitWeb)
+	ready, failed := h.state(t, idpAppWaitWeb)
 	if !ready || failed {
-		t.Fatalf("ready/failed = %v/%v; missing ThunderApplication API must not block OC Ready", ready, failed)
+		t.Fatalf("ready/failed = %v/%v; missing IDPApplication API must not block OC Ready", ready, failed)
 	}
-	assertRedirectPatch(t, h.rc, thunderWaitCallback, 1)
+	assertRedirectPatch(t, h.rc, idpAppWaitCallback, 1)
 }
 
 // OpenChoreo advertises https://host:443/; the CR / browser omit the default port.
-func TestDeploymentState_WebAppThunderDefaultPortCallbackMatches(t *testing.T) {
+func TestDeploymentState_WebAppIDPAppDefaultPortCallbackMatches(t *testing.T) {
 	t.Parallel()
 	const origin = "https://web.example.com:443/"
 	const callback = "https://web.example.com:443/callback"
-	h := newThunderWaitHarness(t, webAppThunderOpts(origin, &ThunderApplicationView{
+	h := newIDPAppWaitHarness(t, webAppIDPAppOpts(origin, &IDPApplicationView{
 		RedirectURIs:       "https://web.example.com/callback",
 		Ready:              true,
 		Generation:         2,
 		ObservedGeneration: 2,
 	}))
-	ready, failed := h.state(t, thunderWaitWeb)
+	ready, failed := h.state(t, idpAppWaitWeb)
 	if !ready || failed {
 		t.Fatalf("ready/failed = %v/%v; :443 callback must match portless CR", ready, failed)
 	}
 	assertRedirectPatch(t, h.rc, callback, 1)
 }
 
-func TestDeploymentState_FailedOCDoesNotConsultThunder(t *testing.T) {
+func TestDeploymentState_FailedOCDoesNotConsultIDPApp(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, thunderWaitOpts{
-		component:  thunderWaitWeb,
-		designBody: webAppWithPlatformResource(thunderWaitWeb, thunderWaitDep, "idp-app"),
-		origin:     thunderWaitOrigin,
+	h := newIDPAppWaitHarness(t, idpAppWaitOpts{
+		component:  idpAppWaitWeb,
+		designBody: webAppWithPlatformResource(idpAppWaitWeb, idpAppWaitDep, "idp-app"),
+		origin:     idpAppWaitOrigin,
 		summary:    &openchoreo.ReleaseBindingSummary{ReadyStatus: "False", ReadyReason: "RenderingFailed"},
-		cr:         matchingThunderCR(),
+		cr:         matchingIDPAppCR(),
 	})
-	ready, failed := h.state(t, thunderWaitWeb)
+	ready, failed := h.state(t, idpAppWaitWeb)
 	if ready || !failed {
 		t.Fatalf("ready/failed = %v/%v; OC Failed must stay Failed", ready, failed)
 	}
-	assertVerdictDidNotConsultThunder(t, h)
+	assertVerdictDidNotConsultIDPApp(t, h)
 	// The project-scoped registration still runs, and still carries this app's
 	// callback: a release that failed to render has not taken the previous one
 	// off the air.
-	if got := patchedCallbacks(t, h); len(got) != 1 || got[0] != thunderWaitCallback {
+	if got := patchedCallbacks(t, h); len(got) != 1 || got[0] != idpAppWaitCallback {
 		t.Fatalf("registered callbacks = %v; a failed release must not de-register the live one", got)
 	}
 }
 
-func TestDeploymentState_UndeployDoesNotConsultThunder(t *testing.T) {
+func TestDeploymentState_UndeployDoesNotConsultIDPApp(t *testing.T) {
 	t.Parallel()
-	h := newThunderWaitHarness(t, thunderWaitOpts{
-		component:  thunderWaitWeb,
-		designBody: webAppWithPlatformResource(thunderWaitWeb, thunderWaitDep, "idp-app"),
-		origin:     thunderWaitOrigin,
+	h := newIDPAppWaitHarness(t, idpAppWaitOpts{
+		component:  idpAppWaitWeb,
+		designBody: webAppWithPlatformResource(idpAppWaitWeb, idpAppWaitDep, "idp-app"),
+		origin:     idpAppWaitOrigin,
 		summary:    &openchoreo.ReleaseBindingSummary{Undeploy: true},
-		cr:         placeholderThunderCR(),
+		cr:         placeholderIDPAppCR(),
 	})
-	ready, failed := h.state(t, thunderWaitWeb)
+	ready, failed := h.state(t, idpAppWaitWeb)
 	if !ready || failed {
 		t.Fatalf("ready/failed = %v/%v; Undeploy must stay that verdict", ready, failed)
 	}
-	assertNoThunderConsult(t, h)
+	assertNoIDPAppConsult(t, h)
 }

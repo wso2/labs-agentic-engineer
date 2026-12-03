@@ -29,13 +29,13 @@ import (
 
 // UNIT tier for the case the per-component wait could not represent: SEVERAL web
 // apps declaring ONE consumer-URL dependency. cell-design models `user-auth` as a
-// single external that many components edge into, so they share one Thunder
+// single external that many components edge into, so they share one sign-in
 // client and one `redirectUris` field. Registering per component wrote that field
 // once per web app, each call replacing the last, so only the final one in the
 // loop was ever registered and every other stayed pending until the deploy budget
 // expired.
 //
-// Seam is DeploymentService.DeploymentState, same as thunder_wait_test.go.
+// Seam is DeploymentService.DeploymentState, same as idp_app_wait_test.go.
 
 const (
 	sharedAdmin       = "admin"
@@ -57,13 +57,13 @@ type sharedDepHarness struct {
 	svc     *DeploymentService
 	oc      *mocks.ComponentClientMock
 	rc      *mocks.ResourceClientMock
-	thunder *fakeThunderReader
+	idpApps *fakeIDPAppReader
 }
 
 // newSharedDepHarness builds a project whose components are `designs`, with
 // `origins` naming the external URL each one has resolved so far. A component
 // absent from `origins` has not got a URL yet.
-func newSharedDepHarness(t *testing.T, designs, origins map[string]string, cr *ThunderApplicationView) *sharedDepHarness {
+func newSharedDepHarness(t *testing.T, designs, origins map[string]string, cr *IDPApplicationView) *sharedDepHarness {
 	t.Helper()
 	files := map[string]string{spec.DesignRootFile: traitRootMd()}
 	for name, body := range designs {
@@ -85,17 +85,17 @@ func newSharedDepHarness(t *testing.T, designs, origins map[string]string, cr *T
 			return nil
 		},
 	}
-	thunder := &fakeThunderReader{view: cr}
+	idpApps := &fakeIDPAppReader{view: cr}
 	svc := newTestDeploymentService(oc, traitStoreWith(files))
-	svc.SetResourceCatalog(thunderWaitCatalog())
+	svc.SetResourceCatalog(idpAppWaitCatalog())
 	svc.SetResourceClient(rc)
-	svc.SetThunderApplicationReader(thunder)
-	return &sharedDepHarness{svc: svc, oc: oc, rc: rc, thunder: thunder}
+	svc.SetIDPApplicationReader(idpApps)
+	return &sharedDepHarness{svc: svc, oc: oc, rc: rc, idpApps: idpApps}
 }
 
 func (h *sharedDepHarness) state(t *testing.T, components ...string) map[string]delivery.ComponentDeploy {
 	t.Helper()
-	got, err := h.svc.DeploymentState(context.Background(), thunderWaitOrg, thunderWaitProject, components)
+	got, err := h.svc.DeploymentState(context.Background(), idpAppWaitOrg, idpAppWaitProject, components)
 	if err != nil {
 		t.Fatalf("DeploymentState: %v", err)
 	}
@@ -118,8 +118,8 @@ func (h *sharedDepHarness) registered(t *testing.T, n int) string {
 
 func twoWebAppsOneDep() map[string]string {
 	return map[string]string{
-		sharedAdmin: webAppWithPlatformResource(sharedAdmin, thunderWaitDep, "idp-app"),
-		sharedGuest: webAppWithPlatformResource(sharedGuest, thunderWaitDep, "idp-app"),
+		sharedAdmin: webAppWithPlatformResource(sharedAdmin, idpAppWaitDep, "idp-app"),
+		sharedGuest: webAppWithPlatformResource(sharedGuest, idpAppWaitDep, "idp-app"),
 	}
 }
 
@@ -127,8 +127,8 @@ func bothOrigins() map[string]string {
 	return map[string]string{sharedAdmin: sharedAdminOrigin, sharedGuest: sharedGuestOrigin}
 }
 
-func crWith(uris string) *ThunderApplicationView {
-	return &ThunderApplicationView{RedirectURIs: uris, Ready: true, Generation: 3, ObservedGeneration: 3}
+func crWith(uris string) *IDPApplicationView {
+	return &IDPApplicationView{RedirectURIs: uris, Ready: true, Generation: 3, ObservedGeneration: 3}
 }
 
 // Both web apps' callbacks go on in ONE write, and both components then read
@@ -218,9 +218,9 @@ func TestDeploymentState_SharedDependencyHoldsOnlyTheUnregisteredApp(t *testing.
 	if st.Ready {
 		t.Fatalf("%s ready = true; the CR does not carry its callback", sharedGuest)
 	}
-	if !contains(st.Reason, thunderWaitDep) || !contains(st.Reason, sharedGuestCB) {
+	if !contains(st.Reason, idpAppWaitDep) || !contains(st.Reason, sharedGuestCB) {
 		t.Fatalf("%s reason = %q; it must name the dependency %q and the callback %q",
-			sharedGuest, st.Reason, thunderWaitDep, sharedGuestCB)
+			sharedGuest, st.Reason, idpAppWaitDep, sharedGuestCB)
 	}
 }
 
@@ -229,7 +229,7 @@ func TestDeploymentState_SharedDependencyHoldsOnlyTheUnregisteredApp(t *testing.
 func TestDeploymentState_WebAppWithoutTheDependencyContributesNothing(t *testing.T) {
 	t.Parallel()
 	designs := map[string]string{
-		sharedAdmin: webAppWithPlatformResource(sharedAdmin, thunderWaitDep, "idp-app"),
+		sharedAdmin: webAppWithPlatformResource(sharedAdmin, idpAppWaitDep, "idp-app"),
 		sharedGuest: plainWebApp(sharedGuest),
 	}
 	h := newSharedDepHarness(t, designs, bothOrigins(), crWith(sharedAdminCB))

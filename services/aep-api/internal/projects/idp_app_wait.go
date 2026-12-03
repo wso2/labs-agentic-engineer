@@ -34,35 +34,35 @@ import (
 	"github.com/wso2/aep/aep-api/internal/spec"
 )
 
-// ErrThunderApplicationAPIMissing is returned when the kube API this
-// process talks to does not serve ThunderApplication (HTTP 404 on the
+// ErrIDPApplicationAPIMissing is returned when the kube API this
+// process talks to does not serve IDPApplication (HTTP 404 on the
 // CRD). Split-plane: CRs live on the data-plane cluster; aep-api on
 // the control-plane cluster 404s unless KUBE_API_BASE_URL points at
 // the dataplane. The wait still patches the SPA callback onto the
 // ResourceReleaseBinding; it just cannot observe the CR.
-var ErrThunderApplicationAPIMissing = errors.New("thunder application API not on this kube API")
+var ErrIDPApplicationAPIMissing = errors.New("IDPApplication API not on this kube API")
 
-// ThunderApplicationView is the deploy-wait projection of a ThunderApplication
+// IDPApplicationView is the deploy-wait projection of a IDPApplication
 // CR: the callback URL written on the spec, and whether that generation has
 // been observed ready. This package consumes the view; it does not talk to
 // Kubernetes.
-type ThunderApplicationView struct {
+type IDPApplicationView struct {
 	RedirectURIs       string
 	Ready              bool
 	Generation         int64
 	ObservedGeneration int64
 }
 
-// ThunderApplicationReader fetches the ThunderApplication OpenChoreo rendered
+// IDPApplicationReader fetches the IDPApplication OpenChoreo rendered
 // for a Resource name in an environment. (nil, nil) means the CR is not in
 // the cluster yet — the wait stays pending. Lookup is by OC labels, not the
 // rendered object name (r-<resource>-<env>-<hash8> in the dataplane NS).
-type ThunderApplicationReader interface {
-	FindByResource(ctx context.Context, resourceName, environment string) (*ThunderApplicationView, error)
+type IDPApplicationReader interface {
+	FindByResource(ctx context.Context, resourceName, environment string) (*IDPApplicationView, error)
 }
 
 // ConsumerURLMarker is the projects-owned projection of CRT consumer-URL
-// markers the thunder wait keys on. Empty EnvConfig means the type is not a
+// markers the sign-in wait keys on. Empty EnvConfig means the type is not a
 // consumer-URL type (skip that dep). Path is always set by the app adapter
 // (and by tests) when EnvConfig is set — e.g. "/callback".
 type ConsumerURLMarker struct {
@@ -85,7 +85,7 @@ type bindingEnvironmentPatcher interface {
 	PatchBindingEnvironmentConfigs(ctx context.Context, orgID, bindingName string, configs map[string]string) error
 }
 
-// SetResourceCatalog wires the CRT marker lookup the thunder wait keys on.
+// SetResourceCatalog wires the CRT marker lookup the sign-in wait keys on.
 // A nil catalog skips the wait (today's OC-only verdict).
 func (s *DeploymentService) SetResourceCatalog(c resourceMarkerCatalog) {
 	if s != nil {
@@ -101,11 +101,11 @@ func (s *DeploymentService) SetResourceClient(c bindingEnvironmentPatcher) {
 	}
 }
 
-// SetThunderApplicationReader wires the ThunderApplication CR reader.
+// SetIDPApplicationReader wires the IDPApplication CR reader.
 // A nil reader skips the wait.
-func (s *DeploymentService) SetThunderApplicationReader(r ThunderApplicationReader) {
+func (s *DeploymentService) SetIDPApplicationReader(r IDPApplicationReader) {
 	if s != nil {
-		s.thunder = r
+		s.idpApps = r
 	}
 }
 
@@ -128,12 +128,12 @@ type consumerDep struct {
 	callbacks []string
 }
 
-// thunderPass is one read's view of the project's consumer-URL wiring.
+// idpAppPass is one read's view of the project's consumer-URL wiring.
 //
 // It exists because the value written to a SHARED dependency is a function of
 // the WHOLE PROJECT, not of the component whose verdict is being folded.
 // cell-design models `user-auth` as ONE external that several components edge
-// into, so two web apps legitimately share one Thunder client, one
+// into, so two web apps legitimately share one sign-in client, one
 // ResourceReleaseBinding and one `redirectUris`. Registering from inside the
 // per-component fold wrote that single field once per component, each call
 // REPLACING the last: only the final web app in the loop was ever registered,
@@ -143,15 +143,15 @@ type consumerDep struct {
 // Built from the DESIGN rather than from the wait set on purpose: a later cycle
 // that redeploys only the api must not shrink the set and un-register a web app
 // that is already live.
-type thunderPass struct {
+type idpAppPass struct {
 	// environment is the project's write target, resolved once by the read
 	// that built this pass. The ExternalResourceBinding and the
-	// ThunderApplication CR it names both live there.
+	// IDPApplication CR it names both live there.
 	environment string
 	deps        []consumerDep
 }
 
-// newThunderPass resolves the project's consumer-URL wiring for one read.
+// newIDPAppPass resolves the project's consumer-URL wiring for one read.
 //
 // nil means there is nothing to register and nothing to wait for: the wait is
 // unwired, the design is absent, or no web app declares a dependency whose CRT
@@ -163,8 +163,8 @@ type thunderPass struct {
 // component is deliberately NOT dropped: its previous release is usually still
 // serving at the same URL, and un-registering it because a NEW release failed to
 // render would sign users out of an app that is working.
-func (s *DeploymentService) newThunderPass(ctx context.Context, orgID, projectID, environment string, withdrawing map[string]bool) (*thunderPass, error) {
-	if s == nil || s.catalog == nil || s.resourceClient == nil || s.thunder == nil || s.store == nil {
+func (s *DeploymentService) newIDPAppPass(ctx context.Context, orgID, projectID, environment string, withdrawing map[string]bool) (*idpAppPass, error) {
+	if s == nil || s.catalog == nil || s.resourceClient == nil || s.idpApps == nil || s.store == nil {
 		return nil, nil
 	}
 	design, err := s.store.ReadDesign(ctx, orgID, projectID)
@@ -172,14 +172,14 @@ func (s *DeploymentService) newThunderPass(ctx context.Context, orgID, projectID
 		if spec.IsNotFound(err) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("deployment: thunder wait: read design: %w", err)
+		return nil, fmt.Errorf("deployment: sign-in wait: read design: %w", err)
 	}
 	if design == nil {
 		return nil, nil
 	}
 	markers, err := s.catalog.MarkersByName(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("deployment: thunder wait: catalog: %w", err)
+		return nil, fmt.Errorf("deployment: sign-in wait: catalog: %w", err)
 	}
 
 	byName := map[string]*consumerDep{}
@@ -231,7 +231,7 @@ func (s *DeploymentService) newThunderPass(ctx context.Context, orgID, projectID
 		return o
 	}
 
-	pass := &thunderPass{environment: environment, deps: make([]consumerDep, 0, len(order))}
+	pass := &idpAppPass{environment: environment, deps: make([]consumerDep, 0, len(order))}
 	for _, name := range order {
 		cd := byName[name]
 		for component := range cd.declaredBy {
@@ -281,7 +281,7 @@ func sortedCallbacks(byComponent map[string]string) []string {
 // and the patch becomes a no-op the binding client skips. A dependency with no
 // resolved callback yet is left alone rather than written empty — clearing a
 // live app's registration to say "not ready" would sign it out mid-deploy.
-func (s *DeploymentService) registerConsumerCallbacks(ctx context.Context, orgID, projectID string, pass *thunderPass) error {
+func (s *DeploymentService) registerConsumerCallbacks(ctx context.Context, orgID, projectID string, pass *idpAppPass) error {
 	if pass == nil {
 		return nil
 	}
@@ -293,15 +293,15 @@ func (s *DeploymentService) registerConsumerCallbacks(ctx context.Context, orgID
 		bindingName := ocname.ExternalResourceBindingName(projectID, dep.name, pass.environment)
 		if err := s.resourceClient.PatchBindingEnvironmentConfigs(ctx, orgID, bindingName,
 			map[string]string{dep.marker.EnvConfig: strings.Join(dep.callbacks, ",")}); err != nil {
-			return fmt.Errorf("deployment: thunder wait: register callbacks for %q: %w", dep.name, err)
+			return fmt.Errorf("deployment: sign-in wait: register callbacks for %q: %w", dep.name, err)
 		}
 	}
 	return nil
 }
 
-// applyThunderWait holds a web-app's deploy verdict at pending until each
+// applyIDPAppWait holds a web-app's deploy verdict at pending until each
 // consumer-URL dependency it declares carries THIS component's callback on the
-// ThunderApplication CR (and that generation is ready). OpenChoreo Ready on the
+// IDPApplication CR (and that generation is ready). OpenChoreo Ready on the
 // web-app binding is not enough: the placeholder
 // https://pending.invalid/callback is not deployed.
 //
@@ -314,7 +314,7 @@ func (s *DeploymentService) registerConsumerCallbacks(ctx context.Context, orgID
 // when it expires — so without a reason here the fix issue that expiry mints
 // names a component and no cause at all, and the agent that picks it up audits
 // a container that was never broken.
-func (s *DeploymentService) applyThunderWait(ctx context.Context, orgID, projectID, componentName string, pass *thunderPass, summary *openchoreo.ReleaseBindingSummary, st *delivery.ComponentDeploy) error {
+func (s *DeploymentService) applyIDPAppWait(ctx context.Context, orgID, projectID, componentName string, pass *idpAppPass, summary *openchoreo.ReleaseBindingSummary, st *delivery.ComponentDeploy) error {
 	if pass == nil {
 		return nil
 	}
@@ -339,14 +339,14 @@ func (s *DeploymentService) applyThunderWait(ctx context.Context, orgID, project
 			}
 			continue
 		}
-		cr, gerr := s.thunder.FindByResource(ctx, ocname.ExternalResourceName(projectID, dep.name), pass.environment)
+		cr, gerr := s.idpApps.FindByResource(ctx, ocname.ExternalResourceName(projectID, dep.name), pass.environment)
 		if gerr != nil {
-			if errors.Is(gerr, ErrThunderApplicationAPIMissing) {
+			if errors.Is(gerr, ErrIDPApplicationAPIMissing) {
 				continue
 			}
-			return fmt.Errorf("deployment: thunder wait: find ThunderApplication %q: %w", dep.name, gerr)
+			return fmt.Errorf("deployment: sign-in wait: find IDPApplication %q: %w", dep.name, gerr)
 		}
-		if !thunderCRSatisfies(cr, callback) && hold == "" {
+		if !idpAppCRSatisfies(cr, callback) && hold == "" {
 			hold = "waiting: dependency " + strconv.Quote(dep.name) +
 				" has not registered this component's sign-in callback " + callback + " yet"
 		}
@@ -366,7 +366,7 @@ func (s *DeploymentService) applyThunderWait(ctx context.Context, orgID, project
 	return nil
 }
 
-func thunderCRSatisfies(cr *ThunderApplicationView, callback string) bool {
+func idpAppCRSatisfies(cr *IDPApplicationView, callback string) bool {
 	if cr == nil {
 		return false
 	}

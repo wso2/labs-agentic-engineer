@@ -58,7 +58,7 @@ type Client interface {
 	//
 	// The build-time roles ensure makes a project's declared Roles and Test
 	// users real through these. Everything lands in the DEFAULT OU, the same
-	// one the thunder-app operator registers each generated app's OAuth
+	// one the idp-app operator registers each generated app's OAuth
 	// client under — a user in another OU is not a user of the app.
 	// directory.go carries the Thunder constraints each method works around.
 
