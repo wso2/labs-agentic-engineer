@@ -316,11 +316,12 @@ connection, caller identity (the retired implicit mechanism this replaces —
 see below).
 
 **Platform IdP**:
-The single Thunder instance every generated app's end-user sign-in and every
-gateway JWT verification trusts — one issuer, one JWKS, one keymanager-gateway
-trust chain, never one per project or per org.
-_Avoid_: tenant IdP, dedicated IdP (a future bring-your-own-instance reference
-is out of scope today).
+The IdP people sign in to when they use AE itself, and the issuer of the
+platform's own service-to-service tokens. One per install: a ThunderID that AE
+installs, or an IdP its admin runs, such as an Asgardeo organization. A
+generated app's users never sign in to it; they sign in to the IdP of the
+app's environment (see **IdP application**).
+_Avoid_: tenant IdP, dedicated IdP; using it for a generated app's sign-in.
 
 **Caller identity** — _retired_:
 Formerly an implicit per-component flag describing who calls a service's API.
