@@ -26,7 +26,7 @@ import (
 )
 
 // Binding-record label/key names. These MUST match
-// tools/thunder-app-operator's own binding.go (labelBindingKind/Org/Env,
+// tools/idp-app-operator's own binding.go (labelBindingKind/Org/Env,
 // keyIssuer/keyAdminURL/keySystemResource/keySecretName/keySecretNamespace,
 // keyClientID/keyClientSecret) and setup-environment-thunder.sh's own
 // naming — the binding record is a contract read by three independent
@@ -40,7 +40,7 @@ const (
 	// binding by this label value, and it is released on its own line, so a
 	// new value would leave the published operator finding none. It changes
 	// with the operator's own names.
-	bindingKind = "thunder-binding"
+	bindingKind = "idp-binding"
 
 	keyIssuer          = "issuer"
 	keyAdminURL        = "adminURL"
@@ -58,7 +58,7 @@ const (
 
 // BindingName is the Secret/ConfigMap name writeBindingRecord uses for a given
 // (org, env) pair — exported so other consumers of the binding record (e.g.
-// the thunder-app-operator addon's WaitForSecrets precondition) name the same
+// the idp-app-operator addon's WaitForSecrets precondition) name the same
 // Secret without duplicating the format string.
 func BindingName(org, env string) string { return fmt.Sprintf("idp-binding-%s-%s", org, env) }
 
@@ -85,7 +85,7 @@ func bindingConfigMapData(name string, inst *ThunderInstance) map[string]string 
 }
 
 // bindingSecretData is the credential half of the binding record, mirrored
-// into thunder-app-operator-system. Same "pure builder, unit-testable
+// into idp-app-operator-system. Same "pure builder, unit-testable
 // without an apply call" rationale as bindingConfigMapData.
 func bindingSecretData(inst *ThunderInstance) map[string][]byte {
 	return map[string][]byte{
@@ -97,7 +97,7 @@ func bindingSecretData(inst *ThunderInstance) map[string][]byte {
 // writeBindingRecord writes the 4 projections of the binding record described
 // in deployments/design/two-tier-thunder.md: a ConfigMap in T2's own
 // namespace (the non-secret half, read by consumers that already know which
-// T2 they're looking at), a Secret mirrored into thunder-app-operator-system
+// T2 they're looking at), a Secret mirrored into idp-app-operator-system
 // (the only namespace that operator's Secret informer/RBAC can see), an
 // OpenChoreo secret holding the credential, and annotations on the
 // Environment.
@@ -111,7 +111,7 @@ func writeBindingRecord(ctx context.Context, c clients, cfg Config, inst *Thunde
 		return fmt.Errorf("apply binding ConfigMap %s/%s: %w", inst.Namespace, name, err)
 	}
 
-	// thunder-app-operator is an optional addon, installed (if at all) AFTER
+	// idp-app-operator is an optional addon, installed (if at all) AFTER
 	// this step in runAEPInit — so its namespace commonly does not exist yet
 	// on a fresh install. Create it ourselves rather than fail: a plain
 	// namespace with a Secret sitting in it is harmless whether or not the

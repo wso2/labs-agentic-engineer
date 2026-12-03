@@ -98,7 +98,7 @@ func installThunder(ctx context.Context, c clients, cfg Config) (*ThunderInstanc
 	// moved since the last install cannot be applied to the deployed chart —
 	// its publicUrl, jwt.issuer and httproute hostname stay as installed,
 	// while the binding record written a few lines later would carry the new
-	// one. thunder-app-operator republishes that record as every generated
+	// one. idp-app-operator republishes that record as every generated
 	// app's OIDC issuer, so the apps would be told to trust an issuer this
 	// Thunder never stamps, and every end-user sign-in would fail with
 	// nothing in the install output to say why. Refuse instead, and say what

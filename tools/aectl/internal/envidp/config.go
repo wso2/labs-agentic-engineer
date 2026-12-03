@@ -17,7 +17,7 @@
 // Package envidp installs an environment's own identity provider (the
 // "second tier" or "T2" Thunder — see deployments/design/two-tier-thunder.md)
 // and its API Platform gateway, and writes the binding record that lets
-// thunder-app-operator and aep-api find it.
+// idp-app-operator and aep-api find it.
 //
 // aectl only ever provisions into one (org, environment) pair — the same
 // Environment cmd.ocPipelineSourceEnvironment() addresses, in the namespace
@@ -67,10 +67,10 @@ const (
 	gatewayChart        = "oci://ghcr.io/wso2/wso2-amp-api-platform-gateway-extension"
 	gatewayChartVersion = "1.0.0-rc2"
 
-	// operatorNamespace is thunder-app-operator's own namespace — where its
+	// operatorNamespace is idp-app-operator's own namespace — where its
 	// Secret informer and RBAC are restricted to (see its own binding.go),
 	// so the binding Secret must be mirrored there by name.
-	operatorNamespace = "thunder-app-operator-system"
+	operatorNamespace = "idp-app-operator-system"
 
 	// The domains an install gets when it configures nothing: the k3d
 	// convention deployments/scripts/setup-env-for-aectl.sh builds. Both are
@@ -129,7 +129,7 @@ type Config struct {
 	// the hostname is "<Env>-idp.<IDPBaseDomain>". Empty takes
 	// defaultIDPBaseDomain.
 	//
-	// It is browser-facing, and not only to operators. thunder-app-operator
+	// It is browser-facing, and not only to operators. idp-app-operator
 	// republishes the PublicURL built from it as every generated app's OIDC
 	// issuer (binding.go's record → its own binding.go → the app's `issuer`
 	// and `jwks_url` outputs), so an end user signing in to an app AEP
@@ -281,7 +281,7 @@ func validReleaseName(name string) error {
 }
 
 // adminURL is T2's in-cluster Service address — what this package and
-// thunder-app-operator reach it at from inside the cluster.
+// idp-app-operator reach it at from inside the cluster.
 func adminURL(release, namespace string) string {
 	return fmt.Sprintf("http://%s-service.%s.svc.cluster.local:%d", release, namespace, thunderAdminPort)
 }

@@ -23,7 +23,7 @@ import "strings"
 // (comments stripped, same pattern tools/aectl/internal/addons uses for its
 // embedded ClusterResourceTypes). AEP's system client on this environment's
 // Thunder (T2): scope=system only, used by this package itself (to write the
-// role below) and by thunder-app-operator to publish per-component OAuth
+// role below) and by idp-app-operator to publish per-component OAuth
 // apps into this instance. ${AEP_SYSTEM_CLIENT_SECRET}/${ORG_NAME}/${ENV_NAME}
 // are substituted by renderBootstrapDocuments.
 const aepSystemClientDoc = `

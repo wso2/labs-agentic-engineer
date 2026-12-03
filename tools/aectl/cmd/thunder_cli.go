@@ -185,8 +185,8 @@ const (
 )
 
 // doThunderSetup registers all AEP OAuth clients in Thunder. It port-forwards
-// to Thunder directly rather than waiting for the thunder-app-operator to
-// reconcile ThunderApplication CRs. Thunder's CORS configuration is handled by
+// to Thunder directly rather than waiting for the idp-app-operator to
+// reconcile IDPApplication CRs. Thunder's CORS configuration is handled by
 // the aep-platform chart's own TrafficPolicy (templates/thunder/cors-policy.yaml),
 // not by this function. skipClients (clientID -> reason) are left untouched with
 // a warning; install passes nil.
