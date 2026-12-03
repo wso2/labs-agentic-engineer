@@ -42,26 +42,15 @@ func TestKey(t *testing.T) {
 	}
 }
 
-func TestStoreKey(t *testing.T) {
-	for _, c := range []struct{ prefix, path, want string }{
-		{"aep", "aep/postgres-password", "aep/postgres-password"},
-		{"org/ae/", "aep/idp-clients/org-studio", "org/ae/idp-clients/org-studio"},
-	} {
-		if got := StoreKey(c.prefix, c.path); got != c.want {
-			t.Errorf("StoreKey(%q, %q) = %q, want %q", c.prefix, c.path, got, c.want)
+func TestValidateStoreKey(t *testing.T) {
+	for _, ok := range []string{DefaultStoreKey, "aep", "org/ae/platform"} {
+		if err := ValidateStoreKey(ok); err != nil {
+			t.Errorf("ValidateStoreKey(%q): %v", ok, err)
 		}
 	}
-}
-
-func TestValidateKeyPrefix(t *testing.T) {
-	for _, ok := range []string{"aep", "org/ae", "org/ae/"} {
-		if err := ValidateKeyPrefix(ok); err != nil {
-			t.Errorf("ValidateKeyPrefix(%q): %v", ok, err)
-		}
-	}
-	for _, bad := range []string{"", "Aep", "a_b", "a.b", "/aep", "a//b"} {
-		if err := ValidateKeyPrefix(bad); err == nil {
-			t.Errorf("ValidateKeyPrefix(%q) accepted", bad)
+	for _, bad := range []string{"", "Aep", "a_b", "a.b", "/aep", "aep/", "a//b"} {
+		if err := ValidateStoreKey(bad); err == nil {
+			t.Errorf("ValidateStoreKey(%q) accepted", bad)
 		}
 	}
 }
@@ -113,6 +102,41 @@ func TestStore_PutOverwritesAndKeepsOtherKeys(t *testing.T) {
 	}
 	if v, _ := s.Get(ctx, "aep/postgres-password"); v != "pg" {
 		t.Errorf("postgres-password = %q, want pg", v)
+	}
+}
+
+// A Secret is pushed only once sealed: a write never seals it, and a write
+// after the seal keeps it.
+func TestStore_SealIsOnlySetBySeal(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewClientset()
+	s := New(client, DefaultNamespace)
+	sealed := func() bool {
+		t.Helper()
+		sec, err := client.CoreV1().Secrets(DefaultNamespace).Get(ctx, SecretName, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sec.Labels[SealLabel] == SealValue
+	}
+
+	if err := s.Seal(ctx); err == nil {
+		t.Fatal("Seal of an absent Secret succeeded")
+	}
+	if err := s.Put(ctx, "aep/postgres-password", "pg"); err != nil {
+		t.Fatal(err)
+	}
+	if sealed() {
+		t.Fatal("a write sealed the Secret")
+	}
+	if err := s.Seal(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(ctx, "aep/jev-api-key", "k"); err != nil {
+		t.Fatal(err)
+	}
+	if !sealed() {
+		t.Error("a write after the seal dropped it")
 	}
 }
 

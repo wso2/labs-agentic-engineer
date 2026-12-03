@@ -300,9 +300,10 @@ func TestForceSync_AnEarlierReconcileIsNotASyncOfTheNudge(t *testing.T) {
 // after the nudge is in sync, one that does not is reported by its Secret.
 func TestSyncExternalSecretsNow(t *testing.T) {
 	es := &fakeES{items: []unstructured.Unstructured{
-		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", "aep/postgres-password", "value"}),
-		esObject("wso2-aep", "aep-idp-client-secrets", "", [3]string{"AEP_API_CLIENT_SECRET", "aep/idp-clients/aep-api-client", "value"}),
-		esObject("wso2-aep", "aep-jev", "", [3]string{"K", "aep/jev-api-key", "value"}),
+		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", platformsecrets.DefaultStoreKey, "postgres-password"}),
+		esObject("wso2-aep", "aep-idp-client-secrets", "", [3]string{"AEP_API_CLIENT_SECRET", platformsecrets.DefaultStoreKey, "idp-clients.aep-api-client"}),
+		esObject("wso2-aep", "aep-jev", "", [3]string{"K", platformsecrets.DefaultStoreKey, "jev-api-key"}),
+		esObject("wso2-aep", "other-entry", "", [3]string{"K", "other-entry", "postgres-password"}),
 	}}
 	for i := range es.items {
 		markSynced(&es.items[i])
@@ -321,8 +322,8 @@ func TestSyncExternalSecretsNow(t *testing.T) {
 		t.Fatalf("unsynced = %v", unsynced)
 	}
 	for _, n := range es.patched {
-		if n == "aep-jev" {
-			t.Error("an ExternalSecret reading no platform path was nudged")
+		if n == "aep-jev" || n == "other-entry" {
+			t.Errorf("%s, which reads no platform path, was nudged", n)
 		}
 	}
 	skip := clientsReadingUnsynced(unsynced)
@@ -343,7 +344,7 @@ func pushSecretObject(ns string) unstructured.Unstructured {
 func TestSyncPlatformSecretsNow_PushesThenPulls(t *testing.T) {
 	es := &fakeES{items: []unstructured.Unstructured{
 		pushSecretObject("aep-kv"),
-		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", "aep/postgres-password", "value"}),
+		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", platformsecrets.DefaultStoreKey, "postgres-password"}),
 	}}
 	for i := range es.items {
 		markSynced(&es.items[i])
@@ -367,7 +368,7 @@ func TestSyncPlatformSecretsNow_PushesThenPulls(t *testing.T) {
 func TestSyncPlatformSecretsNow_FailedPushPullsNothing(t *testing.T) {
 	es := &fakeES{items: []unstructured.Unstructured{
 		pushSecretObject("aep-kv"),
-		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", "aep/postgres-password", "value"}),
+		esObject("wso2-aep", "postgres-secrets", "", [3]string{"POSTGRES_PASSWORD", platformsecrets.DefaultStoreKey, "postgres-password"}),
 	}}
 	for i := range es.items {
 		markSynced(&es.items[i])
@@ -396,9 +397,10 @@ func TestSyncPlatformSecretsNow_FailedPushWithNoTargets(t *testing.T) {
 	}
 }
 
-// An update requires every key the chart pushes: a missing generated or input
-// key names the install that writes it, a missing imported one its import.
-func TestRequirePushedSecrets(t *testing.T) {
+// An update requires every key the platform reads: a missing generated or
+// input key names the install that writes it, a missing imported one its
+// import.
+func TestRequirePlatformSecrets(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("ae_studio.jev.enabled", true)
 	all := map[string]string{}
@@ -406,14 +408,14 @@ func TestRequirePushedSecrets(t *testing.T) {
 		all[path] = "v"
 	}
 	st := sourceSeedStore(context.Background(), newSourceStore(t, all))
-	if err := requirePushedSecrets(st); err != nil {
+	if err := requirePlatformSecrets(st); err != nil {
 		t.Fatalf("all present: %v", err)
 	}
 
 	without := maps.Clone(all)
 	delete(without, "aep/postgres-password")
 	delete(without, jevKeyPath)
-	err := requirePushedSecrets(sourceSeedStore(context.Background(), newSourceStore(t, without)))
+	err := requirePlatformSecrets(sourceSeedStore(context.Background(), newSourceStore(t, without)))
 	if err == nil {
 		t.Fatal("missing keys were not reported")
 	}

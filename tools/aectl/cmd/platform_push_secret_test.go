@@ -18,11 +18,9 @@ package cmd
 
 import (
 	"fmt"
-	"maps"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -33,34 +31,29 @@ import (
 	"github.com/wso2/aep/aectl/internal/platformsecrets"
 )
 
-// storeKeyRule is what every store key meets, as OpenChoreo's own keys do:
-// lowercase letters, digits and "-", with "/" between segments.
-var storeKeyRule = regexp.MustCompile(`^[a-z0-9-]+(/[a-z0-9-]+)*$`)
-
 const testChartStore = "plane-store"
 
-// For every config and key prefix, the chart and aectl agree on the
-// platform's secrets: the PushSecret pushes exactly the paths aectl writes,
-// each from aectl's source key to aectl's store key; every store key meets
-// storeKeyRule and is pushed once; every ExternalSecret, the chart's and the
-// SRE ones aectl applies, reads a key the PushSecret pushes; and every store
-// reference is the store aectl passes.
+// For every config and store key, the chart and aectl agree on the
+// platform's secrets: the PushSecret pushes the whole source Secret as one
+// entry at aectl's store key; every ExternalSecret, the chart's and the SRE
+// ones aectl applies, reads a property of that entry that aectl writes; and
+// every store reference is the store aectl passes.
 func TestPlatformSecrets_ChartAndAectlAgree(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm not in PATH: the render of the chart is not checked")
 	}
 	chart := filepath.Join("..", "..", "..", "deployments", "helm-charts", "platform")
-	for _, prefix := range []string{"aep", "org/ae", "2024"} {
+	for _, storeKey := range []string{platformsecrets.DefaultStoreKey, "org/ae", "2024"} {
 		for _, clients := range []string{"thunder", "asgardeo", "imported"} {
 			for _, relay := range []bool{false, true} {
 				for _, jev := range []bool{false, true} {
-					name := fmt.Sprintf("prefix=%s %s relay=%t jev=%t", prefix, clients, relay, jev)
+					name := fmt.Sprintf("storeKey=%s %s relay=%t jev=%t", storeKey, clients, relay, jev)
 					t.Run(name, func(t *testing.T) {
 						t.Cleanup(viper.Reset)
 						viper.Set("platform.idp.clients", clients)
 						viper.Set("ae_studio.webhook_relay.enabled", relay)
 						viper.Set("ae_studio.jev.enabled", jev)
-						viper.Set("platform_secrets.key_prefix", prefix)
+						viper.Set("platform_secrets.store_key", storeKey)
 						values, err := platformSecretsOverrides(testChartStore)
 						if err != nil {
 							t.Fatal(err)
@@ -86,15 +79,17 @@ func TestPlatformSecrets_ChartAndAectlAgree(t *testing.T) {
 
 func checkPlatformSecrets(t *testing.T, objs []unstructured.Unstructured, thunder bool) {
 	t.Helper()
-	wantPushed := map[string]string{} // store key -> path
+	storeKey := platformSecretsStoreKey()
+	written := map[string]bool{} // source key = property
 	for _, p := range platformSecretPaths() {
-		wantPushed[platformStoreKey(p)] = p
+		written[platformsecrets.Key(p)] = true
 	}
-	pushed := map[string]bool{}
-	var reads []string
+	var reads []externalSecretRef
+	pushes := 0
 	for _, o := range objs {
 		switch o.GetKind() {
 		case "PushSecret":
+			pushes++
 			refs, _, _ := unstructured.NestedSlice(o.Object, "spec", "secretStoreRefs")
 			for _, r := range refs {
 				if name := r.(map[string]any)["name"]; name != testChartStore {
@@ -102,67 +97,84 @@ func checkPlatformSecrets(t *testing.T, objs []unstructured.Unstructured, thunde
 				}
 			}
 			data, _, _ := unstructured.NestedSlice(o.Object, "spec", "data")
-			for _, d := range data {
-				sourceKey, _, _ := unstructured.NestedString(d.(map[string]any), "match", "secretKey")
-				storeKey, _, _ := unstructured.NestedString(d.(map[string]any), "match", "remoteRef", "remoteKey")
-				if pushed[storeKey] {
-					t.Errorf("%s is pushed twice", storeKey)
-				}
-				pushed[storeKey] = true
-				path, ok := wantPushed[storeKey]
-				if !ok {
-					t.Errorf("the chart pushes %s, which aectl does not write", storeKey)
-					continue
-				}
-				if sourceKey != platformsecrets.Key(path) {
-					t.Errorf("%s is pushed from key %s, aectl writes it under %s", storeKey, sourceKey, platformsecrets.Key(path))
-				}
+			if len(data) != 1 {
+				t.Fatalf("PushSecret has %d entries, want the one entry of the whole Secret", len(data))
+			}
+			match, _, _ := unstructured.NestedMap(data[0].(map[string]any), "match")
+			want := map[string]any{"remoteRef": map[string]any{"remoteKey": storeKey}}
+			if !reflect.DeepEqual(match, want) {
+				t.Errorf("PushSecret entry = %v, want %v", match, want)
+			}
+			selector, _, _ := unstructured.NestedMap(o.Object, "spec", "selector")
+			wantSelector := map[string]any{"secret": map[string]any{"selector": map[string]any{
+				"matchLabels": map[string]any{platformsecrets.SealLabel: platformsecrets.SealValue},
+			}}}
+			if !reflect.DeepEqual(selector, wantSelector) {
+				t.Errorf("PushSecret selector = %v, want only the sealed Secret %v", selector, wantSelector)
 			}
 		case "ExternalSecret":
 			if store, _, _ := unstructured.NestedString(o.Object, "spec", "secretStoreRef", "name"); store != testChartStore {
 				t.Errorf("ExternalSecret %s reads store %s, want %s", o.GetName(), store, testChartStore)
 			}
-			for _, r := range externalSecretRefs([]unstructured.Unstructured{o}) {
-				reads = append(reads, r.storeKey)
-			}
+			reads = append(reads, strictExternalSecretRefs(t, o)...)
 		}
 	}
-	for k := range wantPushed {
-		if !pushed[k] {
-			t.Errorf("aectl writes %s, which the chart does not push", wantPushed[k])
-		}
+	if pushes != 1 {
+		t.Errorf("the chart renders %d PushSecrets, want 1", pushes)
 	}
+	// The SRE ExternalSecrets read the OpenSearch credentials on every config,
+	// and the clients only aectl registers on a ThunderID.
+	sre := sreRefs(t)
 	if thunder {
-		reads = append(reads, sreStoreKeys(t)...)
+		reads = append(reads, sre...)
 	}
-	for _, k := range append(slices.Collect(maps.Keys(pushed)), reads...) {
-		if !storeKeyRule.MatchString(k) {
-			t.Errorf("store key %q breaks the rule %s", k, storeKeyRule)
+	read := map[string]bool{}
+	for _, r := range append(reads, sre...) {
+		read[r.property] = true
+	}
+	for _, r := range reads {
+		if r.storeKey != storeKey {
+			t.Errorf("ExternalSecret %s reads entry %s, want %s", r.externalSecret, r.storeKey, storeKey)
+		}
+		if !written[r.property] {
+			t.Errorf("ExternalSecret %s reads %s, which aectl does not write", r.externalSecret, r.property)
 		}
 	}
-	for _, k := range reads {
-		if !pushed[k] {
-			t.Errorf("an ExternalSecret reads %s, which the PushSecret does not push", k)
+	for key := range written {
+		if !read[key] {
+			t.Errorf("aectl writes %s, which no ExternalSecret reads", key)
 		}
 	}
 }
 
-// sreStoreKeys are the store keys of the SRE ExternalSecrets aectl applies,
-// under this config's prefix.
-func sreStoreKeys(t *testing.T) []string {
+// strictExternalSecretRefs is externalSecretRefs of o, failing on a data
+// entry it would skip for a missing secretKey, key or property.
+func strictExternalSecretRefs(t *testing.T, o unstructured.Unstructured) []externalSecretRef {
 	t.Helper()
-	p := sreParams{ObsNamespace: "obs", PlatformSecretStore: testChartStore, KeyPrefix: platformSecretsKeyPrefix(), ForceSync: "1"}
-	var keys []string
+	refs := externalSecretRefs([]unstructured.Unstructured{o})
+	data, _, _ := unstructured.NestedSlice(o.Object, "spec", "data")
+	if len(refs) != len(data) {
+		t.Errorf("ExternalSecret %s: %d of %d data entries lack a secretKey, key or property", o.GetName(), len(data)-len(refs), len(data))
+	}
+	return refs
+}
+
+// sreRefs are the refs of the SRE ExternalSecrets aectl applies, under this
+// config's store key.
+func sreRefs(t *testing.T) []externalSecretRef {
+	t.Helper()
+	p := sreParams{ObsNamespace: "obs", PlatformSecretStore: testChartStore, StoreKey: platformSecretsStoreKey(), ForceSync: "1"}
+	var refs []externalSecretRef
 	for _, tmpl := range []string{sreAgentSecretsTmpl, sreObserverClientSecretTmpl, srePlaneSecretsTmpl} {
 		out, err := renderTemplate("sre", tmpl, p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, r := range externalSecretRefs(decodeManifests(t, out)) {
-			keys = append(keys, r.storeKey)
+		for _, o := range decodeManifests(t, out) {
+			refs = append(refs, strictExternalSecretRefs(t, o)...)
 		}
 	}
-	return keys
+	return refs
 }
 
 func decodeManifests(t *testing.T, out string) []unstructured.Unstructured {

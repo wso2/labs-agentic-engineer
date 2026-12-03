@@ -227,7 +227,7 @@ issuer/JWKS/token URLs, console origins, egress). An install made before AE
 Studio existed therefore picks them up on its next `make dev-update` or
 `aectl platform update`; no existing secret is regenerated (the one secret it
 may write, create-only, is the relay seed below). Before the upgrade it checks
-that every key the chart pushes is in `aep-platform-secrets`, and stops with
+that every key the chart reads is in `aep-platform-secrets`, and stops with
 the command that writes each missing one. `aectl platform
 install` on an existing install gets them too: it keeps every generated
 secret and writes again only its inputs, `aep/opensearch-username` and the
@@ -305,15 +305,18 @@ syncs the ExternalSecrets that read them, and registers the Thunder clients
 A client whose Secret is still unavailable is skipped with a warning; the
 others register.
 
-Registering `openchoreo-observer-resource-reader-client` (install and
-sync-clients alike) also writes to the observability plane, which OpenChoreo
-owns: when its `observer-secret` ExternalSecret in
-`openchoreo-observability-plane` does not already read
-`aep/idp-clients/oc-observer-reader`, aectl rewrites it to do so, waits for
-ESO to sync it and restarts `deploy/observer`, so expect a short observer
-outage on that run. A plane already pointed there, or no plane, is left alone.
-This holds for `platform.idp.clients: thunder`. On an Asgardeo dev cluster
-aectl does not create that client and does not touch `observer-secret`: the
+Registering `openchoreo-observer-resource-reader-client` or
+`openchoreo-rca-agent` (install and sync-clients alike) also writes to the
+observability plane, which OpenChoreo owns: when its `observer-secret` or
+`rca-agent-secret` ExternalSecret in `openchoreo-observability-plane` does not
+already read the client's key (`idp-clients.oc-observer-reader` or
+`idp-clients.openchoreo-rca-agent`) of the platform's store entry, aectl
+rewrites it to do so, waits for ESO to sync it and restarts the Deployment
+that reads it (`deploy/observer`, or the SRE agent's), so expect a short
+outage on that run. A plane already pointed there, or one without the
+ExternalSecret, is left alone. This holds for `platform.idp.clients: thunder`.
+On an Asgardeo dev cluster aectl does not create those clients and does not
+touch `observer-secret`: the
 dev-env makes that Secret from the secret file of the client that
 `ae-asgardeo-apps.sh --with-openchoreo-observer` created.
 
@@ -824,7 +827,9 @@ The sources:
 
 - the platform's own secrets: the Secret `aep-platform-secrets` in `aep-kv`
   (`platform_secrets.namespace`), pushed by the chart's PushSecret of the same
-  name to the store OpenChoreo's plane names (`oc.secret_target_plane`);
+  name to the store OpenChoreo's plane names (`oc.secret_target_plane`), as
+  one entry (`platform_secrets.store_key`, default `aep-platform-secrets`;
+  on Azure Key Vault, a name without `/`);
 - the org secrets and each environment's Thunder binding credential
   (`thunder-binding-<org>-<env>`): OpenChoreo's Secrets in
   `openchoreo-kv-<ns>`, pushed by OpenChoreo's PushSecrets.
@@ -879,14 +884,16 @@ Never put a value on a command line (no `echo`, no literal value).
    rm "$f"
    ```
 
-   Until every key the chart pushes is back, each import writes its key and
+   Until every key the chart reads is back, each import writes its key and
    does not push, and it lists the keys still missing. That is expected: the
-   install in step 3 writes the generated keys still missing, and the push
-   then completes.
+   recreated Secret is unsealed, and the PushSecret pushes only a sealed one
+   (label `aep.wso2.com/platform-secrets: complete`), so the store entry keeps
+   every old value meanwhile. The install in step 3 writes the generated keys
+   still missing and seals the Secret, and the push then completes.
 
    Each key's source:
 
-   | Store path | Secret (namespace `wso2-aep`) | Key |
+   | Path | Secret (namespace `wso2-aep`) | Key |
    |---|---|---|
    | `aep/thunder-admin/client-id`, `.../client-secret` | `aep-thunder-admin-creds` | `client-id`, `client-secret` |
    | `aep/postgres-password` | `postgres-secrets` | `POSTGRES_PASSWORD` |

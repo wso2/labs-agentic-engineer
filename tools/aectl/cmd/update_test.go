@@ -125,9 +125,9 @@ func TestSreInstallPreflight(t *testing.T) {
 		t.Fatalf("pinned chart + valid config: %v", err)
 	}
 
-	viper.Set("platform_secrets.key_prefix", "Bad_Prefix")
-	if err := sreInstallPreflight(); err == nil || !strings.Contains(err.Error(), "platform_secrets.key_prefix") {
-		t.Fatalf("invalid key prefix: want prefix error, got %v", err)
+	viper.Set("platform_secrets.store_key", "Bad_Key")
+	if err := sreInstallPreflight(); err == nil || !strings.Contains(err.Error(), "platform_secrets.store_key") {
+		t.Fatalf("invalid store key: want store key error, got %v", err)
 	}
 
 	viper.Reset()

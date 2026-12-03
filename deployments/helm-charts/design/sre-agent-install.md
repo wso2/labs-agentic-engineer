@@ -80,8 +80,8 @@ absent, then installs/upgrades (idempotent). It then:
    `opensearch-admin-credentials` and `observer-secret`, on the
    `ClusterSecretStore` the platform's secrets are pushed to
    (`--platform-secret-store`, default: the one the OpenChoreo plane
-   `oc.secret_target_plane` names). All read the platform's store keys
-   (`<platform_secrets.key_prefix>/...`) — **no plaintext secret is handled
+   `oc.secret_target_plane` names). All read properties of the platform's
+   store entry (`platform_secrets.store_key`) — **no plaintext secret is handled
    by the command**. Every `ExternalSecret` aectl renders carries a
    per-run `force-sync` annotation, so a re-run's apply always changes the
    spec and ESO syncs immediately rather than waiting out its

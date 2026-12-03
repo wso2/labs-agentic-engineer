@@ -565,7 +565,7 @@ func TestHelmUpgradeArgs_PinnedValueSet(t *testing.T) {
 	for set, configKey := range map[string]string{
 		"platformSecrets.namespace=custom-kv":                            "platform_secrets.namespace",
 		"aeStudio.jev.enabled=false,platformSecrets.namespace=custom-kv": "platform_secrets.namespace",
-		"platformSecrets.keyPrefix=other":                                "platform_secrets.key_prefix",
+		"platformSecrets.storeKey=other":                                 "platform_secrets.store_key",
 		"platformSecrets.secretStore=other":                              "oc.secret_target_plane",
 		"aeStudio.webhookRelay.enabled=true":                             "ae_studio.webhook_relay.enabled",
 		"aeStudio.jev.enabled=true":                                      "ae_studio.jev.enabled",
@@ -579,7 +579,7 @@ func TestHelmUpgradeArgs_PinnedValueSet(t *testing.T) {
 	}
 	cfg := updateConfigFromFlags()
 	cfg.SecretStore = "plane-store"
-	cfg.HelmSets = []string{"platformSecrets.namespace=" + platformSecretsNamespace() + ",platformSecrets.keyPrefix=" + platformSecretsKeyPrefix() +
+	cfg.HelmSets = []string{"platformSecrets.namespace=" + platformSecretsNamespace() + ",platformSecrets.storeKey=" + platformSecretsStoreKey() +
 		",platformSecrets.secretStore=plane-store,aeStudio.webhookRelay.enabled=false,aeStudio.jev.enabled=false"}
 	if _, err := helmUpgradeArgs(cfg); err != nil {
 		t.Fatalf("matching values refused: %v", err)
@@ -601,11 +601,11 @@ func TestCheckInstalledPlatformSecretsNamespace(t *testing.T) {
 	}
 }
 
-// An invalid key prefix stops the upgrade before Helm.
-func TestHelmUpgradeArgs_InvalidKeyPrefix(t *testing.T) {
+// An invalid store key stops the upgrade before Helm.
+func TestHelmUpgradeArgs_InvalidStoreKey(t *testing.T) {
 	setValidUpdateConfig(t)
-	viper.Set("platform_secrets.key_prefix", "Bad_Prefix")
-	if _, err := helmUpgradeArgs(updateConfigFromFlags()); err == nil || !strings.Contains(err.Error(), "platform_secrets.key_prefix") {
+	viper.Set("platform_secrets.store_key", "Bad_Key")
+	if _, err := helmUpgradeArgs(updateConfigFromFlags()); err == nil || !strings.Contains(err.Error(), "platform_secrets.store_key") {
 		t.Fatalf("err = %v", err)
 	}
 }

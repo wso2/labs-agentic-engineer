@@ -2078,7 +2078,7 @@ EOF
     else
         # On ThunderID observer-secret starts on OpenChoreo's default, from the
         # vault; aectl owns the observer client wiring there and repoints it
-        # (observer_client_secret.go).
+        # (tools/aectl/cmd/sre_reader_secrets.go).
         kubectl apply -f - <<EOF
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret

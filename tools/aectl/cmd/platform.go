@@ -486,6 +486,9 @@ func runAEPInit(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("write the platform's secrets: %w", err)
 		}
 	}
+	if err := sealPlatformSecrets(ctx, secrets); err != nil {
+		return err
+	}
 
 	fmt.Println()
 	if err := deleteOrphanedResources(ctx); err != nil {

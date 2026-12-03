@@ -150,10 +150,11 @@ ae_studio:
 # so uninstalling the chart keeps the secrets. Absent is aep-kv.
 platform_secrets:
   namespace: "aep-kv"
-  # The root of the platform's keys in that store: a key is
-  # <key_prefix>/<path without aep/>, e.g. aep/postgres-password. Lowercase
-  # letters, digits and -, with / between segments. Absent is aep.
-  key_prefix: "aep"
+  # The one entry in that store that holds the platform's secrets, one
+  # property per key. Lowercase letters, digits and -, with / between
+  # segments; Azure Key Vault needs a name without /. Absent is
+  # aep-platform-secrets.
+  store_key: "aep-platform-secrets"
 
 # The ThunderID aectl administers. Read when aectl registers the platform
 # IdP's clients (platform.idp.clients thunder, below, or unset), where all

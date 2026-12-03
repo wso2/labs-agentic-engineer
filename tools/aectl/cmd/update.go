@@ -237,13 +237,13 @@ func helmUpgradeArgs(cfg platformUpdateConfig) ([]string, error) {
 
 // pinnedHelmValues are the chart values aectl acts on itself (chart key ->
 // aectl config key and value): it writes the source Secret in that
-// namespace, syncs and reads the store keys under that prefix in store (the
-// one oc.secret_target_plane names), and selects the relay seed and the Jev
-// key only when they are on.
+// namespace, syncs and reads that store entry in store (the one
+// oc.secret_target_plane names), and selects the relay seed and the Jev key
+// only when they are on.
 func pinnedHelmValues(store string) map[string][2]string {
 	return map[string][2]string{
 		"platformSecrets.namespace":     {"platform_secrets.namespace", platformSecretsNamespace()},
-		"platformSecrets.keyPrefix":     {"platform_secrets.key_prefix", platformSecretsKeyPrefix()},
+		"platformSecrets.storeKey":      {"platform_secrets.store_key", platformSecretsStoreKey()},
 		"platformSecrets.secretStore":   {"oc.secret_target_plane", store},
 		"aeStudio.webhookRelay.enabled": {"ae_studio.webhook_relay.enabled", strconv.FormatBool(webhookRelayEnabled())},
 		"aeStudio.jev.enabled":          {"ae_studio.jev.enabled", strconv.FormatBool(viper.GetBool("ae_studio.jev.enabled"))},
@@ -338,7 +338,7 @@ func platformUpdate(ctx context.Context, cfg platformUpdateConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := requirePushedSecrets(sourceSeedStore(ctx, s)); err != nil {
+	if err := sealPlatformSecrets(ctx, s); err != nil {
 		return err
 	}
 
