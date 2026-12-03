@@ -83,7 +83,7 @@ func forEachReader(t *testing.T, f func(t *testing.T, r sreReaderSecret, prop st
 
 func repoint(t *testing.T, es *fakeExternalSecrets, r sreReaderSecret, storeKey string) bool {
 	t.Helper()
-	changed, err := pointAtReaderSecret(context.Background(), es, r, defaultObsNamespace, testStore, storeKey, testForceSync)
+	changed, _, err := pointAtReaderSecret(context.Background(), es, r, defaultObsNamespace, testStore, storeKey, testForceSync)
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -137,6 +137,19 @@ func TestPointAtReaderSecret_InstallerKey_PatchedToTheAEPKey(t *testing.T) {
 			if !strings.Contains(got, s) {
 				t.Errorf("applied manifest missing %q\n%s", s, got)
 			}
+		}
+	})
+}
+
+// The repoint reports the version ESO synced before it, which the wait for
+// ESO's sync of the new reference compares against.
+func TestPointAtReaderSecret_ReportsTheSyncedVersionBefore(t *testing.T) {
+	forEachReader(t, func(t *testing.T, r sreReaderSecret, _ string) {
+		obj := readerExternalSecret(r, "default", "installer-client-secret", "value")
+		obj.Object["status"] = map[string]any{"syncedResourceVersion": "1-aaaa"}
+		_, before, err := pointAtReaderSecret(context.Background(), &fakeExternalSecrets{obj: obj}, r, defaultObsNamespace, testStore, testStoreKey, testForceSync)
+		if err != nil || before != "1-aaaa" {
+			t.Fatalf("before = %q, %v; want 1-aaaa", before, err)
 		}
 	})
 }

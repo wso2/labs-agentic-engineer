@@ -20,7 +20,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -99,29 +98,31 @@ func TestFindSREAgentDeploymentMissingNamesRCAEnabled(t *testing.T) {
 	}
 }
 
-func externalSecret(refreshTime, ready string) *unstructured.Unstructured {
+func externalSecret(syncedResourceVersion, ready string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]interface{}{
 		"status": map[string]interface{}{
-			"refreshTime": refreshTime,
-			"conditions":  []interface{}{map[string]interface{}{"type": "Ready", "status": ready}},
+			"syncedResourceVersion": syncedResourceVersion,
+			"conditions":            []interface{}{map[string]interface{}{"type": "Ready", "status": ready}},
 		},
 	}}
 }
 
-func TestExternalSecretSyncedSince(t *testing.T) {
-	since, _ := time.Parse(time.RFC3339, "2026-09-27T11:30:00Z")
+// Only a sync of the applied object counts: its spec or its force-sync
+// annotation changed, so ESO's synced version differs from the one read
+// before the apply.
+func TestExternalSecretSyncedAfter(t *testing.T) {
+	const before = "1-aaaa"
 	cases := []struct {
-		name, refresh, ready string
-		want                 bool
+		name, synced, ready string
+		want                bool
 	}{
-		{"refreshed after", "2026-09-27T11:30:05Z", "True", true},
-		{"refreshed same second", "2026-09-27T11:30:00Z", "True", true},
-		{"stale refresh", "2026-09-27T11:29:59Z", "True", false},
-		{"not ready", "2026-09-27T11:30:05Z", "False", false},
-		{"never refreshed", "", "True", false},
+		{"synced after the apply", "2-bbbb", "True", true},
+		{"status from before the apply", before, "True", false},
+		{"synced but not ready", "2-bbbb", "False", false},
+		{"never synced", "", "True", false},
 	}
 	for _, c := range cases {
-		if got := externalSecretSyncedSince(externalSecret(c.refresh, c.ready), since); got != c.want {
+		if got := externalSecretSyncedAfter(externalSecret(c.synced, c.ready), before); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}

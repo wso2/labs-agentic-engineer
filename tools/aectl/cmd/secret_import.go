@@ -134,6 +134,9 @@ func syncImportedSecret(ctx context.Context, s *platformsecrets.Store, path stri
 		ui.Detail(fmt.Sprintf("Not pushed yet: a push replaces the store entry with the source Secret, so it waits until the Secret holds every key the platform reads. Still missing: %s", strings.Join(missing, ", ")))
 		return nil
 	}
+	if err := s.Seal(ctx); err != nil {
+		return err
+	}
 	unsynced, err := syncPlatformSecretsNow(ctx, a, secretImportNamespace, platformSecretsNamespace(), []string{path}, externalSecretSyncTimeout)
 	if err != nil {
 		return err

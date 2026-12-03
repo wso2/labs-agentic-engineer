@@ -886,8 +886,10 @@ Never put a value on a command line (no `echo`, no literal value).
 
    Until every key the chart reads is back, each import writes its key and
    does not push, and it lists the keys still missing. That is expected: the
-   install in step 3 writes the generated keys still missing, and the push
-   then completes.
+   recreated Secret is unsealed, and the PushSecret pushes only a sealed one
+   (label `aep.wso2.com/platform-secrets: complete`), so the store entry keeps
+   every old value meanwhile. The install in step 3 writes the generated keys
+   still missing and seals the Secret, and the push then completes.
 
    Each key's source:
 

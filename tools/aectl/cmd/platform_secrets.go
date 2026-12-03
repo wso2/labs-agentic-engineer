@@ -145,6 +145,15 @@ func requirePlatformSecrets(st seedStore) error {
 	return errors.Join(errMissing, requireImportedSecrets(st))
 }
 
+// sealPlatformSecrets seals the source Secret for the push once it holds every
+// path the platform reads, and is requirePlatformSecrets' error otherwise.
+func sealPlatformSecrets(ctx context.Context, s *platformsecrets.Store) error {
+	if err := requirePlatformSecrets(sourceSeedStore(ctx, s)); err != nil {
+		return err
+	}
+	return s.Seal(ctx)
+}
+
 // missingPlatformPaths returns the paths the platform reads for the current
 // config that the source Secret lacks. A push replaces the store entry with
 // the Secret, so a push while one is missing drops it from the store.

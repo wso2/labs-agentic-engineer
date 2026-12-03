@@ -105,6 +105,41 @@ func TestStore_PutOverwritesAndKeepsOtherKeys(t *testing.T) {
 	}
 }
 
+// A Secret is pushed only once sealed: a write never seals it, and a write
+// after the seal keeps it.
+func TestStore_SealIsOnlySetBySeal(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewClientset()
+	s := New(client, DefaultNamespace)
+	sealed := func() bool {
+		t.Helper()
+		sec, err := client.CoreV1().Secrets(DefaultNamespace).Get(ctx, SecretName, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sec.Labels[SealLabel] == SealValue
+	}
+
+	if err := s.Seal(ctx); err == nil {
+		t.Fatal("Seal of an absent Secret succeeded")
+	}
+	if err := s.Put(ctx, "aep/postgres-password", "pg"); err != nil {
+		t.Fatal(err)
+	}
+	if sealed() {
+		t.Fatal("a write sealed the Secret")
+	}
+	if err := s.Seal(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(ctx, "aep/jev-api-key", "k"); err != nil {
+		t.Fatal(err)
+	}
+	if !sealed() {
+		t.Error("a write after the seal dropped it")
+	}
+}
+
 func TestStore_RefusesAnEmptyValue(t *testing.T) {
 	s := New(fake.NewClientset(), DefaultNamespace)
 	if err := s.Put(context.Background(), "aep/jev-api-key", ""); err == nil {

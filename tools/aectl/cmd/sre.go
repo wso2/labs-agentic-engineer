@@ -358,13 +358,16 @@ func runSreInstall(cmd *cobra.Command, args []string) error {
 	}
 	wantSecrets := []string{"rca-agent-secret"}
 	if adopt {
-		applied := time.Now()
+		current, err := applier.Get(ctx, "external-secrets.io/v1", "ExternalSecret", sreObsNamespace, "observer-secret")
+		if err != nil {
+			return fmt.Errorf("read ExternalSecret %s/observer-secret: %w", sreObsNamespace, err)
+		}
 		if err := applyTemplate(ctx, applier, "sre-observer-secret", sreObsNamespace, sreObserverClientSecretTmpl, p); err != nil {
 			return fmt.Errorf("apply observer client secret: %w", err)
 		}
 		// The Secret already exists with the plane installer's value, so wait
 		// for ESO to rewrite it rather than for it to appear.
-		if err := waitForExternalSecretRefresh(ctx, applier, sreObsNamespace, "observer-secret", applied, 2*time.Minute); err != nil {
+		if err := waitForExternalSecretRefresh(ctx, applier, sreObsNamespace, "observer-secret", syncedResourceVersion(current), 2*time.Minute); err != nil {
 			return err
 		}
 	} else {
@@ -697,19 +700,27 @@ func waitForSecret(ctx context.Context, client *kubernetes.Clientset, ns, name s
 	}
 }
 
+// syncedResourceVersion is the version of an ExternalSecret ESO last synced:
+// its generation and a hash of its labels and annotations. nil is "".
+func syncedResourceVersion(es *unstructured.Unstructured) string {
+	if es == nil {
+		return ""
+	}
+	v, _, _ := unstructured.NestedString(es.Object, "status", "syncedResourceVersion")
+	return v
+}
+
 // waitForExternalSecretRefresh waits until ESO has synced the ExternalSecret
-// at or after since: for a Secret that already exists, the point at which it
-// holds the ExternalSecret's current source.
-func waitForExternalSecretRefresh(ctx context.Context, applier objectGetter, ns, name string, since time.Time, timeout time.Duration) error {
-	// refreshTime has second precision.
-	since = since.Truncate(time.Second)
+// as applied: before is its syncedResourceVersion read before the apply,
+// which changed its spec or its force-sync annotation.
+func waitForExternalSecretRefresh(ctx context.Context, applier objectGetter, ns, name, before string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
 		es, err := applier.Get(ctx, "external-secrets.io/v1", "ExternalSecret", ns, name)
 		if err != nil {
 			return err
 		}
-		if es != nil && externalSecretSyncedSince(es, since) {
+		if es != nil && externalSecretSyncedAfter(es, before) {
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -719,12 +730,10 @@ func waitForExternalSecretRefresh(ctx context.Context, applier objectGetter, ns,
 	}
 }
 
-// externalSecretSyncedSince reports whether es is Ready with a refresh at or
-// after since.
-func externalSecretSyncedSince(es *unstructured.Unstructured, since time.Time) bool {
-	refreshed, _, _ := unstructured.NestedString(es.Object, "status", "refreshTime")
-	t, err := time.Parse(time.RFC3339, refreshed)
-	if err != nil || t.Before(since) {
+// externalSecretSyncedAfter reports whether es is Ready at a synced version
+// other than before.
+func externalSecretSyncedAfter(es *unstructured.Unstructured, before string) bool {
+	if v := syncedResourceVersion(es); v == "" || v == before {
 		return false
 	}
 	conds, _, _ := unstructured.NestedSlice(es.Object, "status", "conditions")

@@ -105,18 +105,32 @@ func checkPlatformSecrets(t *testing.T, objs []unstructured.Unstructured, thunde
 			if !reflect.DeepEqual(match, want) {
 				t.Errorf("PushSecret entry = %v, want %v", match, want)
 			}
+			selector, _, _ := unstructured.NestedMap(o.Object, "spec", "selector")
+			wantSelector := map[string]any{"secret": map[string]any{"selector": map[string]any{
+				"matchLabels": map[string]any{platformsecrets.SealLabel: platformsecrets.SealValue},
+			}}}
+			if !reflect.DeepEqual(selector, wantSelector) {
+				t.Errorf("PushSecret selector = %v, want only the sealed Secret %v", selector, wantSelector)
+			}
 		case "ExternalSecret":
 			if store, _, _ := unstructured.NestedString(o.Object, "spec", "secretStoreRef", "name"); store != testChartStore {
 				t.Errorf("ExternalSecret %s reads store %s, want %s", o.GetName(), store, testChartStore)
 			}
-			reads = append(reads, externalSecretRefs([]unstructured.Unstructured{o})...)
+			reads = append(reads, strictExternalSecretRefs(t, o)...)
 		}
 	}
 	if pushes != 1 {
 		t.Errorf("the chart renders %d PushSecrets, want 1", pushes)
 	}
+	// The SRE ExternalSecrets read the OpenSearch credentials on every config,
+	// and the clients only aectl registers on a ThunderID.
+	sre := sreRefs(t)
 	if thunder {
-		reads = append(reads, sreRefs(t)...)
+		reads = append(reads, sre...)
+	}
+	read := map[string]bool{}
+	for _, r := range append(reads, sre...) {
+		read[r.property] = true
 	}
 	for _, r := range reads {
 		if r.storeKey != storeKey {
@@ -126,6 +140,23 @@ func checkPlatformSecrets(t *testing.T, objs []unstructured.Unstructured, thunde
 			t.Errorf("ExternalSecret %s reads %s, which aectl does not write", r.externalSecret, r.property)
 		}
 	}
+	for key := range written {
+		if !read[key] {
+			t.Errorf("aectl writes %s, which no ExternalSecret reads", key)
+		}
+	}
+}
+
+// strictExternalSecretRefs is externalSecretRefs of o, failing on a data
+// entry it would skip for a missing secretKey, key or property.
+func strictExternalSecretRefs(t *testing.T, o unstructured.Unstructured) []externalSecretRef {
+	t.Helper()
+	refs := externalSecretRefs([]unstructured.Unstructured{o})
+	data, _, _ := unstructured.NestedSlice(o.Object, "spec", "data")
+	if len(refs) != len(data) {
+		t.Errorf("ExternalSecret %s: %d of %d data entries lack a secretKey, key or property", o.GetName(), len(data)-len(refs), len(data))
+	}
+	return refs
 }
 
 // sreRefs are the refs of the SRE ExternalSecrets aectl applies, under this
@@ -139,7 +170,9 @@ func sreRefs(t *testing.T) []externalSecretRef {
 		if err != nil {
 			t.Fatal(err)
 		}
-		refs = append(refs, externalSecretRefs(decodeManifests(t, out))...)
+		for _, o := range decodeManifests(t, out) {
+			refs = append(refs, strictExternalSecretRefs(t, o)...)
+		}
 	}
 	return refs
 }

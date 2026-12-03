@@ -52,6 +52,14 @@ as its source, and an ESO PushSecret copies it to the vault.**
 5. **Write once is aectl's.** A generated secret is created only when its key
    is absent; an input is overwritten; an imported one is only checked. aectl
    stops before Helm when a key the chart pushes is missing.
+6. **Only a complete Secret is pushed.** A push replaces the whole entry, so a
+   Secret missing a key would drop that property for every reader. The
+   PushSecret selects the Secret by the label
+   `aep.wso2.com/platform-secrets: complete`, not by name. A write never sets
+   the label: aectl seals the Secret once it holds every key the platform
+   reads (`platform install`, `platform update`, and `secret import` when
+   nothing is missing). A Secret recreated by an import stays unsealed, and
+   ESO pushes nothing from it, on its schedule or on a force-sync.
 
 ## Consequences
 

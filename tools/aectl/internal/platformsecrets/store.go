@@ -42,6 +42,10 @@ const (
 	DefaultStoreKey = "aep-platform-secrets"
 	// writeAttempts bounds the retries of a write that lost a race.
 	writeAttempts = 5
+	// SealLabel and SealValue mark a source Secret that holds every key the
+	// platform reads; the chart's PushSecret selects only a sealed one.
+	SealLabel = "aep.wso2.com/platform-secrets"
+	SealValue = "complete"
 )
 
 // ErrExists is Create's answer for a key the Secret already holds.
@@ -136,6 +140,36 @@ func (s *Store) Put(ctx context.Context, path, value string) error {
 // returns ErrExists otherwise.
 func (s *Store) Create(ctx context.Context, path, value string) error {
 	return s.write(ctx, path, value, true)
+}
+
+// Seal labels the Secret for the push. A write never seals or unseals it:
+// the caller seals once the Secret holds every key the platform reads.
+func (s *Store) Seal(ctx context.Context) error {
+	for range writeAttempts {
+		sec, err := s.read(ctx)
+		if err != nil {
+			return err
+		}
+		if sec == nil {
+			return fmt.Errorf("seal Secret %s: it does not exist", s.Ref())
+		}
+		if sec.Labels[SealLabel] == SealValue {
+			return nil
+		}
+		if sec.Labels == nil {
+			sec.Labels = map[string]string{}
+		}
+		sec.Labels[SealLabel] = SealValue
+		_, err = s.client.CoreV1().Secrets(s.namespace).Update(ctx, sec, metav1.UpdateOptions{})
+		if apierrors.IsConflict(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("seal Secret %s: %w", s.Ref(), err)
+		}
+		return nil
+	}
+	return fmt.Errorf("seal Secret %s: still conflicting after %d attempts", s.Ref(), writeAttempts)
 }
 
 func (s *Store) read(ctx context.Context) (*corev1.Secret, error) {

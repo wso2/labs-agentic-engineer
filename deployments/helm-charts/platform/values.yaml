@@ -307,7 +307,8 @@ environmentIdp:
 
 platformSecrets:
   # Namespace of aectl's source Secret (aep-platform-secrets), which the
-  # PushSecret pushes to the store. aectl creates it; Helm does not own it.
+  # PushSecret pushes to the store once aectl has sealed it as complete.
+  # aectl creates it; Helm does not own it.
   namespace: aep-kv
   # The ClusterSecretStore the platform's secrets are pushed to and read from.
   # Required: aectl passes the one its OpenChoreo plane names

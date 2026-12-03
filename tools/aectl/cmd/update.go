@@ -338,7 +338,7 @@ func platformUpdate(ctx context.Context, cfg platformUpdateConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := requirePlatformSecrets(sourceSeedStore(ctx, s)); err != nil {
+	if err := sealPlatformSecrets(ctx, s); err != nil {
 		return err
 	}
 

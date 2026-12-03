@@ -96,25 +96,26 @@ type externalSecretClient interface {
 
 // pointAtReaderSecret applies r's template when r's ExternalSecret exists and
 // does not already read r.path's property of the storeKey entry through
-// store. It reports whether it wrote. An absent ExternalSecret (no plane, or a
-// plane that does not use one) is no write and no error. Only the reference
+// store. It reports whether it wrote, and the ExternalSecret's
+// syncedResourceVersion before the write. An absent ExternalSecret (no plane,
+// or a plane that does not use one) is no write and no error. Only the reference
 // is read and written, never the value. forceSync is the run's force-sync
 // annotation value (sreParams.ForceSync), the same per-run stamp `aectl sre
 // install` writes, so the two writers do not flip the annotation between an
 // empty and a set value.
-func pointAtReaderSecret(ctx context.Context, es externalSecretClient, r sreReaderSecret, obsNamespace, store, storeKey, forceSync string) (bool, error) {
+func pointAtReaderSecret(ctx context.Context, es externalSecretClient, r sreReaderSecret, obsNamespace, store, storeKey, forceSync string) (changed bool, before string, err error) {
 	obj, err := es.Get(ctx, "external-secrets.io/v1", "ExternalSecret", obsNamespace, r.name)
 	if err != nil {
-		return false, fmt.Errorf("read ExternalSecret %s/%s: %w", obsNamespace, r.name, err)
+		return false, "", fmt.Errorf("read ExternalSecret %s/%s: %w", obsNamespace, r.name, err)
 	}
 	p := sreParams{ObsNamespace: obsNamespace, PlatformSecretStore: store, StoreKey: storeKey, ForceSync: forceSync}
 	if obj == nil || readsReaderSecret(obj, r.secretKey, store, storeKey, p.Property(r.path)) {
-		return false, nil
+		return false, "", nil
 	}
 	if err := applyTemplate(ctx, es, r.tmplName, obsNamespace, r.tmpl, p); err != nil {
-		return false, fmt.Errorf("apply ExternalSecret %s/%s: %w", obsNamespace, r.name, err)
+		return false, "", fmt.Errorf("apply ExternalSecret %s/%s: %w", obsNamespace, r.name, err)
 	}
-	return true, nil
+	return true, syncedResourceVersion(obj), nil
 }
 
 // readsReaderSecret reports whether an ExternalSecret already fills secretKey
@@ -154,10 +155,9 @@ func syncReaderSecret(ctx context.Context, k8sClient *kubernetes.Clientset, r sr
 		ui.Warn(fmt.Sprintf("%s not checked: %v", r.name, err))
 		return
 	}
-	applied := time.Now()
 	storeKey := platformSecretsStoreKey()
 	source := storeKey + " " + platformsecrets.Key(r.path)
-	changed, err := pointAtReaderSecret(ctx, applier, r, defaultObsNamespace, store, storeKey, strconv.FormatInt(applied.Unix(), 10))
+	changed, before, err := pointAtReaderSecret(ctx, applier, r, defaultObsNamespace, store, storeKey, strconv.FormatInt(time.Now().Unix(), 10))
 	switch {
 	case err != nil:
 		ui.Warn(fmt.Sprintf("%s not repointed: %v (re-run `aectl platform sync-clients`)", r.name, err))
@@ -166,7 +166,7 @@ func syncReaderSecret(ctx context.Context, k8sClient *kubernetes.Clientset, r sr
 		ui.Detail(fmt.Sprintf("%s/%s absent or already on %s; nothing to do", defaultObsNamespace, r.name, source))
 		return
 	}
-	if err := waitForExternalSecretRefresh(ctx, applier, defaultObsNamespace, r.name, applied, observerSecretRefreshCap); err != nil {
+	if err := waitForExternalSecretRefresh(ctx, applier, defaultObsNamespace, r.name, before, observerSecretRefreshCap); err != nil {
 		ui.Warn(fmt.Sprintf("%s repointed but not yet synced: %v (restart its Deployment in %s once it is)", r.name, err, defaultObsNamespace))
 		return
 	}
