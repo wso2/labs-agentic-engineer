@@ -810,7 +810,7 @@ func runAddonInstall(ctx context.Context, platformVersion string, deps addonDeps
 			// which addons.go cannot know statically — fill in the real name
 			// here rather than duplicating envidp's naming format.
 			waitForSecrets := op.WaitForSecrets
-			if op.ReleaseName == "idp-app-operator" {
+			if op.ReleaseName == addons.IDPAppOperatorRelease {
 				waitForSecrets = []string{envidp.BindingName(ocOrgNamespace(), ocPipelineSourceEnvironment())}
 			}
 

@@ -42,7 +42,7 @@ import (
 // ResourceReleaseBinding; it just cannot observe the CR.
 var ErrIDPApplicationAPIMissing = errors.New("IDPApplication API not on this kube API")
 
-// IDPApplicationView is the deploy-wait projection of a IDPApplication
+// IDPApplicationView is the deploy-wait projection of an IDPApplication
 // CR: the callback URL written on the spec, and whether that generation has
 // been observed ready. This package consumes the view; it does not talk to
 // Kubernetes.

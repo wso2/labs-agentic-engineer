@@ -236,16 +236,16 @@ The `api-configuration` trait stamps `restapi-target: api-platform-<org>-<env>`
 on every RestApi; `aep-api` derives the same host in
 `internal/projects/gateway_address.go`.
 
-### Thunder application
+### IdP application
 A `platform-resource` dependency (`resourceType: idp-app`) representing a
 per-project OAuth (PKCE) client registered on the **environment's** Thunder.
 Declared under the *same* dependency name by both the SPA performing sign-in and
 the service whose API it protects. Provisioned like any other platform resource
-— via a `IDPApplication` CR reconciled by the in-repo `idp-app-operator`
+— via an `IDPApplication` CR reconciled by the in-repo `idp-app-operator`
 against Thunder's admin REST API — never by an application-plane component
 calling Thunder directly. The operator resolves its target per CR from the
 binding record for the CR's `(org, environment)`; a CR with no binding registers
-nowhere and says so.
+nowhere and says so. Formerly called a *Thunder application*.
 
 ### `callerIdentity` — retired
 The implicit per-component field this dependency replaces. Design agents no

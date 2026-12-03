@@ -206,7 +206,7 @@ func (r *Reconciler) syncBrowserOrigins(ctx context.Context, target thunderTarge
 		labelCPNamespace: org,
 		labelEnvironment: env,
 	}); err != nil {
-		return fmt.Errorf("list thunder applications for org=%s env=%s: %w", org, env, err)
+		return fmt.Errorf("list IDPApplications for org=%s env=%s: %w", org, env, err)
 	}
 
 	// A set: several apps legitimately share an origin (one SPA whose service

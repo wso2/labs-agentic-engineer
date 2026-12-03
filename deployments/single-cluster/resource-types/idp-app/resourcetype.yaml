@@ -6,7 +6,7 @@
 # binding"). This is the concrete `resourceType` an architect's platform-resource
 # dependency names (resourceType == ClusterResourceType.metadata.name == "idp-app").
 #
-# It renders a `IDPApplication` (aep.wso2.com/v1alpha1) — a namespaced CR the
+# It renders an `IDPApplication` (aep.wso2.com/v1alpha1) — a namespaced CR the
 # idp-app-operator reconciles into a real OAuth app on the Thunder that
 # serves this (organization, environment). WHICH instance that is comes from the
 # environment's binding record, not from this file: the operator reads the

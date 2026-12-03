@@ -26,9 +26,10 @@ import (
 )
 
 // Binding-record label/key names. These MUST match
-// tools/idp-app-operator's own binding.go (labelBindingKind/Org/Env,
-// keyIssuer/keyAdminURL/keySystemResource/keySecretName/keySecretNamespace,
-// keyClientID/keyClientSecret) and setup-environment-thunder.sh's own
+// the sign-in operator's own binding.go
+// (deployments/single-cluster/resource-types/idp-app/operator/internal/controller/binding.go:
+// labelBindingKind/Org/Env, keyIssuer/keyAdminURL/keySystemResource/
+// keySecretName/keySecretNamespace, keyClientID/keyClientSecret) and setup-environment-thunder.sh's own
 // naming — the binding record is a contract read by three independent
 // consumers (the operator, the gateway install, aep-api), none of which this
 // package can change unilaterally.
@@ -36,10 +37,10 @@ const (
 	labelBindingKind = "aep.wso2.com/kind"
 	labelBindingOrg  = "aep.wso2.com/org"
 	labelBindingEnv  = "aep.wso2.com/env"
-	// bindingKind keeps ThunderID's name for now: the sign-in operator finds a
-	// binding by this label value, and it is released on its own line, so a
-	// new value would leave the published operator finding none. It changes
-	// with the operator's own names.
+	// bindingKind is the label value the sign-in operator selects a binding
+	// by. The operator is released on its own line (addons.IDPAppOperatorRelease),
+	// so a new value here needs an operator release that selects by it, or
+	// the installed operator finds no binding.
 	bindingKind = "idp-binding"
 
 	keyIssuer          = "issuer"

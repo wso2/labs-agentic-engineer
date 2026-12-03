@@ -113,7 +113,7 @@ type Config struct {
 	// Anything but `binding` reads as `issuer`.
 	ThunderEnvAdminRoute string
 
-	// KubeAPI is the Kubernetes API the Thunder Application CR LIST uses.
+	// KubeAPI is the Kubernetes API the IDPApplication CR LIST uses.
 	// Set KUBE_API_BASE_URL to the dataplane apiserver on a split-plane
 	// install; otherwise the in-cluster host is used. BaseURL empty ⇒
 	// sign-in wait stays unwired (local compose has no kube API).

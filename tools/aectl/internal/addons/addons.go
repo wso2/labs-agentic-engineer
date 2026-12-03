@@ -77,6 +77,11 @@ type VerifySpec struct {
 
 // Available is the ordered list of optional addons shown to the operator after
 // platform install. Add new entries here to surface them in the interactive
+// IDPAppOperatorRelease is the Helm release of the sign-in operator. The
+// install matches it to name that operator's precondition Secret, which is
+// known only at install time (see runAddonInstall).
+const IDPAppOperatorRelease = "idp-app-operator"
+
 // selector.
 var Available = []Addon{
 	{
@@ -84,7 +89,7 @@ var Available = []Addon{
 		Label:       "idp-app",
 		Description: "IDPApplication ClusterResourceType + RBAC",
 		Operator: OperatorSpec{
-			ReleaseName: "idp-app-operator",
+			ReleaseName: IDPAppOperatorRelease,
 			Chart:       "oci://ghcr.io/wso2/idp-app-operator",
 			// Set for two reasons, either of which alone breaks the install.
 			//
@@ -108,7 +113,7 @@ var Available = []Addon{
 			DisplayName: "idp-app-operator",
 			// The operator carries no fixed credentials of its own (the
 			// two-tier Thunder change removed the old
-			// idp-app-operator-credentials Secret this used to name —
+			// thunder-app-operator-credentials Secret this used to name —
 			// see operator-namespace.yaml's own comment). It resolves
 			// Thunder per (org, environment) from that pair's binding
 			// record instead: a Secret named "idp-binding-<org>-<env>"

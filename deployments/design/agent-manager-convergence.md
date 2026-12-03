@@ -260,7 +260,7 @@ enumerated set of namespaces AEP owns outright, and the per-environment tiers
 are appended to it at run time: both are platform infrastructure now, so the
 namespaces holding them are DISCOVERED — one
 `<org>-<env>` for every OpenChoreo `Environment` (its gateway), plus every
-namespace holding a `thunder-binding` ConfigMap (an environment Thunder AEP has
+namespace holding an `idp-binding` ConfigMap (an environment Thunder AEP has
 bound to). What is left over is an environment Agent Manager created for
 itself, which has no meaning without it.
 

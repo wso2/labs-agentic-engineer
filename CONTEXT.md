@@ -305,14 +305,15 @@ addition, not a platform change.
 _Avoid_: reserved name, well-known type name (no resource type's name is ever
 meaningful to the platform itself).
 
-**Thunder application**:
+**IdP application**:
 A platform resource (`resourceType: idp-app`) representing a per-project
-OAuth client on the Platform IdP. Declared under the same dependency name by
-both the SPA that signs users in and the service whose API it protects — the
-architect proposes it when the spec implies end-user sign-in; the user
-approves and provisions it like any other platform resource.
-_Avoid_: connection, caller identity (the retired implicit mechanism this
-replaces — see below).
+OAuth client on the IdP of the project's environment. Declared under the
+same dependency name by both the SPA that signs users in and the service whose
+API it protects — the architect proposes it when the spec implies end-user
+sign-in; the user approves and provisions it like any other platform resource.
+_Avoid_: Thunder application (its name while ThunderID was the only IdP),
+connection, caller identity (the retired implicit mechanism this replaces —
+see below).
 
 **Platform IdP**:
 The single Thunder instance every generated app's end-user sign-in and every
@@ -323,7 +324,7 @@ is out of scope today).
 
 **Caller identity** — _retired_:
 Formerly an implicit per-component flag describing who calls a service's API.
-Superseded by the explicit Thunder application dependency: a design.json still
+Superseded by the explicit IdP application dependency: a design.json still
 carrying the field is rejected on parse, not silently migrated.
 _Avoid_: reviving `callerIdentity` as a design.json key — it no longer parses.
 
@@ -332,7 +333,7 @@ _Avoid_: reviving `callerIdentity` as a design.json key — it no longer parses.
 **`security.json`**:
 A project's security design (`specs/design/security.json`) — which Roles this
 project uses, what each may do **within this project**, its Test users, and the
-Thunder application client the platform registers for sign-in. Authored during
+IdP application client the platform registers for sign-in. Authored during
 design, versioned into the project's `v<N>` tag. It DECLARES Roles rather than
 owning them; only the permissions it grants them are this project's.
 _Avoid_: Roles document, roles.json, Security document, Security architecture,
@@ -428,7 +429,7 @@ task-scoped), task job, run (that is the supervising pass above).
 **Executor class**:
 The single dimension that routes a Task to its executor: `coding` (fulfilled by a
 coding agent, produces a pull request) or `ops` (fulfilled by a platform-operations
-executor, e.g. create a database, provision an IDP application). Carried as a label
+executor, e.g. create a database, provision an IdP application). Carried as a label
 on the Task.
 _Avoid_: task type, sre (a role, not a work class; incident-born code fixes are `coding`).
 
