@@ -199,22 +199,28 @@ and one **environment Thunder** per `(org, environment)`. See
 `deployments/design/two-tier-thunder.md`.
 
 ### Platform IdP (T1)
-The one shared ThunderID per cluster — release and namespace `platform-idp`,
-installed by `deployments/scripts/setup-thunder.sh`, and the issuer OpenChoreo's
-control plane is configured with. It backs platform sign-in for both consoles
-and every service-to-service token. It is owned by neither product: each
-publishes its own bootstrap bundle (AEP's is
-`deployments/single-cluster/thunder-resources/`) and the installer composes the
-documents ThunderID keeps only one of. ADR-0027, ADR-0028.
+The IdP people sign in to for the platform's consoles, the issuer of the
+platform's service-to-service tokens, and the issuer OpenChoreo's control plane
+is configured with. One per install. It is either a ThunderID in the cluster on
+which `aectl` registers AE's clients (`platform.idp.clients: thunder`; on a
+local cluster, release and namespace `thunder`, installed by
+`deployments/scripts/setup-env-for-aectl.sh`), or an IdP outside the cluster
+that its admin runs, such as an Asgardeo organization (`imported` or
+`asgardeo`). A ThunderID here is owned by neither product: each publishes its
+own bootstrap bundle (AEP's is `deployments/single-cluster/thunder-resources/`)
+and the installer composes the documents ThunderID keeps only one of. The users
+of a generated app never sign in here: see **Environment Thunder (T2)** and
+**IdP application**. ADR-0027, ADR-0028, ADR-0054.
 
 ### Environment Thunder (T2)
 One ThunderID per `(org, environment)` — release and namespace
 `thunder-<org>-<env>`, issuer `http://<env>-idp.amp.localhost:8080`, installed
-by `deployments/scripts/setup-environment-thunder.sh`. It holds what belongs to
-what is *deployed* in that environment: generated apps' end-user identity, and
-the roles and test users a version declares. It trusts the platform IdP as an
-issuer but is not interchangeable with it — a platform token is refused at an
-environment's gateway. ADR-0029.
+by `aectl platform install` (`tools/aectl/internal/envidp`). It holds what
+belongs to what is *deployed* in that environment: generated apps' end-user
+identity, and the roles and test users a version declares. It trusts the
+platform IdP as an issuer only where that IdP is a ThunderID `aectl`
+administers (ADR-0054, decision 7), and it is never interchangeable with it — a
+platform token is refused at an environment's gateway. ADR-0029.
 
 ### IdP binding record
 How an environment says which IdP is its own, and how each consumer reaches it:
