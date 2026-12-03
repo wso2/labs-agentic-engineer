@@ -106,7 +106,8 @@ Both products are OpenChoreo platforms, so they reach for the same names.
 | `Environment/default` and `DeploymentPipeline/default` (ns `default`) | creates both with kubectl (`setup-aep.sh`) | renders both from its platform-resources chart | ONE of each, shared: AEP creates them, Agent Manager's chart adopts them — see below. Both products deploy into the same environment, so there is one environment Thunder and one API Platform gateway between them. |
 | `APIGateway` | was ONE cluster-wide `api-platform-default`, `scope: Cluster` | one per (org, env), `scope: LabelSelector` | Per (org, env) for both products. Cluster scope adopted every RestApi in the cluster, including the other product's. AEP's cluster-wide gateway is gone: aectl's `envidp` package (`tools/aectl/internal/envidp/gateway.go`, once `setup-environment-gateway.sh`) installs `api-platform-<org>-<env>` from Agent Manager's gateway-extension chart, and the `api-configuration` trait stamps `restapi-target: api-platform-<org>-<env>` on every RestApi and points its Backend at that environment's runtime (`:22893`). The gateway then terminates auth against that environment's Thunder alone — a platform-IdP token 401s there. The AI gateway's chart (`wso2-amp-ai-gateway-extension`) reintroduces the cluster scope as its `apiGateway.apiSelector` default, and the operator silently programs a RestApi two gateways match onto the AI gateway; `setup-environment-aigateway.sh` therefore pins that selector to a label match on `ai-gateway-<org>-<env>` too, reads it back after the install, and `aectl platform status` lists every gateway's scope under Gateways and flags a Cluster-scoped one, a RestApi no gateway selects, and one two gateways select. An install made before the pin re-runs the script, which only updates the selector, and then deletes the RestApis the AI gateway had adopted so the renderedrelease controller re-creates them on the labelled gateway (`deployments/README.md`). |
 | `cors` server_config (allowed origins) | needs `http://localhost:8090` | declares only its own two origins | ONE document, composed by the installer from both declarations — see below. |
-| `observability-logs-opensearch` | 0.5.1 | 0.5.3 | One release. AEP moved to 0.5.3; only AEP installs it. |
+| `ClusterTrait/horizontal-pod-autoscaler` | none of its own; OpenChoreo 1.3's getting-started samples, which `setup-env-for-aectl.sh` applies, carry one | its own, with a different schema; amp-api attaches it by name | Agent Manager's. `setup-env-for-aectl.sh` leaves the sample out. AEP attaches neither, and OpenChoreo resolves the samples' `allowedTraits` entry only when a Component attaches it. |
+| `observability-logs-opensearch` | 0.5.1 | 0.5.3 | One release, at `setup-env-for-aectl.sh`'s `OBS_LOGS_VERSION`; only AEP installs it. |
 | API Platform gateway-operator | `api-platform-operator` 0.6.0 | `gateway-operator` 0.11.0 | One operator, at 0.11.0, keeping AEP's release name. |
 | External Secrets | 2.0.1 | 1.3.2 | 2.0.1. Both use only `external-secrets.io/v1`. |
 
@@ -153,7 +154,7 @@ apply owns fields, not objects.
 
 Verified as safe to coexist:
 ComponentTypes (`service`/`web-application` vs `agent-api`/`external-agent-api`),
-ClusterWorkflows (`dockerfile-builder` vs `amp-*`), ClusterTraits, AEP's
+ClusterWorkflows (`dockerfile-builder` vs `amp-*`), the other ClusterTraits, AEP's
 `postgres-cnpg` and `idp-app` ClusterResourceTypes — different names,
 different objects. `ProjectType/default` is the one object both products need
 under the same name, so it has one owner (AEP's platform chart) rather than two.

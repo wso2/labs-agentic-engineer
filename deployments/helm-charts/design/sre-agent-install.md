@@ -44,14 +44,15 @@ restarts the plane's `controller-manager`: it reconciles an alert rule only
 when the rule's spec changes, so without a restart the rules synced before
 the swap keep the monitors the stock adapter compiled. If an existing plane has no
 `observability-logs-opensearch` release, aectl warns and changes nothing.
-Drop the pin once an upstream adapter release matches case-insensitively.
+Drop the pin once an upstream adapter release matches case-insensitively
+(see [On an OpenChoreo 1.3 plane](#on-an-openchoreo-13-plane)).
 
-### Why a v1.3.0 image on an OpenChoreo 1.2.5 plane
+### One v1.3.0 image on 1.2.5 and 1.3 planes
 
-AE stays on OpenChoreo 1.2.5 because Agent Manager needs OpenChoreo 1.2: its
-`ClusterTrait/horizontal-pod-autoscaler` clashes with OpenChoreo 1.3.0's.
-The v1.3.0 agent is the first stock image with `remediation/` extensions,
-which the AE handoff needs. It runs unchanged on the 1.2.5 plane:
+aectl accepts OpenChoreo from 1.2.5 up; `make dev-env` runs 1.3.4. The
+v1.3.0 agent is the first stock image with `remediation/` extensions, which
+the AE handoff needs, and it is pinned on both. It runs unchanged on a 1.2.5
+plane:
 
 - the `sre-agent` chart templates and `rca.*` values are the same in the
   1.2.5 and 1.3.0 observability-plane charts, so only the image is
@@ -227,18 +228,21 @@ visibility into Resources and ResourceReleaseBindings. `aectl sre uninstall`
 leaves the role alone, since aectl cannot tell the actions it added from the
 ones the chart ships.
 
-## Moving to OpenChoreo 1.3.0 later
+## On an OpenChoreo 1.3 plane
 
-Once Agent Manager supports OpenChoreo 1.3.0:
-
-- install the matching 1.3.0 observability-plane chart
-  (`--obs-plane-version`). Keep the digest-pinned `--rca-image-tag`: the
-  chart's own default is the bare `v1.3.0` tag (its `appVersion`), which
-  isn't pinned to one build;
-- the `rca-agent` step then finds nothing to add, since 1.3.0's chart grants
-  both actions;
-- revisit `minOCVersion` and the dev-env pins (`OC_BRANCH`, `OC_VERSION` in
-  `deployments/scripts/setup-env-for-aectl.sh`).
+- The `rca-agent` step finds nothing to add: 1.3's chart grants both actions.
+- The digest-pinned `--rca-image-tag` still applies. The chart's own default
+  is its bare `appVersion` tag, which isn't pinned to one build.
+- `--obs-plane-version` (1.2.5) and `--obs-logs-version` (0.5.3) only apply
+  when aectl installs the plane itself, and they match the `minOCVersion`
+  floor. `make dev-env` installs the plane before aectl runs, at the
+  versions in `deployments/scripts/setup-env-for-aectl.sh`. Raise the floor
+  and both defaults together, once every supported cluster runs 1.3. Logs
+  0.7.0 and later also needs `fluentBitCustomizations.clusterInstance` set.
+- The `--adapter-image` swap still applies: upstream adapters up to 0.8.3
+  still compile alert queries case-sensitively. That build predates the 1.3
+  logs-adapter endpoints for audit logs and platform logs, so on a plane it
+  swaps, those two return errors. Log queries, which AEP uses, are unchanged.
 
 ## Security / production follow-ups
 

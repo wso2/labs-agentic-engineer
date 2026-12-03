@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Standalone OpenChoreo v1.2.5 k3d install for `aectl platform install` —
+# Standalone OpenChoreo v1.3.4 k3d install for `aectl platform install` —
 # Thunder swapped for ThunderID 1.0.0, plus the WSO2 API Platform operator
 # `aectl` requires that the official guide doesn't install at all.
 #
@@ -29,7 +29,8 @@
 #      install`'s checkAPIPlatform prerequisite (see that step's own comment)
 #   3. Step 2's CoreDNS rewrite is extended to *.openchoreoapis.localhost, so
 #      pods can reach deployed endpoints by their public URL
-# Step 4's sample resources are applied as published: the environment `aectl
+# Step 4's sample resources are applied as published, less one ClusterTrait
+# whose name Agent Manager owns (see Step 4): the environment `aectl
 # platform install` configures gateway ingress on is whichever one
 # oc.pipeline_source_environment names (`development` on this sample), imported
 # with `aectl platform config import` before the install runs.
@@ -43,21 +44,18 @@
 #
 # ── The Thunder step ──────────────────────────────────────────────────────
 #
-# The official page installs Thunder from
-#   oci://ghcr.io/asgardeo/helm-charts/thunder   version 0.28.0
-# bootstrapped with imperative shell scripts (curl calls against Thunder's
-# REST API) baked into values-thunder.yaml.
+# The official page installs ThunderID 1.0.1 from
+#   oci://ghcr.io/thunder-id/helm-charts/thunderid
+# with OpenChoreo's documents inlined in values-thunder.yaml
+# (`bootstrap.scripts`).
 #
-# ThunderID 1.0.0 ships from a different chart in a different registry:
-#   oci://ghcr.io/thunder-id/helm-charts/thunderid   version 1.0.0
-# Its bootstrap mechanism is `bootstrap.configMap` (declarative YAML
-# "resource_type" documents, imported in-process) rather than
-# `bootstrap.scripts` (shell). Its database config has 4 logical DBs
-# (config/runtime_transient/entity/runtime_persistent) rather than 3
-# (config/runtime/user).
+# This script installs ThunderID 1.0.0 from the same chart and imports its
+# documents through `bootstrap.configMap` (declarative YAML "resource_type"
+# documents, imported in-process), the bundle AEP and Agent Manager publish
+# into as well.
 #
 # Everything below that isn't the Thunder install itself is UNCHANGED from the
-# official page — same OpenChoreo version (v1.2.5 / release-v1.2), same
+# official page — same OpenChoreo version (v1.3.4 / release-v1.3), same
 # prerequisite charts, same control/data/workflow/observability plane installs,
 # same sample resources.
 #
@@ -173,12 +171,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ============================================================================
 # Versions — everything except THUNDER_* is copied straight from the official
-# page for release-v1.2 / v1.2.5 (the minimum AEP's aectl enforces — see
-# tools/aectl/cmd/platform.go's minOCVersion). Bump OC_BRANCH/OC_VERSION together if you track a newer release; the
-# Thunder coordinates are independent of both.
+# page for release-v1.3 / v1.3.4. aectl accepts any OpenChoreo from 1.2.5 up
+# (tools/aectl/cmd/platform.go's minOCVersion). Bump OC_BRANCH/OC_VERSION
+# together, and the OBS_* module versions with them; the Thunder coordinates
+# are independent of all three.
 # ============================================================================
-OC_BRANCH="release-v1.2"
-OC_VERSION="1.2.5"
+OC_BRANCH="release-v1.3"
+OC_VERSION="1.3.4"
+OBS_LOGS_VERSION="0.7.0"
+OBS_TRACING_VERSION="0.8.0"
+OBS_METRICS_VERSION="0.8.0"
 CLUSTER_NAME="openchoreo"
 CLUSTER_CONTEXT="k3d-${CLUSTER_NAME}"
 
@@ -395,6 +397,7 @@ for bin in docker k3d kubectl helm; do
     command -v "$bin" >/dev/null 2>&1 || { echo "❌ $bin not found on PATH"; exit 1; }
 done
 docker info >/dev/null 2>&1 || { echo "❌ Docker is not running"; exit 1; }
+python3 -c 'import yaml' 2>/dev/null || { echo "❌ python3 cannot import yaml (PyYAML)"; exit 1; }
 
 # The Asgardeo organization's endpoints, from its own OIDC discovery document
 # (the document `aectl` reads at install): fetched before the first object is
@@ -896,7 +899,7 @@ echo ""
 echo "   ⏭️  Platform ThunderID not installed (AE_DEV_IDP=asgardeo: the platform IdP is ${OIDC_ISSUER})"
 else
 echo ""
-step "3️⃣.2  Installing ThunderID ${THUNDER_VERSION} (replaces the official 0.28.0 step)"
+step "3️⃣.2  Installing ThunderID ${THUNDER_VERSION} (replaces the official ${OC_BRANCH} ThunderID step)"
 
 # Users + groups. `admin` is left to the chart's OWN built-in bootstrap
 # document (backend/cmd/server/bootstrap/01-default-resources.yaml, id
@@ -1509,7 +1512,8 @@ YAML
 # this folder now, not added to a running IdP later.
 #
 # Kept in its own script so it can be deleted whole: that file, the directory
-# it copies from, and this call are the entire Agent Manager coupling here.
+# it copies from, and this call are the Agent Manager coupling here, with
+# Step 4's sample filter.
 AMP_DOCS_SCRIPT="${SCRIPT_DIR}/publish-amp-thunder-documents.sh"
 if [ -x "$AMP_DOCS_SCRIPT" ]; then
     bash "$AMP_DOCS_SCRIPT" "$BOOTSTRAP_DIR"
@@ -1620,6 +1624,14 @@ if [ "$AE_DEV_IDP" = "asgardeo" ]; then
     echo "   🔐 OpenChoreo trusts the Asgardeo organization ${ASGARDEO_TENANT}"
 fi
 
+# Audit events are written through the observability plane created in Step 7.
+OC_AUDIT_SET=()
+if [ "$WITH_OBSERVABILITY" = "1" ]; then
+    OC_AUDIT_SET=(--set openchoreoApi.config.audit.enabled=true
+        --set openchoreoApi.config.audit.observabilityPlaneRef.kind=ClusterObservabilityPlane
+        --set openchoreoApi.config.audit.observabilityPlaneRef.name=default)
+fi
+
 helm upgrade --install openchoreo-control-plane \
     oci://ghcr.io/openchoreo/helm-charts/openchoreo-control-plane \
     --version "${OC_VERSION}" \
@@ -1628,6 +1640,7 @@ helm upgrade --install openchoreo-control-plane \
     ${DEV_GATEWAY_TLS_SET[@]+"${DEV_GATEWAY_TLS_SET[@]}"} \
     ${OC_PORTAL_SET[@]+"${OC_PORTAL_SET[@]}"} \
     ${OC_OIDC_SET[@]+"${OC_OIDC_SET[@]}"} \
+    ${OC_AUDIT_SET[@]+"${OC_AUDIT_SET[@]}"} \
     --wait --timeout 600s
 
 echo "⏳ Waiting for Control Plane..."
@@ -1793,12 +1806,33 @@ EOF
 fi
 
 # ============================================================================
-# Step 4: Default resources (official page, Step 4 — unchanged)
+# Step 4: Default resources (official page, Step 4), less one sample.
+#
+# ClusterTrait/horizontal-pod-autoscaler is left out. Agent Manager installs a
+# trait of that name with a different schema, and amp-api attaches it by name
+# (setup-agent-manager.sh). AEP attaches neither, and OpenChoreo resolves a
+# ComponentType's allowedTraits only when a Component attaches one.
 # ============================================================================
 echo ""
 step "4️⃣  Default resources"
 kubectl label namespace default openchoreo.dev/control-plane=true --overwrite
-kubectl apply -f "${RAW}/samples/getting-started/all.yaml"
+SAMPLES="$(oc_manifest samples/getting-started/all.yaml)"
+python3 - "$SAMPLES" <<'PY'
+import re, sys, yaml
+path = sys.argv[1]
+# Split on the document markers and drop the one document as text, so every
+# other document reaches kubectl byte for byte.
+chunks = re.split(r"(?m)^---[ \t]*$", open(path).read())
+def owned(chunk):
+    doc = yaml.safe_load(chunk) or {}
+    return (doc.get("kind") == "ClusterTrait"
+            and doc.get("metadata", {}).get("name") == "horizontal-pod-autoscaler")
+kept = [c for c in chunks if not owned(c)]
+if len(chunks) - len(kept) != 1:
+    sys.exit(f"❌ expected one ClusterTrait/horizontal-pod-autoscaler in {path}, found {len(chunks) - len(kept)}")
+open(path, "w").write("---".join(kept))
+PY
+kubectl apply -f "$SAMPLES"
 
 # ============================================================================
 # Step 5: Data Plane (official page, Step 5 — unchanged)
@@ -2074,6 +2108,7 @@ EOF
     helm upgrade --install openchoreo-observability-plane oci://ghcr.io/openchoreo/helm-charts/openchoreo-observability-plane \
       --version "${OC_VERSION}" --namespace openchoreo-observability-plane \
       --values "$(oc_values single-cluster/values-op.yaml)" \
+      --set observer.audit.enabled=true \
       ${OBS_PLANE_OIDC_SET[@]+"${OBS_PLANE_OIDC_SET[@]}"} --timeout 25m
 
     # The observer reads its client secret and its IdP addresses at start. One
@@ -2087,9 +2122,11 @@ EOF
 
     helm upgrade --install observability-logs-opensearch \
       oci://ghcr.io/openchoreo/helm-charts/observability-logs-opensearch \
-      --create-namespace --namespace openchoreo-observability-plane --version 0.5.3 \
+      --create-namespace --namespace openchoreo-observability-plane --version "${OBS_LOGS_VERSION}" \
       --set openSearchSetup.openSearchSecretName="opensearch-admin-credentials" \
-      --set adapter.openSearchSecretName="opensearch-admin-credentials"
+      --set adapter.openSearchSecretName="opensearch-admin-credentials" \
+      --set auditLogs.enabled=true \
+      --set fluentBitCustomizations.clusterInstance="${CLUSTER_NAME}"
 
     # The tracing and metrics modules are left out on an Asgardeo
     # organization, where nothing reads them (see AE_DEV_IDP above). The logs
@@ -2097,7 +2134,7 @@ EOF
     if [ "$AE_DEV_IDP" != "asgardeo" ]; then
         helm upgrade --install observability-traces-opensearch \
           oci://ghcr.io/openchoreo/helm-charts/observability-tracing-opensearch \
-          --create-namespace --namespace openchoreo-observability-plane --version 0.6.0 \
+          --create-namespace --namespace openchoreo-observability-plane --version "${OBS_TRACING_VERSION}" \
           --set openSearch.enabled=false \
           --set openSearchSetup.openSearchSecretName="opensearch-admin-credentials"
 
@@ -2112,19 +2149,28 @@ EOF
         # neither names the limit.
         helm upgrade --install observability-metrics-prometheus \
           oci://ghcr.io/openchoreo/helm-charts/observability-metrics-prometheus \
-          --create-namespace --namespace openchoreo-observability-plane --version 0.6.1 \
+          --create-namespace --namespace openchoreo-observability-plane --version "${OBS_METRICS_VERSION}" \
           --set kube-prometheus-stack.prometheusOperator.resources.requests.cpu=100m \
           --set kube-prometheus-stack.prometheusOperator.resources.requests.memory=128Mi \
           --set kube-prometheus-stack.prometheusOperator.resources.limits.cpu=500m \
           --set kube-prometheus-stack.prometheusOperator.resources.limits.memory=256Mi
+
+        # The operator, not Helm, creates these StatefulSets, so helm returns
+        # before they exist; a PVC that never binds would otherwise pass.
+        for sts in prometheus-openchoreo-observability alertmanager-openchoreo-observability; do
+            for i in $(seq 1 30); do
+                kubectl get statefulset "$sts" -n openchoreo-observability-plane >/dev/null 2>&1 && break
+                if [ "$i" -eq 30 ]; then
+                    echo "❌ prometheus-operator did not create StatefulSet ${sts} within 60s" >&2
+                    exit 1
+                fi
+                sleep 2
+            done
+            kubectl rollout status "statefulset/${sts}" -n openchoreo-observability-plane --timeout=5m
+        done
     else
         echo "   ⏭️  Tracing and metrics modules not installed (AE_DEV_IDP=${AE_DEV_IDP}: logs only)"
     fi
-
-    helm upgrade observability-logs-opensearch \
-      oci://ghcr.io/openchoreo/helm-charts/observability-logs-opensearch \
-      --namespace openchoreo-observability-plane --version 0.5.3 --reuse-values \
-      --set fluent-bit.enabled=true
 
     kubectl wait -n openchoreo-observability-plane --for=condition=Ready \
         certificate/cluster-agent-observabilityplane-tls --timeout=120s
