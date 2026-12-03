@@ -45,7 +45,7 @@ on:
       - 'apps/tryit/**'
       - 'packages/**'
       - 'skills/**'
-      - 'deployments/single-cluster/resource-types/thunder-app/operator/**'
+      - 'deployments/single-cluster/resource-types/idp-app/operator/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/images.yml'
 
@@ -111,7 +111,7 @@ jobs:
             "ae-studio-tools|components/dataplane/ae-system-project/ae-studio/ae-studio-tools|components/dataplane/ae-system-project/ae-studio/ae-studio-tools/Dockerfile|||"
             "console|.|apps/console/Dockerfile|||"
             "tryit|.|apps/tryit/Dockerfile|||"
-            "thunder-app-operator|deployments/single-cluster/resource-types/thunder-app/operator|deployments/single-cluster/resource-types/thunder-app/operator/Dockerfile|||"
+            "idp-app-operator|deployments/single-cluster/resource-types/idp-app/operator|deployments/single-cluster/resource-types/idp-app/operator/Dockerfile|||"
           )
 
           # Inputs no single image owns: the four root manifests and `packages/`
