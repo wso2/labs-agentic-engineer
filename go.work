@@ -1,7 +1,7 @@
 go 1.26.0
 
 use (
-	./deployments/single-cluster/resource-types/thunder-app/operator
+	./deployments/single-cluster/resource-types/idp-app/operator
 	// Go workspace spanning every in-repo Go module. A change in a shared Go
 	// package is picked up on the next build with no `replace` directives.
 	//

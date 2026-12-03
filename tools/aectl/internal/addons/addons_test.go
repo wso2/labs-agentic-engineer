@@ -75,13 +75,13 @@ func TestAvailable_OperatorMetadata(t *testing.T) {
 func TestAvailable_IDPApp(t *testing.T) {
 	a := findAddon(t, "idp-app")
 	op := a.Operator
-	if got, want := op.ReleaseName, "thunder-app-operator"; got != want {
+	if got, want := op.ReleaseName, "idp-app-operator"; got != want {
 		t.Errorf("ReleaseName = %q, want %q", got, want)
 	}
-	if got, want := op.Chart, "oci://ghcr.io/wso2/thunder-app-operator"; got != want {
+	if got, want := op.Chart, "oci://ghcr.io/wso2/idp-app-operator"; got != want {
 		t.Errorf("Chart = %q, want %q", got, want)
 	}
-	if got, want := op.Namespace, "thunder-app-operator-system"; got != want {
+	if got, want := op.Namespace, "idp-app-operator-system"; got != want {
 		t.Errorf("Namespace = %q, want %q", got, want)
 	}
 	// The chart has no stable tag, so default resolution finds nothing; the
@@ -149,7 +149,7 @@ func TestEmbeddedResourceTypes_MatchTheAuthoredSource(t *testing.T) {
 		{
 			id:       "idp-app",
 			embedded: idpAppResourceType,
-			source:   "thunder-app/resourcetype.yaml",
+			source:   "idp-app/resourcetype.yaml",
 		},
 		{
 			id:       "postgres-cnpg",
