@@ -2157,6 +2157,8 @@ EOF
 
         # The operator, not Helm, creates these StatefulSets, so helm returns
         # before they exist; a PVC that never binds would otherwise pass.
+        kubectl rollout status deployment/prometheus-operator -n openchoreo-observability-plane \
+            --timeout="${COLD_PULL_TIMEOUT}"
         for sts in prometheus-openchoreo-observability alertmanager-openchoreo-observability; do
             for i in $(seq 1 30); do
                 kubectl get statefulset "$sts" -n openchoreo-observability-plane >/dev/null 2>&1 && break
