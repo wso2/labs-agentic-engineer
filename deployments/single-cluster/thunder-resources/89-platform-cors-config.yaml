@@ -35,8 +35,8 @@
 # Deployed apps ARE browser clients of an identity provider, but of their own
 # ENVIRONMENT's Thunder (T2), never of this platform IdP — and their origins are
 # per-app and born at deploy time, so they are registered there at runtime by the
-# thunder-app operator, into that instance's writable cors layer
-# (resource-types/thunder-app/operator/design/thunder-application-reconciler.md).
+# idp-app operator, into that instance's writable cors layer
+# (resource-types/idp-app/operator/design/idp-application-reconciler.md).
 # This list stays an explicit least-privilege allow-list of the PLATFORM's own
 # browser origins rather than a catch-all.
 resource_type: server_config

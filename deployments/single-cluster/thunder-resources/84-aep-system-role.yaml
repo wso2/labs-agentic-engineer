@@ -1,7 +1,7 @@
 # Assigns aep-system-client into ThunderID's OWN built-in "Administrator" role,
 # so the BFF can mint scope=system tokens and drive Thunder's admin
-# /applications endpoints (per-org publisher apps), and so thunder-app-operator
-# can reconcile ThunderApplication CRs into real Thunder applications.
+# /applications endpoints (per-org publisher apps), and so idp-app-operator
+# can reconcile IDPApplication CRs into real Thunder applications.
 #
 # Registration alone is not enough — without this the operator authenticates
 # fine and then 403s on every write.

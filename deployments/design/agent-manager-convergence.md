@@ -266,7 +266,7 @@ itself, which has no meaning without it.
 
 The environment Thunders have the same problem from the other direction. Their
 releases are `thunder-<org>-<env>` — a prefix the platform IdP and AEP's
-`thunder-app` operator also start with, and deleting either would be worse than
+`idp-app` operator also start with, and deleting either would be worse than
 deleting a gateway. So the prefix alone does not select: the release must also
 be a `thunderid-*` chart, which is the thing that actually distinguishes the
 tier. The legacy `amp-thunder-<org>-<env>` prefix is still matched, so a cluster

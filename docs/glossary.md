@@ -219,8 +219,8 @@ environment's gateway. ADR-0029.
 ### IdP binding record
 How an environment says which IdP is its own, and how each consumer reaches it:
 ConfigMap `idp-binding-<org>-<env>` (selected by
-`aep.wso2.com/kind=thunder-binding` + `/org` + `/env`), the credential mirrored
-as a Secret into `thunder-app-operator-system` for `thunder-app` and stored
+`aep.wso2.com/kind=idp-binding` + `/org` + `/env`), the credential mirrored
+as a Secret into `idp-app-operator-system` for `idp-app-operator` and stored
 through OpenChoreo's Secret API as `idp-binding-<org>-<env>` for `aep-api`,
 and the non-secret half projected onto the OpenChoreo `Environment` as
 `aep.wso2.com/idp-*` annotations (with `aep.wso2.com/thunder-system-resource-identifier`,
@@ -241,7 +241,7 @@ A `platform-resource` dependency (`resourceType: idp-app`) representing a
 per-project OAuth (PKCE) client registered on the **environment's** Thunder.
 Declared under the *same* dependency name by both the SPA performing sign-in and
 the service whose API it protects. Provisioned like any other platform resource
-— via a `ThunderApplication` CR reconciled by the in-repo `thunder-app-operator`
+— via a `IDPApplication` CR reconciled by the in-repo `idp-app-operator`
 against Thunder's admin REST API — never by an application-plane component
 calling Thunder directly. The operator resolves its target per CR from the
 binding record for the CR's `(org, environment)`; a CR with no binding registers

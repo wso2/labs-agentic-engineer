@@ -97,9 +97,9 @@ actually reach. None of them can read the others.
 
 | Projection | Where | Read by |
 |---|---|---|
-| `ConfigMap idp-binding-<org>-<env>` | the T2 namespace | `thunder-app` (by label, cluster-wide watch), `setup-environment-gateway.sh`, `verify-convergence.sh`, `seed-test-users.sh` |
+| `ConfigMap idp-binding-<org>-<env>` | the T2 namespace | `idp-app-operator` (by label, cluster-wide watch), `setup-environment-gateway.sh`, `verify-convergence.sh`, `seed-test-users.sh` |
 | `Secret <release>-aep-system-client` | the T2 namespace | the record of what the instance was given; what a re-run reuses instead of rotating |
-| `Secret idp-binding-<org>-<env>` | `thunder-app-operator-system` | `thunder-app` — its Secret informer and RBAC are restricted to its own namespace, deliberately, so the credential has to be delivered there |
+| `Secret idp-binding-<org>-<env>` | `idp-app-operator-system` | `idp-app-operator` — its Secret informer and RBAC are restricted to its own namespace, deliberately, so the credential has to be delivered there |
 | OpenChoreo secret `idp-binding-<org>-<env>` (`clientId`, `clientSecret`) | the org's namespace, through OpenChoreo's Secret API | `aep-api`, through OpenChoreo's Secret API (its access also allows reading other secrets' values). Stored by `aectl` as its own client, `aectl-openchoreo-client`; the `Environment`'s `aep.wso2.com/idp-secret-ref` names it |
 | `aep.wso2.com/idp-*` annotations, and `aep.wso2.com/thunder-system-resource-identifier` (only a ThunderID has one) | the OpenChoreo `Environment` | `aep-api` again — it sees the OpenChoreo API and nothing else |
 | `aep.wso2.com/gateway-idp-keymanager` annotation | the OpenChoreo `Environment` | `aep-api`, at each deploy: the NAME of the gateway's key manager for this environment's IdP. An API behind end-user sign-in is pinned to it (the gateway's jwt-auth policy takes `issuers` as key manager names). Written by the gateway's install (`aectl`, `internal/envidp/gateway.go`), which also gave the gateway that key manager, with the `gateway-assertion-*` annotations |
@@ -107,13 +107,13 @@ actually reach. None of them can read the others.
 The ConfigMap is the authority: it names the release, the issuer, the in-cluster
 admin URL, the System resource-server identifier, the trusted-issuer triple, and
 **where the operator's Secret lives** (`secretName` / `secretNamespace`). The labels are the contract, not the
-names — `aep.wso2.com/kind=thunder-binding` plus `/org` and `/env` — because the
+names — `aep.wso2.com/kind=idp-binding` plus `/org` and `/env` — because the
 namespace is derived by Agent Manager's naming library and can be truncated.
-The label value still says `thunder-binding`: the sign-in operator selects by
-it and is released on its own line, so it changes with the operator's names.
+The label value changed with the operator's names, because the operator
+selects by it and is released on its own line.
 
-Consumers in the code: `thunder-app`'s target resolution in
-`single-cluster/resource-types/thunder-app/operator/`; `aep-api`'s in
+Consumers in the code: `idp-app-operator`'s target resolution in
+`single-cluster/resource-types/idp-app/operator/`; `aep-api`'s in
 `services/aep-api/internal/identity/` (the `TargetResolver` port) with the
 adapter in `internal/app/identity_targets.go`. `aep-api` reaches the instance at
 whichever of the two addresses its own location can resolve —
@@ -179,7 +179,7 @@ resource server as its `resource` gets a **200 and a token with no scope**, and
 every admin call afterwards 403s with nothing in either response explaining why.
 
 Every `scope=system` mint therefore sends `resource=<that instance's issuer>/mcp`:
-`aep-api`, `thunder-app`, `seed-test-users.sh`, `tools/aectl`,
+`aep-api`, `idp-app-operator`, `seed-test-users.sh`, `tools/aectl`,
 `verify-convergence.sh`. The indicator is **per instance** — a T2's is its own
 issuer's, never the platform IdP's.
 
@@ -241,8 +241,8 @@ Two more properties, both deliberate:
 
 - **The `Environment` CR is kept.** AEP does not own it, and deleting one takes
   every Component's deployment with it. Delete it separately.
-- **`ThunderApplication` CRs still bound to the environment are a loud
-  warning, not a refusal.** `thunder-app` releases its finalizer *without*
+- **`IDPApplication` CRs still bound to the environment are a loud
+  warning, not a refusal.** `idp-app-operator` releases its finalizer *without*
   deleting the OAuth client once the binding is gone — it has no way to reach
   the instance any more — so removing the binding first orphans clients.
 
@@ -257,7 +257,7 @@ has no command in this repository today.
 - **5** — every `Environment` has a Programmed `api-platform-<org>-<env>`, and
   every `RestApi`'s `restapi-target` label names an existing gateway.
 - **10** — no `aep-dp-*` application exists on the platform IdP (the operator's
-  single-target past), and every `ThunderApplication`'s `status.issuer` is its
+  single-target past), and every `IDPApplication`'s `status.issuer` is its
   own environment's binding issuer.
 - **11** — every `Environment` has exactly one binding ConfigMap; the release it
   names is deployed; the five `Environment` annotations equal the ConfigMap; the
@@ -282,7 +282,7 @@ has no command in this repository today.
   registered: a wrong one can be warned about but not corrected. Only the
   suffix is configurable; the `<env>-<org>` order is structure.
 - **The environment IdP's suffix is browser-facing, and not only to
-  operators.** thunder-app-operator republishes the URL built from
+  operators.** idp-app-operator republishes the URL built from
   `idp_base_domain` as every generated app's OIDC issuer, so an end user
   signing in to a generated app is redirected there. On a cluster reachable by
   more than its own host, leaving it on `*.localhost` while re-domaining
@@ -303,7 +303,7 @@ has no command in this repository today.
   "ouHandle claim missing" and the runner reports "mcp auth: unauthorized". A
   `PUT` of the application without a `clientSecret` keeps the existing secret,
   so the claims can be added to a live publisher without rotating anything.
-  The declarative documents and the thunder-app operator carry both; the org's
+  The declarative documents and the idp-app operator carry both; the org's
   two clients that aectl registers are the third copy (`orgTokenAttributes`,
   `tools/aectl/internal/thunder`).
 - **`helm upgrade` with no values re-applies the LAST release's values**, so a

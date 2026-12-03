@@ -6,7 +6,8 @@ aectl administers, an environment Thunder is not given it as a trusted issuer
 · the record's names say `idp` since 2026-12-01: `idp-binding-<org>-<env>`
 and the annotations `aep.wso2.com/idp-binding`, `idp-issuer`,
 `idp-admin-url` and `idp-secret-ref`. `aep.wso2.com/thunder-system-resource-identifier`
-and the label value `aep.wso2.com/kind=thunder-binding` keep their names.
+keeps its name. The label value is `aep.wso2.com/kind=idp-binding` since the
+sign-in operator's names changed (2026-12-03).
 The text below keeps the names of its day.
 **Context:** the second identity tier, after [ADR-0028](ADR-0028-the-platform-idp-is-neutral-infrastructure.md)
 settled ownership of the first.

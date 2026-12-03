@@ -1,5 +1,10 @@
 # ADR-0006 — End-user auth is an explicit `thunder-app` platform resource, provisioned by an in-repo operator
 
+**Note:** the names have changed since this was written. The type is `idp-app`
+(2026-11-28); the resource kind is `IDPApplication`, the operator
+`idp-app-operator` and its folder `deployments/single-cluster/resource-types/idp-app/`
+(2026-12-03). The text below keeps the names of its day.
+
 Generated apps needed end-user sign-in, and the source design carried this
 implicitly: a `callerIdentity` field on a component silently declared "an
 end-user reaches this API," and the BFF provisioned the backing Thunder OAuth

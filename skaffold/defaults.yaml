@@ -98,7 +98,7 @@ gateway:
 #
 # Both are browser-facing wherever the cluster is reachable by more than its
 # own host. A generated app sends its END USERS to the IdP to sign in
-# (thunder-app-operator republishes this as the app's OIDC issuer) and calls
+# (idp-app-operator republishes this as the app's OIDC issuer) and calls
 # its own API through the gateway, so leaving these on *.localhost while
 # moving the rest gives you a platform whose generated apps nobody can log
 # into.

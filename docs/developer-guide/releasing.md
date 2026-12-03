@@ -15,11 +15,11 @@ Releases are cut by dispatching the **Release** workflow
 **`platform`** — one multi-arch image per entry in the `build-push-images`
 matrix at `ghcr.io/wso2/aep/<name>:<version>` (and `:latest`); then the
 `platform` Helm chart, version-stamped and pushed to
-`oci://ghcr.io/wso2/aep/charts`, and the `thunder-app-operator` chart, pushed to
+`oci://ghcr.io/wso2/aep/charts`, and the `idp-app-operator` chart, pushed to
 `oci://ghcr.io/wso2`; then a `platform/v<version>` GitHub release.
 
 Each chart pins every image this repo builds to the release version: the
-`platform` chart pins every matrix image except `thunder-app-operator`, which its
+`platform` chart pins every matrix image except `idp-app-operator`, which its
 own chart pins. That includes the AE Studio images (`ae-design-agent`,
 `ae-collab`, `ae-studio-tools`), which land in `aeStudio.images.*`. `aep-api`
 copies those three into each org's `ae-studio` Resource, so an install upgrades
