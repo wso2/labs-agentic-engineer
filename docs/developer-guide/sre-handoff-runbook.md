@@ -199,7 +199,7 @@ kubectl -n openchoreo-observability-plane get secret sre-agent-aep -o jsonpath='
 Earlier revisions of this plane ran an AE-patched image
 (`tharindulak/sre-agent:v1.0.1-hotfix.1-anthropic`) with a static handoff
 bearer and an Anthropic-only key file. Moving to the stock v1.3.0 agent needs
-no OpenChoreo upgrade: it runs on the 1.2.5 plane AE already uses. It is
+no OpenChoreo upgrade: it runs on any plane aectl accepts, 1.2.5 included. It is
 still a two-step change, not an in-place config change:
 
 1. **Enable the control-plane gateway's `https` listener,** which the

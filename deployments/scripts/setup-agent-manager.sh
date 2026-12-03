@@ -28,9 +28,11 @@
 #
 # ── What it assumes the cluster already has ─────────────────────────────────
 #
-#   * OpenChoreo 1.2.5 with its getting-started samples applied, so
+#   * OpenChoreo 1.3.4 with its getting-started samples applied, so
 #     DeploymentPipeline/default runs development -> staging -> production and
-#     Environment/development exists (setup-env-for-aectl.sh, steps 4-7)
+#     Environment/development exists (setup-env-for-aectl.sh, steps 4-7). The
+#     samples' ClusterTrait/horizontal-pod-autoscaler is left out there: the
+#     name is this chart's, which amp-api attaches by name
 #   * ThunderID 1.0.0 as release AND namespace `thunder`, bootstrapped from the
 #     ConfigMap named below, serving on thunder.openchoreo.<AE_DOMAIN>:8080
 #   * `aectl platform install` finished — AEP's platform chart, the environment
@@ -66,14 +68,16 @@ INPUTS_DIR="$REPO_ROOT/deployments/agent-manager"
 # ============================================================================
 # Versions — Agent Manager's charts move together at AMP_VERSION; the sandbox
 # module does not. It is an OpenChoreo community module with its own release
-# line, and its `upstream` pin is a third, independent version.
+# line, and its `upstream` pin is a third, independent version. The two
+# OBSERVABILITY_* pins upgrade releases setup-env-for-aectl.sh installs, so
+# they match its OBS_TRACING_VERSION/OBS_METRICS_VERSION.
 # ============================================================================
 AMP_VERSION="${AMP_VERSION:-1.0.0-rc2}"
 AMP_REGISTRY="${AMP_REGISTRY:-oci://ghcr.io/wso2}"
 AGENT_SANDBOX_MODULE_VERSION="${AGENT_SANDBOX_MODULE_VERSION:-0.1.1}"
 AGENT_SANDBOX_UPSTREAM_VERSION="${AGENT_SANDBOX_UPSTREAM_VERSION:-v0.4.6}"
-OBSERVABILITY_TRACING_VERSION="0.6.0"
-OBSERVABILITY_METRICS_VERSION="0.6.1"
+OBSERVABILITY_TRACING_VERSION="0.8.0"
+OBSERVABILITY_METRICS_VERSION="0.8.0"
 
 CLUSTER_NAME="${CLUSTER_NAME:-openchoreo}"
 CLUSTER_CONTEXT="${CLUSTER_CONTEXT:-k3d-${CLUSTER_NAME}}"

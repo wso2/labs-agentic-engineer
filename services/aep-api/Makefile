@@ -107,14 +107,15 @@ gen-api-check: gen-api rt-copy-check
 	fi
 
 # Pinned spec version — bump this and re-run `make gen-oc-client` when the
-# upstream OC API changes. Keep aligned with the OC deployed in wso2cloud (dev
-# runs v1.2.5) and locally (OC_VERSION in deployments/scripts/setup-env-for-aectl.sh).
+# upstream OC API changes. Keep aligned with the OC deployed locally (OC_VERSION
+# in deployments/scripts/setup-env-for-aectl.sh); a newer pin than wso2cloud
+# runs is fine only while the spec diff between the two stays additive.
 #
 # The Resource and ProjectReleaseBinding clients (resource_client.go,
 # project_cell_client.go) are still hand-rolled over the same transport: they
 # were written while the pin predated those types, and moving them onto gen is
 # a separate change.
-OC_SPEC_VERSION ?= v1.2.5
+OC_SPEC_VERSION ?= v1.3.4
 OC_SPEC_URL     ?= https://raw.githubusercontent.com/openchoreo/openchoreo/$(OC_SPEC_VERSION)/openapi/openchoreo-api.yaml
 OAPI_CODEGEN    ?= go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.7.0
 
