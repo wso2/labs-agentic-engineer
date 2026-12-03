@@ -19,6 +19,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -35,7 +36,10 @@ func (f fakeCoords) SignInCoordinates(context.Context, string, string) (SignInCo
 // offering a way in.
 func TestPanelView_CarriesSignInCoordinatesOffTheBindingEvenWithoutTheDirectory(t *testing.T) {
 	p := NewPanelService(&fakeTargets{err: errors.New("no admin credential")}, newFakeStore())
-	p.SetSignInCoordinates(fakeCoords{SignInCoords{ClientID: "project-client", Resource: "https://aep.wso2.com/orgs/acme/projects/workouts", Issuer: "http://project-idp"}})
+	p.SetSignInCoordinates(fakeCoords{SignInCoords{
+		ClientID: "project-client", Resource: "https://aep.wso2.com/orgs/acme/projects/workouts", Issuer: "http://project-idp",
+		Scopes: []string{"openid", "ae1:workouts:sessions:read"},
+	}})
 
 	view, err := p.View(context.Background(), "acme", "workouts")
 	if err != nil {
@@ -46,6 +50,12 @@ func TestPanelView_CarriesSignInCoordinatesOffTheBindingEvenWithoutTheDirectory(
 	}
 	if view.SignIn == nil || view.SignIn.ClientID != "project-client" || view.SignIn.Issuer != "http://project-idp" {
 		t.Fatalf("SignIn = %+v; want issuer http://project-idp and client project-client", view.SignIn)
+	}
+	// The scopes to ask for are the binding's, under their names on the IdP.
+	// The test app passes them on, so a name the platform builds from a handle
+	// would be the wrong one wherever the IdP puts a text before it.
+	if want := []string{"openid", "ae1:workouts:sessions:read"}; !reflect.DeepEqual(view.SignIn.Scopes, want) {
+		t.Fatalf("SignIn.Scopes = %#v, want %#v", view.SignIn.Scopes, want)
 	}
 }
 

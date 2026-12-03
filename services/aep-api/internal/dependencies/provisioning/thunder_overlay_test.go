@@ -22,12 +22,13 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/dependencies"
 	"github.com/wso2/aep/aep-api/internal/platform/securityspec"
 	"github.com/wso2/aep/aep-api/internal/spec"
 )
 
-// thunder-app is a TEST FIXTURE type name the fake catalog marks end-user-auth.
+// idp-app is a TEST FIXTURE type name the fake catalog marks end-user-auth.
 // Production overlay keys on the CRT marker, never this string.
 
 type fakeMarkers struct {
@@ -44,7 +45,7 @@ func (f *fakeMarkers) MarkersByName(context.Context) (map[string]dependencies.Ty
 
 func endUserAuthMarkers() *fakeMarkers {
 	return &fakeMarkers{byName: map[string]dependencies.TypeMarkers{
-		"thunder-app":   {EndUserAuth: true},
+		"idp-app":       {EndUserAuth: true},
 		"postgres-cnpg": {EndUserAuth: false},
 	}}
 }
@@ -106,11 +107,11 @@ func (f fakeProjectNames) ProjectDisplayName(context.Context, string, string) (s
 	return f.display, f.err
 }
 
-func designWithThunderApp(params map[string]any) []spec.DesignComponent {
+func designWithIDPApp(params map[string]any) []spec.DesignComponent {
 	return []spec.DesignComponent{{
 		Name: "web",
 		Dependencies: []spec.Dependency{
-			{Kind: spec.DependencyKindPlatformResource, Name: "idp", ResourceType: "thunder-app", Parameters: params},
+			{Kind: spec.DependencyKindPlatformResource, Name: "idp", ResourceType: "idp-app", Parameters: params},
 		},
 	}}
 }
@@ -138,7 +139,7 @@ func thunderOverlayServiceNamed(design []spec.DesignComponent, plat *fakePlatPro
 func TestProvision_DisplayNameIsTheProjectDisplayName(t *testing.T) {
 	plat := &fakePlatProv{}
 	sec := &fakeSecurityJSON{raw: securityJSONV2(t)}
-	svc := thunderOverlayService(designWithThunderApp(nil), plat, sec)
+	svc := thunderOverlayService(designWithIDPApp(nil), plat, sec)
 	if err := svc.Provision(context.Background(), "org", "proj", "idp", nil, nil); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
@@ -166,7 +167,7 @@ func TestProvision_DisplayNameFallsBackToTheProjectID(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			plat := &fakePlatProv{}
-			svc := thunderOverlayServiceNamed(designWithThunderApp(nil), plat,
+			svc := thunderOverlayServiceNamed(designWithIDPApp(nil), plat,
 				&fakeSecurityJSON{raw: securityJSONV2(t)}, namer)
 			if err := svc.Provision(context.Background(), "org", "proj", "idp", nil, nil); err != nil {
 				t.Fatalf("Provision: %v", err)
@@ -185,7 +186,7 @@ func TestProvision_DisplayNameNamesTheWebAppWhenAProjectHasSeveral(t *testing.T)
 		{
 			Name: "web", ComponentType: "web-application",
 			Dependencies: []spec.Dependency{
-				{Kind: spec.DependencyKindPlatformResource, Name: "idp", ResourceType: "thunder-app"},
+				{Kind: spec.DependencyKindPlatformResource, Name: "idp", ResourceType: "idp-app"},
 			},
 		},
 		{Name: "admin-web", ComponentType: "web-application"},
@@ -207,7 +208,7 @@ func TestProvision_DisplayNameNamesTheWebAppWhenAProjectHasSeveral(t *testing.T)
 // belongs to an app that is only half its users.
 func TestProvision_DisplayNameHasNoOwnerWhenWebAppsShareTheDependency(t *testing.T) {
 	dep := []spec.Dependency{
-		{Kind: spec.DependencyKindPlatformResource, Name: "idp", ResourceType: "thunder-app"},
+		{Kind: spec.DependencyKindPlatformResource, Name: "idp", ResourceType: "idp-app"},
 	}
 	design := []spec.DesignComponent{
 		{Name: "guest-web", ComponentType: "web-application", Dependencies: dep},
@@ -228,7 +229,7 @@ func TestProvision_DisplayNameHasNoOwnerWhenWebAppsShareTheDependency(t *testing
 // ThunderID stores it and never enforces it.
 func TestProvision_ScopesAreTheOIDCScopesPlusTheCatalog(t *testing.T) {
 	plat := &fakePlatProv{}
-	svc := thunderOverlayService(designWithThunderApp(nil), plat, &fakeSecurityJSON{raw: securityJSONV2(t)})
+	svc := thunderOverlayService(designWithIDPApp(nil), plat, &fakeSecurityJSON{raw: securityJSONV2(t)})
 	if err := svc.Provision(context.Background(), "org", "proj", "idp", nil, nil); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
@@ -244,7 +245,7 @@ func TestProvision_AuthoredScopesCannotWin(t *testing.T) {
 
 	t.Run("design.json parameters", func(t *testing.T) {
 		plat := &fakePlatProv{}
-		svc := thunderOverlayService(designWithThunderApp(designScopes), plat,
+		svc := thunderOverlayService(designWithIDPApp(designScopes), plat,
 			&fakeSecurityJSON{raw: securityJSONV2(t)})
 		if err := svc.Provision(context.Background(), "org", "proj", "idp", nil, nil); err != nil {
 			t.Fatalf("Provision: %v", err)
@@ -256,7 +257,7 @@ func TestProvision_AuthoredScopesCannotWin(t *testing.T) {
 
 	t.Run("request parameters", func(t *testing.T) {
 		plat := &fakePlatProv{}
-		svc := thunderOverlayService(designWithThunderApp(nil), plat,
+		svc := thunderOverlayService(designWithIDPApp(nil), plat,
 			&fakeSecurityJSON{raw: securityJSONV2(t)})
 		if err := svc.Provision(context.Background(), "org", "proj", "idp",
 			map[string]any{"scopes": "openid profile email"}, nil); err != nil {
@@ -287,7 +288,7 @@ func TestProvision_NonEndUserAuthParamsUnchanged(t *testing.T) {
 
 func TestProvision_InvalidSecurityJSONFailsProvision(t *testing.T) {
 	plat := &fakePlatProv{}
-	svc := thunderOverlayService(designWithThunderApp(nil), plat, &fakeSecurityJSON{
+	svc := thunderOverlayService(designWithIDPApp(nil), plat, &fakeSecurityJSON{
 		raw: []byte(`{"not": "a security document"}`),
 	})
 	if err := svc.Provision(context.Background(), "org", "proj", "idp", nil, nil); err == nil {
@@ -301,7 +302,7 @@ func TestProvision_InvalidSecurityJSONFailsProvision(t *testing.T) {
 func TestProvisionForBuild_ReadsSecurityJSONAtSpecTag(t *testing.T) {
 	plat := &fakePlatProv{}
 	sec := &fakeSecurityJSON{raw: securityJSONV2(t)}
-	svc := thunderOverlayService(designWithThunderApp(nil), plat, sec)
+	svc := thunderOverlayService(designWithIDPApp(nil), plat, sec)
 	fails, err := svc.ProvisionForBuild(context.Background(), "org", "org", "proj", "v3", 0, []BuildProvisionInput{
 		{Component: "web", Dependency: "idp", Kind: buildKindPlatformResrc},
 	})
@@ -324,7 +325,7 @@ func TestProvisionForBuild_ReadsSecurityJSONAtSpecTag(t *testing.T) {
 // SPA reads back out of the binding as <DEP>_RESOURCE.
 func TestProvision_ResourceIsTheProjectResourceServerIdentifier(t *testing.T) {
 	plat := &fakePlatProv{}
-	svc := thunderOverlayService(designWithThunderApp(nil), plat, &fakeSecurityJSON{raw: securityJSONV2(t)})
+	svc := thunderOverlayService(designWithIDPApp(nil), plat, &fakeSecurityJSON{raw: securityJSONV2(t)})
 	if err := svc.Provision(context.Background(), "acme", "expense-tracker", "idp", nil, nil); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
@@ -341,7 +342,7 @@ func TestProvision_ResourceNeedsNoDirectoryRow(t *testing.T) {
 	plat := &fakePlatProv{}
 	// No identity store is wired into this service at all — the overlay must
 	// still produce the identifier.
-	svc := thunderOverlayService(designWithThunderApp(nil), plat, &fakeSecurityJSON{raw: securityJSONV2(t)})
+	svc := thunderOverlayService(designWithIDPApp(nil), plat, &fakeSecurityJSON{raw: securityJSONV2(t)})
 	if err := svc.Provision(context.Background(), "org", "proj", "idp", nil, nil); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
@@ -358,7 +359,7 @@ func TestProvision_AuthoredResourceCannotWin(t *testing.T) {
 
 	t.Run("design.json parameters", func(t *testing.T) {
 		plat := &fakePlatProv{}
-		svc := thunderOverlayService(designWithThunderApp(spoof), plat,
+		svc := thunderOverlayService(designWithIDPApp(spoof), plat,
 			&fakeSecurityJSON{raw: securityJSONV2(t)})
 		if err := svc.Provision(context.Background(), "org", "proj", "idp", nil, nil); err != nil {
 			t.Fatalf("Provision: %v", err)
@@ -370,7 +371,7 @@ func TestProvision_AuthoredResourceCannotWin(t *testing.T) {
 
 	t.Run("request parameters", func(t *testing.T) {
 		plat := &fakePlatProv{}
-		svc := thunderOverlayService(designWithThunderApp(nil), plat,
+		svc := thunderOverlayService(designWithIDPApp(nil), plat,
 			&fakeSecurityJSON{raw: securityJSONV2(t)})
 		if err := svc.Provision(context.Background(), "org", "proj", "idp", spoof, nil); err != nil {
 			t.Fatalf("Provision: %v", err)
@@ -386,7 +387,7 @@ func TestProvision_AuthoredResourceCannotWin(t *testing.T) {
 // is made by patching its ThunderApplication CR — see 4.V.)
 func TestProvision_ValidityPeriodIsLeftToTheResourceTypeDefault(t *testing.T) {
 	plat := &fakePlatProv{}
-	svc := thunderOverlayService(designWithThunderApp(nil), plat, &fakeSecurityJSON{raw: securityJSONV2(t)})
+	svc := thunderOverlayService(designWithIDPApp(nil), plat, &fakeSecurityJSON{raw: securityJSONV2(t)})
 	if err := svc.Provision(context.Background(), "org", "proj", "idp", nil, nil); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
@@ -403,5 +404,40 @@ func TestProvision_NonEndUserAuthGetsNoResource(t *testing.T) {
 	}
 	if got, set := plat.params["resource"]; set {
 		t.Fatalf("a non-end-user-auth type must not be given a resource indicator, got %v", got)
+	}
+}
+
+// On an IdP that needs unique scope names, the client asks for each handle
+// under its name there, from the install's one rule. The overlay writes no
+// other parameter for it.
+func TestProvision_ScopesCarryTheInstallsScopePrefix(t *testing.T) {
+	plat := &fakePlatProv{}
+	svc := NewService(Deps{
+		WriteTargets: staticWriteTarget{env: testWriteTarget},
+		Issues:       newFakeIssues(nil),
+		Execs:        &fakeExecStore{},
+		Design:       fakeDesign{comps: designWithIDPApp(nil)},
+		Repos:        fakeRepos{},
+		PlatProv:     plat,
+		Markers:      endUserAuthMarkers(),
+		SecurityJSON: &fakeSecurityJSON{raw: securityJSONV2(t)},
+		ProjectNames: fakeProjectNames{display: "Expense Tracker"},
+		ScopePrefix:  config.ScopePrefix("ae1:{project}:"),
+	})
+	if err := svc.Provision(context.Background(), "org", "proj", "idp", nil, nil); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	doc, err := securityspec.Parse(securityJSONV2(t))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if want := securityspec.ClientScopes(doc, "ae1:proj:"); plat.params["scopes"] != want {
+		t.Fatalf("scopes = %v, want %q", plat.params["scopes"], want)
+	}
+	if plat.params["scopes"] == wantScopes {
+		t.Fatal("scopes are the bare handles; the prefix did not reach them")
+	}
+	if got, set := plat.params["scopePrefix"]; set {
+		t.Fatalf("scopePrefix = %v, want no such parameter", got)
 	}
 }

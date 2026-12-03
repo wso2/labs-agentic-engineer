@@ -34,6 +34,7 @@ func validConfig() Config {
 	return Config{
 		CredentialEncryptionKey: validKey,
 		JWKSURL:                 "https://thunder.example/oauth2/jwks",
+		EnvironmentIDP:          EnvironmentIDPConfig{AudienceRule: AudienceRuleResource},
 		PlatformIDP: PlatformIDPDefaults{
 			Claims:             dialect.AsgardeoClaimsForTest(),
 			OrgHandle:          "acmecorp",
@@ -166,6 +167,29 @@ func TestLoad_CodingAgentSettleGrace(t *testing.T) {
 	}
 }
 
+// OpenChoreo stores secret values on the ClusterDataPlane "default" (the plane
+// the install creates) unless SECRET_TARGET_PLANE_* names another.
+func TestLoad_SecretTargetPlane(t *testing.T) {
+	setMinimalEnv(t)
+	t.Setenv("SECRET_TARGET_PLANE_KIND", "")
+	t.Setenv("SECRET_TARGET_PLANE_NAME", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SecretTargetPlane != (SecretTargetPlaneConfig{Kind: "ClusterDataPlane", Name: "default"}) {
+		t.Fatalf("default SecretTargetPlane = %+v, want ClusterDataPlane/default", cfg.SecretTargetPlane)
+	}
+	t.Setenv("SECRET_TARGET_PLANE_KIND", "DataPlane")
+	t.Setenv("SECRET_TARGET_PLANE_NAME", "edge")
+	if cfg, err = Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SecretTargetPlane != (SecretTargetPlaneConfig{Kind: "DataPlane", Name: "edge"}) {
+		t.Fatalf("SecretTargetPlane = %+v, want DataPlane/edge", cfg.SecretTargetPlane)
+	}
+}
+
 // U1: a finished coding-agent Job is kept 600s unless CODING_AGENT_JOB_TTL says
 // otherwise.
 func TestLoad_CodingAgentJobTTL(t *testing.T) {
@@ -210,37 +234,18 @@ func TestLoad_CodingAgentJobTTLApplyCapCoupling(t *testing.T) {
 	}
 }
 
-// Aep-api holds no static OpenBao token. OPENBAO_TOKEN is read by
-// nothing, and the Kubernetes-auth login defaults to role aep-api on mount
-// kubernetes with the pod's projected service-account token.
-func TestConfig_NoOpenBaoTokenEnv(t *testing.T) {
+func TestConfig_ReadsNoOpenBaoEnv(t *testing.T) {
 	setMinimalEnv(t)
-	const sentinel = "static-openbao-token-sentinel"
-	t.Setenv("OPENBAO_TOKEN", sentinel)
-	for _, k := range []string{"OPENBAO_AUTH_ROLE", "OPENBAO_AUTH_MOUNT", "OPENBAO_AUTH_TOKEN_PATH"} {
-		t.Setenv(k, "")
+	const sentinel = "openbao-sentinel"
+	for _, k := range []string{"OPENBAO_ADDR", "OPENBAO_TOKEN", "OPENBAO_AUTH_ROLE", "OPENBAO_AUTH_MOUNT", "OPENBAO_AUTH_TOKEN_PATH"} {
+		t.Setenv(k, sentinel)
 	}
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	if strings.Contains(fmt.Sprintf("%+v", cfg), sentinel) {
-		t.Fatal("OPENBAO_TOKEN reached the config; aep-api must hold no static OpenBao token")
-	}
-	want := OpenBaoAuthConfig{Role: "aep-api", Mount: "kubernetes", TokenPath: "/var/run/secrets/kubernetes.io/serviceaccount/token"}
-	if cfg.OpenBaoAuth != want {
-		t.Fatalf("OpenBaoAuth = %+v; want %+v", cfg.OpenBaoAuth, want)
-	}
-
-	t.Setenv("OPENBAO_AUTH_ROLE", "other-role")
-	t.Setenv("OPENBAO_AUTH_MOUNT", "k8s")
-	t.Setenv("OPENBAO_AUTH_TOKEN_PATH", "/tmp/aep-api.token")
-	if cfg, err = Load(); err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	want = OpenBaoAuthConfig{Role: "other-role", Mount: "k8s", TokenPath: "/tmp/aep-api.token"}
-	if cfg.OpenBaoAuth != want {
-		t.Fatalf("OpenBaoAuth = %+v; want the env overrides %+v", cfg.OpenBaoAuth, want)
+		t.Fatal("an OPENBAO_* value reached the config; aep-api talks to no OpenBao")
 	}
 }
 
@@ -387,4 +392,113 @@ func setIDPClaimsEnv(t *testing.T) {
 	t.Setenv("PLATFORM_IDP_CLAIMS_CALLER_TYPE_CLAIM", "aut")
 	t.Setenv("PLATFORM_IDP_CLAIMS_CALLER_TYPE_MACHINE", "APPLICATION")
 	t.Setenv("PLATFORM_IDP_CLAIMS_CALLER_TYPE_USER", "APPLICATION_USER")
+}
+
+// The audience rule says what the IdP of generated apps puts in a token's
+// `aud`. A ThunderID's is the default, so an install that sets nothing keeps
+// what it had; a rule this build does not know stops the boot and names the
+// variable, because a rule taken for another pins every API behind sign-in to
+// an audience its tokens never carry.
+func TestLoad_EnvironmentIDPAudienceRule(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env  string
+		want AudienceRule
+	}{
+		"unset is resource":  {"", AudienceRuleResource},
+		"blank is resource":  {"   ", AudienceRuleResource},
+		"resource":           {"resource", AudienceRuleResource},
+		"client-id":          {"client-id", AudienceRuleClientID},
+		"client-id, trimmed": {" client-id ", AudienceRuleClientID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setMinimalEnv(t)
+			t.Setenv("ENVIRONMENT_IDP_AUDIENCE_RULE", tc.env)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.EnvironmentIDP.AudienceRule != tc.want {
+				t.Fatalf("AudienceRule = %q, want %q", cfg.EnvironmentIDP.AudienceRule, tc.want)
+			}
+		})
+	}
+	t.Run("an unknown rule is refused by name", func(t *testing.T) {
+		setMinimalEnv(t)
+		t.Setenv("ENVIRONMENT_IDP_AUDIENCE_RULE", "client_id")
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_AUDIENCE_RULE") {
+			t.Fatalf("Load error = %v, want one naming ENVIRONMENT_IDP_AUDIENCE_RULE", err)
+		}
+	})
+	// The default is Load's alone. A Config built without it names no rule,
+	// and Validate says so rather than assuming one.
+	t.Run("a config with no rule is refused", func(t *testing.T) {
+		c := validConfig()
+		c.EnvironmentIDP.AudienceRule = ""
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_AUDIENCE_RULE") {
+			t.Fatalf("Validate() = %v, want an error naming ENVIRONMENT_IDP_AUDIENCE_RULE", err)
+		}
+	})
+}
+
+// The scope prefix is what an IdP that needs unique scope names has before
+// each permission scope. An install that sets nothing has none, which is a
+// ThunderID's case. A set value names the project, because a prefix two
+// projects share makes their scopes one name on the IdP.
+func TestLoad_EnvironmentIDPScopePrefix(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env     string
+		project string
+		want    string
+	}{
+		"unset is no prefix":            {"", "notes", ""},
+		"blank is no prefix":            {"   ", "notes", ""},
+		"the project":                   {"{project}:", "notes", "notes:"},
+		"a label before the project":    {"ae1:{project}:", "notes", "ae1:notes:"},
+		"trimmed":                       {" {project}: ", "notes", "notes:"},
+		"the project's name, lowercase": {"{project}:", "Notes", "notes:"},
+		"a path form":                   {"ae/{project}/", "notes", "ae/notes/"},
+		"a dot after the project":       {"{project}.", "notes", "notes."},
+		"underscores as the fences":     {"ae1_{project}_", "notes", "ae1_notes_"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setMinimalEnv(t)
+			t.Setenv("ENVIRONMENT_IDP_SCOPE_PREFIX", tc.env)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got := cfg.EnvironmentIDP.ScopePrefix.For(tc.project); got != tc.want {
+				t.Fatalf("ScopePrefix.For(%q) = %q, want %q", tc.project, got, tc.want)
+			}
+		})
+	}
+	for name, env := range map[string]string{
+		"no project in it":  "ae1:",
+		"the project twice": "{project}:{project}:",
+		// A project's name can hold `-`, a letter or a digit, so none of them
+		// says where the name ends: `notes` + `x-claims:read` and `notes-x` +
+		// `claims:read` would be one name.
+		"a hyphen after the project": "{project}-",
+		"a letter after the project": "{project}x:",
+		"nothing after the project":  "ae1:{project}",
+		// The same, before the project: `ae{project}:` with project `1x`
+		// and `ae1{project}:` with project `x` are both `ae1x:`.
+		"a letter before the project": "ae{project}:",
+		"a hyphen before the project": "ae1-{project}:",
+		"a space":                     "ae {project}:",
+		"a quote":                     `"{project}:`,
+		"another placeholder":         "{org}-{project}:",
+		"an unclosed brace":           "{project:",
+		"a character not in ASCII":    "é{project}:",
+	} {
+		t.Run(name+" is refused by name", func(t *testing.T) {
+			setMinimalEnv(t)
+			t.Setenv("ENVIRONMENT_IDP_SCOPE_PREFIX", env)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_SCOPE_PREFIX") {
+				t.Fatalf("Load error = %v, want one naming ENVIRONMENT_IDP_SCOPE_PREFIX", err)
+			}
+		})
+	}
 }

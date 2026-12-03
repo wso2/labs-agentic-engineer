@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/delivery"
 	"github.com/wso2/aep/aep-api/internal/platform/k8sname"
 	"github.com/wso2/aep/aep-api/internal/spec"
@@ -47,10 +48,21 @@ import (
 type DeploymentService struct {
 	components openchoreo.ComponentClient
 	store      *spec.ArtifactStore
-	// idp resolves the org's JWT issuer pinning. Optional: nil composes the
-	// trait with no issuer filter, which trusts any cluster-configured
-	// keymanager.
-	idp OrgIDPProfiles
+	// keyManagers reads the name of the environment gateway's key manager for
+	// the IdP of generated apps, which an API behind end-user sign-in is pinned
+	// to. Required for a design that has such an API: without it that deploy is
+	// refused, because the only thing it could compose is an API with no pin.
+	keyManagers GatewayIDPKeyManagerReader
+	// audienceRule says which audiences a sign-in API is pinned to. Required
+	// for a design that has such an API: the zero value is no rule, and that
+	// deploy is refused.
+	audienceRule config.AudienceRule
+	// signInClients reads the ids of a project's sign-in clients. Used only
+	// under config.AudienceRuleClientID, where a nil one refuses the deploy.
+	signInClients SignInClientReader
+	// scopePrefix is what the IdP of generated apps has before each
+	// permission scope of a project. The zero value is no prefix.
+	scopePrefix config.ScopePrefix
 	// envVars reads the user's component config — the canonical record for
 	// `workloadOverrides.container.env`. Optional: nil leaves that field
 	// unmanaged rather than writing an empty list over the user's values.
@@ -114,11 +126,14 @@ type GatewayAssertionReader interface {
 }
 
 // envAuth is what a deploy pass resolves ONCE and every component in it shares:
-// whose tokens the gateway trusts, and how a service proves a request came
-// through that gateway. Both are properties of the (org, environment), so
-// asking per component would issue the same reads N times for the same answer.
+// whose tokens the gateway accepts at an API behind sign-in, and how a service
+// proves a request came through that gateway. The key manager and the
+// assertion are facts of the (org, environment), and the pin's audiences are
+// facts of the project there; none differs between the components of one
+// pass, so asking per component would issue the same reads N times for the
+// same answer.
 type envAuth struct {
-	Issuers   []string
+	Pin       SignInPin
 	Assertion openchoreo.GatewayAssertion
 }
 
@@ -147,16 +162,28 @@ type RuntimeFileProvider interface {
 	FilesForComponent(ctx context.Context, orgID, projectID, componentName string) (files []openchoreo.WorkflowFileVar, ready bool, err error)
 }
 
+// SetSignInAudience sets which audiences an API behind end-user sign-in is
+// pinned to: the install's audience rule, and the read of the project's
+// sign-in clients that config.AudienceRuleClientID needs. Under
+// config.AudienceRuleResource the reader is not used.
+func (s *DeploymentService) SetSignInAudience(rule config.AudienceRule, clients SignInClientReader) {
+	if s != nil {
+		s.audienceRule = rule
+		s.signInClients = clients
+	}
+}
+
 // NewDeploymentService wires the deployer. The optional collaborators are set
 // afterwards because they are built later at the composition root.
 func NewDeploymentService(components openchoreo.ComponentClient, store *spec.ArtifactStore) *DeploymentService {
 	return &DeploymentService{components: components, store: store}
 }
 
-// SetIDPService wires per-org JWT issuer pinning.
-func (s *DeploymentService) SetIDPService(idp OrgIDPProfiles) {
+// SetGatewayIDPKeyManagers wires the read that pins an API behind end-user
+// sign-in to the key manager of the environment's IdP.
+func (s *DeploymentService) SetGatewayIDPKeyManagers(r GatewayIDPKeyManagerReader) {
 	if s != nil {
-		s.idp = idp
+		s.keyManagers = r
 	}
 }
 
@@ -253,6 +280,16 @@ func (s *DeploymentService) SetComponentEnsurer(c ComponentEnsurer) {
 	}
 }
 
+// SetScopePrefix sets the prefix a service behind end-user sign-in is told,
+// so it can take it off the scopes of the gateway's assertion. It must agree
+// with ComponentService's, which writes each operation's scope with it; the
+// composition root passes both the one value of the install.
+func (s *DeploymentService) SetScopePrefix(prefix config.ScopePrefix) {
+	if s != nil {
+		s.scopePrefix = prefix
+	}
+}
+
 // SetAutoRCAEnabled sets whether the default auto-RCA alert rule's per-
 // environment config is written (on when the SRE handoff is configured). It must agree with
 // ComponentService's setting, which decides whether the Component attaches the
@@ -307,10 +344,10 @@ func (s *DeploymentService) deploy(ctx context.Context, orgID, projectID, env st
 		return nil, nil
 	}
 
-	// The issuers before anything else: a read that refuses the deploy must do
-	// so before governance registers the wave's agents and before any component
-	// is written, so a retried refusal repeats only the read.
-	issuers, err := s.resolveIssuers(ctx, orgID, projectID, design)
+	// The sign-in pin before anything else: a read that refuses the deploy must
+	// do so before governance registers the wave's agents and before any
+	// component is written, so a retried refusal repeats only the read.
+	pin, err := s.resolveSignInPin(ctx, orgID, projectID, env, design)
 	if err != nil {
 		return nil, err
 	}
@@ -326,10 +363,11 @@ func (s *DeploymentService) deploy(ctx context.Context, orgID, projectID, env st
 		return nil, err
 	}
 
-	// Resolved ONCE for the pass: both are (org, environment) facts, and asking
-	// per component would issue the same reads N times for the same answer.
+	// Resolved ONCE for the pass: neither differs between its components, and
+	// asking per component would issue the same reads N times for the same
+	// answer.
 	auth := envAuth{
-		Issuers:   issuers,
+		Pin:       pin,
 		Assertion: s.resolveGatewayAssertion(ctx, orgID, env, design),
 	}
 
@@ -519,17 +557,17 @@ func (s *DeploymentService) deployOne(ctx context.Context, orgID, projectID, com
 		ComponentName: componentName,
 		Environment:   env,
 		ReleaseName:   releaseName,
-		Issuers:       auth.Issuers,
+		// Whose tokens a sign-in API accepts. The projection drops it for a
+		// component whose API is not behind end-user sign-in.
+		SignInPin: auth.Pin,
+		// How the IdP names this project's scopes. Dropped the same way.
+		ProjectScopePrefix: s.scopePrefix.For(projectID),
 		// How a service proves the request reached it through the gateway. The
 		// zero value — an environment gateway with no published key — leaves the
 		// assertion off rather than handing over half a contract.
 		GatewayAssertion: auth.Assertion,
-		// The project's resource-server identifier: what a token minted for
-		// THIS project carries as `aud`, and therefore what the gateway checks
-		// to reject one minted for any other.
-		Audience: ProjectAudience(orgID, projectID),
-		EnvVars:  s.envVarsWithModelAccess(ctx, orgID, projectID, componentName, env, comp.ComponentType),
-		Files:    s.filesFor(ctx, orgID, projectID, componentName),
+		EnvVars:          s.envVarsWithModelAccess(ctx, orgID, projectID, componentName, env, comp.ComponentType),
+		Files:            s.filesFor(ctx, orgID, projectID, componentName),
 		// The org IS the OC namespace components are created in, and that
 		// namespace is a segment of every managed API's gateway context path.
 		ComponentNamespace:  orgID,
@@ -770,46 +808,9 @@ func (s *DeploymentService) DeleteComponentCascade(ctx context.Context, orgID, p
 	return nil
 }
 
-// resolveIssuers returns the issuer list a protected component's JWT
-// validation is pinned to: a BYO org's profile issuer, else none (the
-// platform IDP). It only reads the profile: the publisher client's record
-// is the gitpat submit's to write, and a deploy never writes it.
-//
-// Fails closed: an empty list leaves the api-configuration trait accepting
-// tokens from every keymanager registered on the cluster, which for a BYO org
-// means any other tenant's IdP. So a failed read refuses the deploy rather
-// than composing an unpinned trait. The error is a plain one, not
-// ErrDeployPermanent: a read failure is transient, and the promote activity
-// retries until the profile reads. A saved BYO profile with no issuer (PATCH
-// /config refuses one now; older rows may hold it) is refused the same way:
-// the retry picks the issuer up once the admin saves one, where a permanent
-// error would fail the run with no way back. No profile at all is the
-// platform-IdP org, which has nothing to pin.
-func (s *DeploymentService) resolveIssuers(ctx context.Context, orgID, projectID string, design *spec.DesignFile) ([]string, error) {
-	if s.idp == nil || !designHasProtectedAPI(design) {
-		return nil, nil
-	}
-	profile, err := s.idp.GetProfile(ctx, orgID)
-	if err != nil {
-		slog.ErrorContext(ctx, "deployment: org IdP profile unreadable; the deploy is refused",
-			"orgID", orgID, "projectID", projectID)
-		return nil, fmt.Errorf("deployment: read org IdP profile: %w", err)
-	}
-	if profile == nil || profile.Kind == "" || profile.Kind == "platform" {
-		return nil, nil
-	}
-	if strings.TrimSpace(profile.Issuer) == "" {
-		slog.ErrorContext(ctx, "deployment: org IdP profile has no issuer; the deploy is refused",
-			"orgID", orgID, "projectID", projectID, "kind", profile.Kind)
-		return nil, fmt.Errorf("deployment: the org's %s IdP profile has no issuer to pin protected APIs to",
-			profile.Kind)
-	}
-	return []string{profile.Issuer}, nil
-}
-
 // resolveGatewayAssertion reads the environment gateway's verification half.
 //
-// Best-effort, unlike resolveIssuers: an environment whose gateway publishes
+// Best-effort, unlike resolveSignInPin: an environment whose gateway publishes
 // no key is the NORMAL state of every environment provisioned before
 // assertions existed, and refusing to deploy into one would make the feature a
 // breaking change. A failure here logs
@@ -833,8 +834,9 @@ func (s *DeploymentService) resolveGatewayAssertion(ctx context.Context, orgID, 
 	return assertion
 }
 
-// designHasProtectedAPI reports whether any component would pin an issuer, so
-// an org with no protected API never pays for the publisher provisioning.
+// designHasProtectedAPI reports whether any component's API is fronted by the
+// gateway's authentication, so a design with none never pays for the read of
+// the gateway's assertion.
 func designHasProtectedAPI(design *spec.DesignFile) bool {
 	for _, c := range design.Components {
 		if spec.ResolveAPISecurityEnabled(c) {

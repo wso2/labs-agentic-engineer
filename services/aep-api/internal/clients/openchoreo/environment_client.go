@@ -41,6 +41,10 @@ type EnvironmentClient interface {
 	// ErrNoAIGatewayBinding.
 	GetAIGatewayBinding(ctx context.Context, orgID, environment string) (AIGatewayBinding, error)
 	GetGatewayAssertion(ctx context.Context, orgID, environment string) (GatewayAssertion, error)
+	// GetGatewayIDPKeyManager names the environment gateway's key manager for
+	// the IdP of generated apps. An environment that publishes none is an
+	// error; see ErrNoGatewayIDPKeyManager.
+	GetGatewayIDPKeyManager(ctx context.Context, orgID, environment string) (string, error)
 }
 
 // EnvironmentInfo is one OpenChoreo Environment as the BFF reads it: name,
@@ -60,19 +64,14 @@ type EnvironmentInfo struct {
 	Validation   string
 }
 
-// Thunder binding annotations, written onto the Environment by
-// deployments/scripts/setup-environment-thunder.sh. They are the NON-SECRET half
-// of the binding record; the credential itself lives in the secret store at
-// SecretPath, and a third copy of both lives in-cluster for the operator.
-//
-// aep-api runs outside the cluster, so the OpenChoreo API is the only one of the
-// binding's three projections it can read — which is exactly why the script
-// writes this one.
+// Thunder binding annotations, written onto the Environment by aectl. They are
+// the non-secret half of the binding record; the credential is the OpenChoreo
+// secret SecretRef names.
 const (
 	annThunderIssuer                   = "aep.wso2.com/thunder-issuer"
 	annThunderAdminURL                 = "aep.wso2.com/thunder-admin-url"
 	annThunderSystemResourceIdentifier = "aep.wso2.com/thunder-system-resource-identifier"
-	annThunderSecretPath               = "aep.wso2.com/thunder-secret-path"
+	annThunderSecretRef                = "aep.wso2.com/thunder-secret-ref"
 	annThunderBinding                  = "aep.wso2.com/thunder-binding"
 )
 
@@ -90,9 +89,24 @@ const (
 	annGatewayAssertionCertificate = "aep.wso2.com/gateway-assertion-certificate"
 )
 
+// annGatewayIDPKeyManager names the environment gateway's key manager for the
+// IdP of generated apps: the entry of the gateway's `jwtauth_v1.keymanagers`
+// that holds that IdP's issuer and signing keys. Written by the gateway's
+// installer (aectl's envidp, idpKeyManagerAnnotation), so the name is read
+// here and derived nowhere. The installer also wrote the entry when it
+// rendered the gateway; over a gateway it found deployed it publishes the
+// name it renders with, and renders nothing.
+const annGatewayIDPKeyManager = "aep.wso2.com/gateway-idp-keymanager"
+
+// ErrNoGatewayIDPKeyManager is the answer for an environment whose gateway
+// publishes no key manager name. It is its own error because the recovery is
+// specific: the installer that set the gateway up must run again
+// (`aectl platform install`), and no retry of the read supplies the name.
+var ErrNoGatewayIDPKeyManager = errors.New("openchoreo: environment names no gateway key manager for its IdP")
+
 // ErrNoThunderBinding is the answer for an environment that exists but has no
 // identity provider bound to it. It is its own error because the recovery is
-// specific and a caller cannot guess it: run setup-environment-thunder.sh.
+// specific: binding an environment, not retrying.
 var ErrNoThunderBinding = errors.New("openchoreo: environment has no Thunder binding")
 
 // ThunderBinding is one environment's identity provider, as the Environment
@@ -110,9 +124,9 @@ type ThunderBinding struct {
 	// SystemResourceIdentifier is the `resource` indicator every scope=system
 	// mint against this instance must carry.
 	SystemResourceIdentifier string
-	// SecretPath is where the admin client's credential lives in the secret
-	// store, keyed by (org, environment).
-	SecretPath string
+	// SecretRef names the OpenChoreo secret, in the org's namespace, holding the
+	// admin client's credential.
+	SecretRef string
 	// Name is the binding record's own name, for logs and diagnostics.
 	Name string
 	// OTelEndpoint is where this environment ingests traces — the OTLP base an
@@ -256,23 +270,61 @@ func (c *environmentClient) GetGatewayAssertion(ctx context.Context, orgID, envi
 	if strings.TrimSpace(orgID) == "" || strings.TrimSpace(environment) == "" {
 		return GatewayAssertion{}, fmt.Errorf("get gateway assertion: org and environment are both required")
 	}
+	annotations, err := c.environmentAnnotations(ctx, orgID, environment)
+	if err != nil {
+		return GatewayAssertion{}, err
+	}
+	return gatewayAssertionFromAnnotations(orgID, environment, annotations), nil
+}
+
+// GetGatewayIDPKeyManager reads the name of the environment gateway's key
+// manager for the IdP of generated apps off the Environment's annotations.
+//
+// An environment that publishes none is an ERROR, unlike a missing assertion:
+// an API behind end-user sign-in pins its tokens to this key manager, and a
+// caller handed "" would compose an API that accepts the tokens of every key
+// manager the gateway has.
+func (c *environmentClient) GetGatewayIDPKeyManager(ctx context.Context, orgID, environment string) (string, error) {
+	if strings.TrimSpace(orgID) == "" || strings.TrimSpace(environment) == "" {
+		return "", fmt.Errorf("get gateway IdP key manager: org and environment are both required")
+	}
+	annotations, err := c.environmentAnnotations(ctx, orgID, environment)
+	if err != nil {
+		return "", err
+	}
+	return gatewayIDPKeyManagerFromAnnotations(orgID, environment, annotations)
+}
+
+// gatewayIDPKeyManagerFromAnnotations is the parse, split out so it can be
+// tested without a server.
+func gatewayIDPKeyManagerFromAnnotations(orgID, environment string, annotations map[string]string) (string, error) {
+	name := strings.TrimSpace(annotations[annGatewayIDPKeyManager])
+	if name == "" {
+		return "", fmt.Errorf("%w: %s/%s has no %s annotation", ErrNoGatewayIDPKeyManager, orgID, environment, annGatewayIDPKeyManager)
+	}
+	return name, nil
+}
+
+// environmentAnnotations reads one Environment and returns its annotations:
+// the projection of every environment-level fact a gateway's installer
+// publishes for aep-api.
+func (c *environmentClient) environmentAnnotations(ctx context.Context, orgID, environment string) (map[string]string, error) {
 	resp, err := c.oc.GetEnvironmentWithResponse(ctx, orgID, environment)
 	if err != nil {
-		return GatewayAssertion{}, fmt.Errorf("failed to get environment %s/%s: %w", orgID, environment, err)
+		return nil, fmt.Errorf("failed to get environment %s/%s: %w", orgID, environment, err)
 	}
 	if resp.StatusCode() != http.StatusOK || resp.JSON200 == nil {
-		return GatewayAssertion{}, handleErrorResponse(resp.StatusCode(), ErrorResponses{
+		return nil, handleErrorResponse(resp.StatusCode(), ErrorResponses{
 			JSON401: resp.JSON401,
 			JSON403: resp.JSON403,
 			JSON404: resp.JSON404,
 			JSON500: resp.JSON500,
 		})
 	}
-	var annotations map[string]string
-	if resp.JSON200.Metadata.Annotations != nil {
-		annotations = *resp.JSON200.Metadata.Annotations
+	if resp.JSON200.Metadata.Annotations == nil {
+		return nil, nil
 	}
-	return gatewayAssertionFromAnnotations(orgID, environment, annotations), nil
+	return *resp.JSON200.Metadata.Annotations, nil
 }
 
 // gatewayAssertionFromAnnotations is the parse, split out so it can be tested
@@ -311,7 +363,7 @@ func thunderBindingFromAnnotations(orgID, environment string, annotations map[st
 		Issuer:                   strings.TrimSpace(annotations[annThunderIssuer]),
 		AdminURL:                 strings.TrimSpace(annotations[annThunderAdminURL]),
 		SystemResourceIdentifier: strings.TrimSpace(annotations[annThunderSystemResourceIdentifier]),
-		SecretPath:               strings.TrimSpace(annotations[annThunderSecretPath]),
+		SecretRef:                strings.TrimSpace(annotations[annThunderSecretRef]),
 		Name:                     strings.TrimSpace(annotations[annThunderBinding]),
 	}
 	var missing []string
@@ -320,15 +372,15 @@ func thunderBindingFromAnnotations(orgID, environment string, annotations map[st
 	}{
 		{annThunderIssuer, binding.Issuer},
 		{annThunderSystemResourceIdentifier, binding.SystemResourceIdentifier},
-		{annThunderSecretPath, binding.SecretPath},
+		{annThunderSecretRef, binding.SecretRef},
 	} {
 		if required.value == "" {
 			missing = append(missing, required.key)
 		}
 	}
 	if len(missing) > 0 {
-		return ThunderBinding{}, fmt.Errorf("%w: %s/%s is missing %s — run setup-environment-thunder.sh %s %s",
-			ErrNoThunderBinding, orgID, environment, strings.Join(missing, ", "), orgID, environment)
+		return ThunderBinding{}, fmt.Errorf("%w: %s/%s is missing %s",
+			ErrNoThunderBinding, orgID, environment, strings.Join(missing, ", "))
 	}
 	return binding, nil
 }
@@ -338,12 +390,11 @@ func thunderBindingFromAnnotations(orgID, environment string, annotations map[st
 // reasoning as the Thunder binding above: aep-api runs outside the cluster, so
 // the Environment is the one projection of the record it can read.
 const (
-	annAIGatewayEndpoint   = "aep.wso2.com/aigateway-endpoint"
-	annAIGatewayInternal   = "aep.wso2.com/aigateway-internal-endpoint"
-	annAIGatewayAdminURL   = "aep.wso2.com/aigateway-admin-url"
-	annAIGatewayGateway    = "aep.wso2.com/aigateway-gateway"
-	annAIGatewaySecretPath = "aep.wso2.com/aigateway-secret-path"
-	annAIGatewayBinding    = "aep.wso2.com/aigateway-binding"
+	annAIGatewayEndpoint = "aep.wso2.com/aigateway-endpoint"
+	annAIGatewayInternal = "aep.wso2.com/aigateway-internal-endpoint"
+	annAIGatewayAdminURL = "aep.wso2.com/aigateway-admin-url"
+	annAIGatewayGateway  = "aep.wso2.com/aigateway-gateway"
+	annAIGatewayBinding  = "aep.wso2.com/aigateway-binding"
 	// annOTelEndpoint is the environment's OTLP trace-ingest base, written by
 	// setup-environment-gateway.sh. It is NOT on the AI gateway: AMP serves
 	// /otel from the API PLATFORM gateway, a different Service on a different
@@ -388,8 +439,6 @@ type AIGatewayBinding struct {
 	AdminURL string
 	// GatewayID is the AMP gateway UUID a provider is attached to.
 	GatewayID string
-	// SecretPath is where AEP's own AMP credential lives in the secret store.
-	SecretPath string
 	// Name is the binding record's own name, for logs and diagnostics.
 	Name string
 	// OTelEndpoint is where this environment ingests traces — the OTLP base an
@@ -455,7 +504,6 @@ func aiGatewayBindingFromAnnotations(orgID, environment string, annotations map[
 		InternalEndpoint: strings.TrimSpace(annotations[annAIGatewayInternal]),
 		AdminURL:         strings.TrimSpace(annotations[annAIGatewayAdminURL]),
 		GatewayID:        strings.TrimSpace(annotations[annAIGatewayGateway]),
-		SecretPath:       strings.TrimSpace(annotations[annAIGatewaySecretPath]),
 		Name:             strings.TrimSpace(annotations[annAIGatewayBinding]),
 		OTelEndpoint:     strings.TrimSpace(annotations[annOTelEndpoint]),
 		ConsoleURL:       strings.TrimRight(strings.TrimSpace(annotations[annAMPConsoleURL]), "/"),

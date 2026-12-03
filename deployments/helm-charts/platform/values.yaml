@@ -1,10 +1,3 @@
-localSecrets:
-  # LOCAL DEV ONLY. When true, ESO ExternalSecrets and SecretStore are not
-  # deployed — the chart expects plain K8s Secrets with the right names to
-  # already exist (created by deployments/scripts/setup-local-secrets.sh).
-  # In production (false), ESO syncs secrets from OpenBao as normal.
-  enabled: false
-
 aepApi:
   replicas: 1
   image:
@@ -113,7 +106,7 @@ aeStudio:
   # The platform's one Jev (TypeSafe) key, with which aep-api classifies the
   # Issues agent's reports (bug, feature, improvement) for every org; the key
   # never reaches an org's AE Studio pod. Off: the agent asks the user the kind.
-  # On: aep-api reads OpenBao aep/jev-api-key (ESO Secret aep-jev). Import it with
+  # On: aep-api reads aep/jev-api-key from the store (ESO Secret aep-jev). Import it with
   #   ./tools/aectl/aectl-skaffold platform secret import --path aep/jev-api-key --value-file <file>
   # url: the endpoint, "" = Jev's default.
   jev:
@@ -177,19 +170,6 @@ codingAgentRunner:
   deadline: ""
   validationDeadline: ""
 
-# Coding-agent dispatch wiring.
-#
-# A run cycle is an ephemeral OpenChoreo Component created through the OC API;
-# aep-api reads its pod logs and resource tree through that same API. The only
-# switch left here is the local-dev stub toggle below.
-codingAgentDispatch:
-  openBaoDirect:
-    # LOCAL DEV ONLY. Sets OPENBAO_ADDR and OPENBAO_AUTH_ROLE on aep-api for
-    # in-process secrets delivery (Kubernetes auth, no token). NEVER set true
-    # in production — prod injects a real SecretsProvider. `aectl platform
-    # install` sets this true for local installs.
-    enabled: false
-
 # Local stand-in for cloud platform-api ProvisionOrgUnit / the org bootstrap.
 # aep-api references a per-org NAMESPACED ComponentType (kind=ComponentType) for
 # each component; the base OpenChoreo ClusterComponentType lacks the
@@ -252,7 +232,7 @@ idp:
   # for its name is deployments/scripts/env.sh (THUNDER_INTERNAL_URL).
   jwksURL: "http://platform-idp-service.platform-idp.svc.cluster.local:8090/oauth2/jwks"
   tokenURL: "http://platform-idp-service.platform-idp.svc.cluster.local:8090/oauth2/token"
-  # Who creates AE's clients on the IdP (aectl's idp.clients):
+  # Who creates AE's clients on the IdP (aectl's platform.idp.clients):
   #   thunder   aectl registers them on a ThunderID it administers. The chart
   #             then renders what only that needs: the ThunderID admin
   #             credentials aectl reads (aep-thunder-admin-creds), the secrets
@@ -270,8 +250,8 @@ idp:
   # the token. The values reach aep-api (PLATFORM_IDP_CLAIMS_*), every org's
   # AE Studio pod (AE_IDP_CLAIMS_*) and, for the org's handle, the console
   # (VITE_IDP_CLAIMS_ORG_HANDLE). Every reader of the IdP's tokens reads by
-  # them and knows no IdP. `aectl` sets them from its idp.claims config, and
-  # the defaults here are ThunderID's.
+  # them and knows no IdP. `aectl` sets them from its platform.idp.claims
+  # config, and the defaults here are ThunderID's.
   claims:
     org:
       # The claim that carries the handle the IdP knows the caller's org by.
@@ -310,9 +290,78 @@ idp:
   orgHandle: "default"
   orgNamespace: "default"
 
-openbao:
-  # Address of OpenChoreo's built-in OpenBao service.
-  addr: "http://openbao.openbao.svc.cluster.local:8200"
+# The IdP of the apps the platform builds: the one their users sign in to.
+# It is another IdP than the platform IdP above (on a default install, the
+# environment's own ThunderID). These values say how that IdP behaves where
+# IdPs differ. The defaults are ThunderID's.
+environmentIdp:
+  # What the IdP puts in the `aud` of a signed-in user's token, and so what
+  # the gateway pins on an API behind sign-in (ENVIRONMENT_IDP_AUDIENCE_RULE):
+  #   resource   the IdP honours the RFC 8707 `resource` parameter, and `aud`
+  #              is the project's own identifier. A ThunderID does this.
+  #   client-id  the IdP ignores `resource`, and `aud` is the id of the OAuth
+  #              client the web app signs in with. An Asgardeo organization
+  #              does this.
+  # Any other value stops aep-api at start.
+  audienceRule: "resource"
+  # What the IdP puts before each permission scope of a project
+  # (ENVIRONMENT_IDP_SCOPE_PREFIX). A project's design names a scope by its
+  # handle (`claims:read`); on the IdP the scope is this prefix followed by
+  # the handle. Set it for an IdP whose scope names must be unique beyond one
+  # project: in an Asgardeo organization a scope's name is unique in the
+  # whole tenant. A ThunderID needs none, because a scope there belongs to
+  # its project's own resource server.
+  #   ""                no prefix                       claims:read
+  #   "{project}:"      the project's name              notes:claims:read
+  #   "ae1:{project}:"  a label of this install first   ae1:notes:claims:read
+  # Add a label only when several installs share one IdP tenant.
+  # A set value must hold `{project}` once. One of : / . _ must come right
+  # after it, and right before it when a label comes first: a project's name
+  # cannot hold those, so they mark where it starts and ends. Use `:`, the
+  # one an Asgardeo organization has been seen to accept in a scope's name;
+  # the other three are untested there. Beside those the value may hold
+  # letters, digits and `-`. Anything else stops aep-api at start. Quote the
+  # value: a YAML value that starts with `{` is a mapping otherwise. On the
+  # command line write the braces as `\{project\}`: `--set` and
+  # `--set-string` read a bare `{…}` as a list.
+  # Set it when the install is made, before any project exists. A change on
+  # a running install is not supported: every existing project then refuses
+  # its users, and building its components again does not restore it,
+  # because a project's sign-in client keeps the scope list it was first
+  # provisioned with. On a ThunderID it must stay empty:
+  # ThunderID cannot issue a prefixed scope, so every scoped operation would
+  # be refused.
+  scopePrefix: ""
+
+platformSecrets:
+  # Namespace of aectl's source Secret (aep-platform-secrets), which the
+  # PushSecret pushes to the store. aectl creates it; Helm does not own it.
+  namespace: aep-kv
+  # The ClusterSecretStore the platform's secrets are pushed to and read from.
+  # Required: aectl passes the one its OpenChoreo plane names
+  # (spec.secretStoreRef). The store must accept "/" in key names and a
+  # property on a push, as OpenChoreo's Secret API needs too.
+  secretStore: ""
+  # The root of the platform's keys in that store: a key is
+  # <keyPrefix>/<path without aep/>, e.g. aep/postgres-password.
+  keyPrefix: aep
+
+aectl:
+  openchoreoClient:
+    # aectl's own client on the platform IdP, which it calls OpenChoreo's
+    # Secret API with. OpenChoreo grants it only secret:create and
+    # secret:update (templates/aectl/authz.yaml). Change it only on an IdP that
+    # assigns client IDs itself.
+    clientId: "aectl-openchoreo-client"
+
+secretStore:
+  # The plane OpenChoreo's Secret API stores aep-api's secrets on: OpenChoreo
+  # writes each value to that plane's secret store. Every plane of an install
+  # reads the same store, so the default plane serves builds and apps alike.
+  # OpenChoreo's control-plane chart must set features.secretManagement.enabled.
+  targetPlane:
+    kind: ClusterDataPlane
+    name: default
 
 postgres:
   version: "16"

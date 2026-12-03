@@ -50,5 +50,6 @@ does not: in-cluster hostname resolution fails in ways that surface as
 unrelated 401s, and on a node whose registry mirror is not yet migrated the
 next fresh image pull fails. Diagnose and repair with
 `deployments/scripts/restore-host-k3d-internal.sh check|apply`; the
-`deployments/` README's "After a host restart" section explains why, and covers
-the OpenBao secrets that are also lost on restart.
+`deployments/` README's "After a host restart" section explains why, and its
+"Local OpenBao restart recovery" section covers the secrets the local OpenBao
+loses on restart and how they are pushed back.

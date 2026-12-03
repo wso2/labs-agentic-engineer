@@ -140,6 +140,11 @@ type Config struct {
 	// PLATFORM_IDP_CLAIMS_* and PLATFORM_IDP_ORG_*.
 	PlatformIDP PlatformIDPDefaults
 
+	// EnvironmentIDP describes the IdP of the apps the platform builds: the
+	// one their users sign in to and their API tokens come from. It is another
+	// IdP than the platform IdP. Loaded from ENVIRONMENT_IDP_*.
+	EnvironmentIDP EnvironmentIDPConfig
+
 	// AEStudio configures the per-org AE Studio data-plane Resource. Every
 	// field is optional at boot (AE_STUDIO_*); Missing() names what Ensure
 	// needs and lacks, so an unconfigured install fails Ensure loudly instead
@@ -181,13 +186,10 @@ type Config struct {
 	// the column cipher, which seals test_users.password_sealed at rest.
 	CredentialEncryptionKey string
 
-	// OpenBaoAddr — local-only OpenBao address for the in-process
-	// OpenBao-direct secrets provider (NewOSSOptions). Empty leaves
-	// SecretsProvider nil (delivery off). Never set in cloud.
-	OpenBaoAddr string
-	// OpenBaoAuth is how aep-api logs in to OpenBao: Kubernetes auth with its
-	// service-account token. There is no static token.
-	OpenBaoAuth OpenBaoAuthConfig
+	// SecretTargetPlane is the plane OpenChoreo's Secret API stores secret
+	// values on (SECRET_TARGET_PLANE_*): its secret store is where they land.
+	// Every plane of an install reads the same store, so one plane serves all.
+	SecretTargetPlane SecretTargetPlaneConfig
 
 	GitHubAppSlug string // App's URL slug; names the platform bot sender (githubBotLogin)
 
@@ -270,6 +272,7 @@ func (c Config) Validate() error {
 	}
 	errs = append(errs, c.PlatformIDP.claimsErrors()...)
 	errs = append(errs, c.PlatformIDP.singleOrgErrors()...)
+	errs = append(errs, c.EnvironmentIDP.errors()...)
 	if len(errs) > 0 {
 		return fmt.Errorf("configuration errors:\n%s", strings.Join(errs, "\n"))
 	}
@@ -294,6 +297,137 @@ type KubeAPIConfig struct {
 	BearerToken string
 	TokenFile   string
 	CAFile      string
+}
+
+// AudienceRule says what the IdP of generated apps puts in the `aud` of a
+// signed-in user's token, and so which audiences the gateway pins on an API
+// behind sign-in. IdPs differ here and no standard decides, so it is a
+// setting of the install and no code asks which IdP it is. This is the one
+// spelling of its values: the deployer (projects) acts on this type.
+type AudienceRule string
+
+const (
+	// AudienceRuleResource: the IdP honours the RFC 8707 `resource` parameter
+	// the web app sends, so `aud` is the project's resource-server identifier.
+	// A ThunderID does this.
+	AudienceRuleResource AudienceRule = "resource"
+	// AudienceRuleClientID: the IdP ignores `resource` and puts the OAuth
+	// client's id in `aud`, so the audiences are the ids of the project's
+	// sign-in clients.
+	AudienceRuleClientID AudienceRule = "client-id"
+)
+
+// ScopePrefix is what the IdP of generated apps has before each permission
+// scope of a project. A project's handles stay as its security.json declares
+// them (`claims:read`); a scope's name on the IdP is the project's prefix
+// followed by the handle. An IdP whose scope names must be unique beyond one
+// project needs a prefix. A ThunderID needs none, because a scope there
+// belongs to its project's own resource server.
+//
+// The value is a text that holds scopePrefixProject once, the place the
+// project's name goes: `{project}:` gives `notes:claims:read`. The empty value
+// is no prefix. Before the project's name an install can put a label of its
+// own, `ae1:{project}:`, so that two installs on one IdP do not share a name.
+//
+// A project's name can hold letters, digits and `-`, and can start with a
+// digit. So the project's name is fenced on both sides by a character it
+// cannot hold (scopePrefixBoundary): the character right after it, and the
+// last character of a label before it. Without the fences two prefixes meet:
+// `{project}-` gives `notes-x-claims:read` for project `notes` with the handle
+// `x-claims:read` and for project `notes-x` with `claims:read`, and
+// `ae{project}:` with project `1x` is `ae1{project}:` with project `x`.
+//
+// Set it when the install is made, before any project exists. A change on a
+// running install is not supported and leaves every existing project
+// refusing its users: the sign-in client's scope list is written once, when
+// a project's sign-in is first provisioned (a build does not provision a
+// sign-in binding that is already Ready again), and a release keeps the
+// gateway policy it was cut with. Building the components again does not
+// restore it.
+type ScopePrefix string
+
+// scopePrefixProject is where a ScopePrefix names the project.
+const scopePrefixProject = "{project}"
+
+// scopePrefixBoundary holds the characters that may fence the project's name
+// in a ScopePrefix. A project's name is a DNS label (letters, digits and `-`),
+// so none of these can be part of one. Of the four, `:` is the one an
+// Asgardeo organization has been seen to accept in a scope's name.
+const scopePrefixBoundary = ":/._"
+
+// For returns the prefix of one project's scopes: the text with the project's
+// name in it, or nothing when the install sets no prefix. This is the one
+// place the text is expanded. The name is lowercased, as the project's
+// resource-server identifier does it, so a project's name in another case
+// cannot give a second spelling of one scope.
+func (p ScopePrefix) For(project string) string {
+	if p == "" {
+		return ""
+	}
+	return strings.ReplaceAll(string(p), scopePrefixProject, strings.ToLower(strings.TrimSpace(project)))
+}
+
+// errors refuses a prefix that does not name the project exactly once, that
+// does not fence the project's name with a boundary character on each side
+// that has text, or that holds a character a scope's name may not carry
+// everywhere.
+func (p ScopePrefix) errors() []string {
+	if p == "" {
+		return nil
+	}
+	if strings.Count(string(p), scopePrefixProject) != 1 {
+		return []string{fmt.Sprintf("ENVIRONMENT_IDP_SCOPE_PREFIX must hold %s once, got %q: a prefix two projects share makes their scopes one name on the IdP",
+			scopePrefixProject, string(p))}
+	}
+	before, after, _ := strings.Cut(string(p), scopePrefixProject)
+	if after == "" || !strings.ContainsRune(scopePrefixBoundary, rune(after[0])) {
+		return []string{fmt.Sprintf("ENVIRONMENT_IDP_SCOPE_PREFIX must have one of %q right after %s, got %q: without it two projects can give one scope name",
+			scopePrefixBoundary, scopePrefixProject, string(p))}
+	}
+	if before != "" && !strings.ContainsRune(scopePrefixBoundary, rune(before[len(before)-1])) {
+		return []string{fmt.Sprintf("ENVIRONMENT_IDP_SCOPE_PREFIX must have one of %q right before %s when text comes before it, got %q: without it two installs can give one scope name",
+			scopePrefixBoundary, scopePrefixProject, string(p))}
+	}
+	// What is left is the install's own text. It is kept to the characters
+	// every IdP takes in a scope's name: a space ends a scope in a token
+	// (RFC 6749 section 3.3), and a brace here is a placeholder this build
+	// does not know.
+	for _, r := range strings.ReplaceAll(string(p), scopePrefixProject, "") {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("-_.:/", r):
+		default:
+			return []string{fmt.Sprintf("ENVIRONMENT_IDP_SCOPE_PREFIX may hold %s, letters, digits and - _ . : / only, got %q",
+				scopePrefixProject, string(p))}
+		}
+	}
+	return nil
+}
+
+// EnvironmentIDPConfig says how the IdP of generated apps behaves, where IdPs
+// differ and no standard decides.
+type EnvironmentIDPConfig struct {
+	// AudienceRule is read from ENVIRONMENT_IDP_AUDIENCE_RULE. Unset is
+	// AudienceRuleResource, and Load is the one place that says so: Validate
+	// and the deployer both refuse a value that is not one of the two.
+	AudienceRule AudienceRule
+	// ScopePrefix is read from ENVIRONMENT_IDP_SCOPE_PREFIX. Unset is no
+	// prefix.
+	ScopePrefix ScopePrefix
+}
+
+// errors refuses a scope prefix that is not well formed (ScopePrefix.errors)
+// and an audience rule this build does not know. A rule taken for another
+// would pin every API behind sign-in to an audience its tokens never carry,
+// and every call would be refused with nothing in the config to say why.
+func (e EnvironmentIDPConfig) errors() []string {
+	errs := e.ScopePrefix.errors()
+	switch e.AudienceRule {
+	case AudienceRuleResource, AudienceRuleClientID:
+		return errs
+	}
+	return append(errs, fmt.Sprintf("ENVIRONMENT_IDP_AUDIENCE_RULE must be %q or %q, got %q",
+		AudienceRuleResource, AudienceRuleClientID, e.AudienceRule))
 }
 
 // PlatformIDPDefaults are the issuer + JWKS URL of the cluster's
@@ -486,14 +620,10 @@ type ObservabilityConfig struct {
 	BaseURL string
 }
 
-// OpenBaoAuthConfig is aep-api's Kubernetes-auth login to OpenBao
-// (OPENBAO_AUTH_*). The role binds service account aep-api in wso2-aep to the
-// write-only aep-api-writer policy; deployments/scripts/openbao-aep-api-auth.sh
-// creates both.
-type OpenBaoAuthConfig struct {
-	Role      string // OPENBAO_AUTH_ROLE, default aep-api
-	Mount     string // OPENBAO_AUTH_MOUNT, default kubernetes
-	TokenPath string // OPENBAO_AUTH_TOKEN_PATH, default the pod's projected service-account token
+// SecretTargetPlaneConfig names an OpenChoreo plane by kind and name.
+type SecretTargetPlaneConfig struct {
+	Kind string // SECRET_TARGET_PLANE_KIND, default ClusterDataPlane
+	Name string // SECRET_TARGET_PLANE_NAME, default default
 }
 
 // AgentManagerConfig holds the machine credentials AEP calls Agent Manager

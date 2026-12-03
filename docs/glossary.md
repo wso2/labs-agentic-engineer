@@ -93,18 +93,19 @@ addition.
 AEP selects one secrets provider per process (no fallback chain):
 - **Cloud / overlay:** SM-API HTTP client (`ManagesSecretReferences()=true`) —
   the server owns `SecretReference` CR creation.
-- **Local / OSS:** in-process OpenBao-direct provider when `OPENBAO_ADDR` is
-  set; it logs in by Kubernetes auth (role `aep-api`, write-only policy
-  `aep-api-writer`, no static token). The provider writes KV only
-  (`ManagesSecretReferences()=false`); the high-level client authors
-  `SecretReference` CRs via OpenChoreo into the Workload control-plane
-  namespace (not the vault `wc-…` segment). See
+- **Local / OSS:** OpenChoreo's Secret API (`ManagesSecretReferences()=true`)
+  — OpenChoreo writes the value to the target plane's secret store and creates
+  the `SecretReference` in the Workload control-plane namespace. See
   `services/aep-api/design/composition-seam.md`.
 
 ### `OpenBao`
-HashiCorp Vault fork. Local/OSS secret KV backend behind the
-`secretsprovider` / `secretmanagersvc` abstraction (OpenBao-direct provider).
-Cloud overlay may use a different backend via SM-API.
+HashiCorp Vault fork. The local/OSS secret store behind OpenChoreo's planes
+(their `ClusterSecretStore`). Neither aep-api nor aectl talks to it: aep-api
+stores secrets through OpenChoreo, and aectl writes the platform's own
+secrets into a Kubernetes Secret (`aep-platform-secrets`) that the platform
+chart's PushSecret pushes to that same store, whose name aectl reads from the
+plane. Cloud overlay may use a different
+backend via SM-API.
 
 ### `effective-key` — retired
 The git-service endpoint that returned the org's Anthropic key for the spec
@@ -219,10 +220,10 @@ environment's gateway. ADR-0029.
 How an environment says which T2 is its own, and how each consumer reaches it:
 ConfigMap `thunder-binding-<org>-<env>` (selected by
 `aep.wso2.com/kind=thunder-binding` + `/org` + `/env`), the credential mirrored
-as a Secret into `thunder-app-operator-system` for `thunder-app` and into
-OpenBao at `secret/aep/thunder/<org>/<env>` for `aep-api`, and the non-secret
-half projected onto the OpenChoreo `Environment` as `aep.wso2.com/thunder-*`
-annotations. Nothing derives an issuer from a name; everything reads the record.
+as a Secret into `thunder-app-operator-system` for `thunder-app` and stored
+through OpenChoreo's Secret API as `thunder-binding-<org>-<env>` for `aep-api`,
+and the non-secret half projected onto the OpenChoreo `Environment` as
+`aep.wso2.com/thunder-*` annotations. Nothing derives an issuer from a name; everything reads the record.
 
 ### Environment gateway
 The API Platform gateway for one environment — `api-platform-<org>-<env>` in
@@ -235,7 +236,7 @@ on every RestApi; `aep-api` derives the same host in
 `internal/projects/gateway_address.go`.
 
 ### Thunder application
-A `platform-resource` dependency (`resourceType: thunder-app`) representing a
+A `platform-resource` dependency (`resourceType: idp-app`) representing a
 per-project OAuth (PKCE) client registered on the **environment's** Thunder.
 Declared under the *same* dependency name by both the SPA performing sign-in and
 the service whose API it protects. Provisioned like any other platform resource
@@ -277,7 +278,7 @@ other key is rejected with 401.
 
 - `lab-aep/` — this repo. Platform code.
 - `agent-manager/` — OSS open-core AM (the reference "right way"). Source of
-  the `secretmanagersvc` interfaces + the `openbao` provider to port.
+  the `secretmanagersvc` interfaces.
 - `agent-platform/` — Enterprise AM superset deployed on WSO2 Cloud. Source
   of the `secret-manager-api` provider (private overlay artifact).
 - `wso2cloud/` — wso2cloud platform code. `backend/core/internal/ou/` is the
@@ -298,7 +299,7 @@ other key is rejected with 401.
 org-published component, addressed by project-prefixed catalog name),
 `external` (third-party service consumed via configured values), and
 `platform-resource` (platform-provisioned infrastructure from a typed catalog,
-e.g. `postgres-cnpg`, `thunder-app`). Authored in
+e.g. `postgres-cnpg`, `idp-app`). Authored in
 `specs/design/components/<name>/design.json`
 under `dependencies[]`. The word **connection** is banned for these concepts —
 in OC it means a consumed endpoint (WorkloadConnection), the opposite side.
@@ -322,7 +323,7 @@ The org-namespaced OpenChoreo `ResourceType` (ADR-0009). Domain terms live in
 External resource**, **consumption instructions**.
 
 A Registered External's values are org-held (org-catalog vault path); a Project
-External's values are per-project. Secret bytes never leave SM-API/OpenBao.
+External's values are per-project. Secret bytes never leave the secret store.
 After aep-api restart the ResourceType still marks Registered (ADR-0021). The
 design agent discovers rows via MCP `list_external_resources`.
 

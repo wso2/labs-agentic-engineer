@@ -198,6 +198,15 @@ spec:
                   name: aep-org-client-secrets
                   key: PLATFORM_IDP_ORG_STUDIO_SECRET
                   optional: true
+            # The IdP of generated apps: what it puts in a signed-in user's
+            # `aud`, which decides the audience aep-api pins on an API behind
+            # sign-in (values.yaml environmentIdp.audienceRule).
+            - name: ENVIRONMENT_IDP_AUDIENCE_RULE
+              value: {{ .Values.environmentIdp.audienceRule | quote }}
+            # What that IdP has before each permission scope of a project
+            # (values.yaml environmentIdp.scopePrefix). Empty is no prefix.
+            - name: ENVIRONMENT_IDP_SCOPE_PREFIX
+              value: {{ .Values.environmentIdp.scopePrefix | quote }}
             - name: AGENT_PLATFORM_URL
               value: "http://aep-api.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.aepApi.port }}"
             # The Claude Code runner image, used by both task kinds.
@@ -335,18 +344,11 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
-            # OpenBao-direct secrets delivery (local-only). Cloud injects a
-            # different SecretsProvider via the overlay; OPENBAO_* must be
-            # absent there. No static token: aep-api logs in by Kubernetes
-            # auth as its own service account (the projected token this pod
-            # mounts), and the role binds it to the write-only aep-api-writer
-            # policy (deployments/scripts/openbao-aep-api-auth.sh).
-            {{- if .Values.codingAgentDispatch.openBaoDirect.enabled }}
-            - name: OPENBAO_ADDR
-              value: {{ .Values.openbao.addr | quote }}
-            - name: OPENBAO_AUTH_ROLE
-              value: aep-api
-            {{- end }}
+            # Secrets are stored through OpenChoreo's Secret API, on this plane.
+            - name: SECRET_TARGET_PLANE_KIND
+              value: {{ .Values.secretStore.targetPlane.kind | quote }}
+            - name: SECRET_TARGET_PLANE_NAME
+              value: {{ .Values.secretStore.targetPlane.name | quote }}
             # secrets — all values sourced from ESO-synced K8s Secrets (written by aep init)
             - name: POSTGRES_PASSWORD
               valueFrom:

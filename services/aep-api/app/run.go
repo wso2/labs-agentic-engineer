@@ -62,7 +62,7 @@ func Run(opts Options) error {
 		RequestAuthStrategy:    opts.RequestAuthStrategy,
 		ImpersonateOrgResolver: resolver,
 		SecretsProvider:        secretsProvider,
-		OpenBaoAuth:            opts.openBaoAuth,
+		OpenChoreoSecrets:      opts.openChoreoSecrets,
 		ResourceLabels:         opts.ResourceLabels,
 	}
 	application, err := intapp.Assemble(cfg, infra, seam)

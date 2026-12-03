@@ -254,7 +254,7 @@ func TestEnvironmentClient_GetThunderBinding_ReadsTheAnnotations(t *testing.T) {
 					"aep.wso2.com/thunder-issuer":                     "http://default-idp.amp.localhost:8080",
 					"aep.wso2.com/thunder-admin-url":                  "http://thunder-acme-default-service.thunder-acme-default.svc.cluster.local:8090",
 					"aep.wso2.com/thunder-system-resource-identifier": "http://default-idp.amp.localhost:8080/mcp",
-					"aep.wso2.com/thunder-secret-path":                "secret/aep/thunder/acme/default",
+					"aep.wso2.com/thunder-secret-ref":                 "thunder-binding-acme-default",
 					"aep.wso2.com/thunder-binding":                    "thunder-binding-acme-default",
 					"openchoreo.dev/description":                      "an unrelated annotation",
 				},
@@ -275,7 +275,7 @@ func TestEnvironmentClient_GetThunderBinding_ReadsTheAnnotations(t *testing.T) {
 		Issuer:                   "http://default-idp.amp.localhost:8080",
 		AdminURL:                 "http://thunder-acme-default-service.thunder-acme-default.svc.cluster.local:8090",
 		SystemResourceIdentifier: "http://default-idp.amp.localhost:8080/mcp",
-		SecretPath:               "secret/aep/thunder/acme/default",
+		SecretRef:                "thunder-binding-acme-default",
 		Name:                     "thunder-binding-acme-default",
 	}
 	if got != want {
@@ -298,8 +298,10 @@ func TestEnvironmentClient_GetThunderBinding_UnboundEnvironment(t *testing.T) {
 	if !errors.Is(err, ErrNoThunderBinding) {
 		t.Fatalf("want ErrNoThunderBinding, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "setup-environment-thunder.sh acme staging") {
-		t.Fatalf("the error must name the fix, got: %v", err)
+	for _, want := range []string{"acme/staging", annThunderSecretRef} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the error must name the environment and what it lacks (%q), got: %v", want, err)
+		}
 	}
 }
 
@@ -310,16 +312,16 @@ func TestEnvironmentClient_GetThunderBinding_UnboundEnvironment(t *testing.T) {
 func TestEnvironmentClient_GetThunderBinding_PartialBindingIsAbsent(t *testing.T) {
 	for name, annotations := range map[string]map[string]string{
 		"no resource indicator": {
-			"aep.wso2.com/thunder-issuer":      "http://default-idp.amp.localhost:8080",
-			"aep.wso2.com/thunder-secret-path": "secret/aep/thunder/acme/default",
+			"aep.wso2.com/thunder-issuer":     "http://default-idp.amp.localhost:8080",
+			"aep.wso2.com/thunder-secret-ref": "thunder-binding-acme-default",
 		},
-		"no credential path": {
+		"no credential reference": {
 			"aep.wso2.com/thunder-issuer":                     "http://default-idp.amp.localhost:8080",
 			"aep.wso2.com/thunder-system-resource-identifier": "http://default-idp.amp.localhost:8080/mcp",
 		},
 		"no issuer": {
 			"aep.wso2.com/thunder-system-resource-identifier": "http://default-idp.amp.localhost:8080/mcp",
-			"aep.wso2.com/thunder-secret-path":                "secret/aep/thunder/acme/default",
+			"aep.wso2.com/thunder-secret-ref":                 "thunder-binding-acme-default",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -338,7 +340,7 @@ func TestEnvironmentClient_GetThunderBinding_AdminURLIsOptional(t *testing.T) {
 	got, err := thunderBindingFromAnnotations("acme", "default", map[string]string{
 		"aep.wso2.com/thunder-issuer":                     "http://default-idp.amp.localhost:8080",
 		"aep.wso2.com/thunder-system-resource-identifier": "http://default-idp.amp.localhost:8080/mcp",
-		"aep.wso2.com/thunder-secret-path":                "secret/aep/thunder/acme/default",
+		"aep.wso2.com/thunder-secret-ref":                 "thunder-binding-acme-default",
 	})
 	if err != nil {
 		t.Fatalf("a binding with no admin URL must still be usable: %v", err)
@@ -350,11 +352,10 @@ func TestEnvironmentClient_GetThunderBinding_AdminURLIsOptional(t *testing.T) {
 
 func TestAIGatewayBindingFromAnnotations(t *testing.T) {
 	ann := map[string]string{
-		annAIGatewayEndpoint:   "http://ai-gateway.amp.localhost:8084",
-		annAIGatewayAdminURL:   "http://api.amp.localhost:8080/api/v1",
-		annAIGatewayGateway:    "gw-uuid",
-		annAIGatewaySecretPath: "secret/aep/amp/default",
-		annAIGatewayBinding:    "ai-gateway-default-default",
+		annAIGatewayEndpoint: "http://ai-gateway.amp.localhost:8084",
+		annAIGatewayAdminURL: "http://api.amp.localhost:8080/api/v1",
+		annAIGatewayGateway:  "gw-uuid",
+		annAIGatewayBinding:  "ai-gateway-default-default",
 	}
 	got, err := aiGatewayBindingFromAnnotations("default", "default", ann)
 	if err != nil {
@@ -475,6 +476,69 @@ func TestGatewayAssertionFromAnnotations_CertWithoutIssuerIsAbsent(t *testing.T)
 	}
 	if got.Certificate != "" || got.Header != "" {
 		t.Fatalf("an absent assertion must carry nothing, got %+v", got)
+	}
+}
+
+// ---- the gateway's key manager for the IdP ----------------------------------
+
+// The gateway's installer publishes the NAME of the key manager it gave the
+// gateway for the IdP of generated apps. An API behind end-user sign-in pins
+// its tokens to that name, so the read hands back exactly what was published.
+func TestEnvironmentClient_GetGatewayIDPKeyManager_ReadsTheAnnotation(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		writeJSON(t, w, http.StatusOK, map[string]any{
+			"metadata": map[string]any{
+				"name": "default",
+				"annotations": map[string]string{
+					"aep.wso2.com/gateway-idp-keymanager":   "  ThunderKeyManager ",
+					"aep.wso2.com/gateway-assertion-issuer": "an unrelated annotation",
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	got, err := newTestEnvironmentClient(t, srv).GetGatewayIDPKeyManager(context.Background(), "acme", "default")
+	if err != nil {
+		t.Fatalf("GetGatewayIDPKeyManager: %v", err)
+	}
+	if gotPath != "/api/v1/namespaces/acme/environments/default" {
+		t.Fatalf("path = %q", gotPath)
+	}
+	if got != "ThunderKeyManager" {
+		t.Fatalf("key manager = %q, want the published name", got)
+	}
+}
+
+// An environment that publishes none IS an error, unlike a missing assertion:
+// "" handed to a deploy would compose an API that accepts the tokens of every
+// key manager the gateway has. The error is its own, because the recovery is
+// to run the gateway's installer again, not to retry the read.
+func TestEnvironmentClient_GetGatewayIDPKeyManager_UnpublishedIsAnError(t *testing.T) {
+	for name, annotations := range map[string]map[string]string{
+		"no annotations": nil,
+		"blank value":    {"aep.wso2.com/gateway-idp-keymanager": "  "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				meta := map[string]any{"name": "staging"}
+				if annotations != nil {
+					meta["annotations"] = annotations
+				}
+				writeJSON(t, w, http.StatusOK, map[string]any{"metadata": meta})
+			}))
+			defer srv.Close()
+
+			got, err := newTestEnvironmentClient(t, srv).GetGatewayIDPKeyManager(context.Background(), "acme", "staging")
+			if !errors.Is(err, ErrNoGatewayIDPKeyManager) {
+				t.Fatalf("err = %v, want ErrNoGatewayIDPKeyManager", err)
+			}
+			if got != "" {
+				t.Fatalf("an unpublished key manager must read as no name, got %q", got)
+			}
+		})
 	}
 }
 

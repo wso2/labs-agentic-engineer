@@ -172,18 +172,13 @@ type Config struct {
 
 	// Kubeconfig is forwarded to every kubectl/helm invocation; empty uses
 	// the default (~/.kube/config or in-cluster).
-	Kubeconfig string
+	Kubeconfig     string
+	BindingSecrets BindingSecrets
+}
 
-	// OpenBaoNamespace, OpenBaoRelease, OpenBaoServiceAccount, and
-	// OpenBaoWriteRole address the same OpenBao instance
-	// cmd.provisionOpenBao already writes T1's secrets into — passed in
-	// rather than re-declared here so cmd's own constants
-	// (ocOpenBaoNamespace/ocOpenBaoRelease/ocOpenBaoSA/ocWriteRole) stay the
-	// single source of truth for them.
-	OpenBaoNamespace      string
-	OpenBaoRelease        string
-	OpenBaoServiceAccount string
-	OpenBaoWriteRole      string
+// BindingSecrets stores the binding's credential where aep-api reads it.
+type BindingSecrets interface {
+	PutSecret(ctx context.Context, namespace, name string, data map[string]string) error
 }
 
 // maxReleaseName is Helm's own release-name limit. releaseName's result also

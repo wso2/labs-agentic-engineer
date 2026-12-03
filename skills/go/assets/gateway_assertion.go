@@ -55,6 +55,15 @@
 // NewVerifierFromEnv fails when SOME but not all are set: a half-configured
 // environment is a broken deployment, and guessing at it hides the break.
 //
+// One more variable is optional and stands apart from those three:
+//
+//	GATEWAY_SCOPE_PREFIX           what the identity provider has before each
+//	                               of the project's scopes
+//
+// The platform sets it only where the provider names a scope with a prefix.
+// This file takes the prefix off (handlesOf), so Caller.Scopes holds the
+// handles the contract declares on every platform.
+//
 // # ⚠️ TEMPORARY FALLBACK — read this before relying on this service
 //
 // When all three are ABSENT, NewVerifierFromEnv no longer fails. It returns a
@@ -120,6 +129,10 @@ type Caller struct {
 	// Scopes are the whole handles the caller holds. Compared with ==, never
 	// with strings.Contains: `claims:read` is a prefix of `claims:read-all`,
 	// and the gateway compares them as whole strings too.
+	//
+	// They are the handles the contract declares, on every platform. Where the
+	// identity provider names a scope with a prefix, the prefix is already off
+	// (see handlesOf), so no reader of this field ever spells one.
 	Scopes []string
 	// OrgHandle is the assertion's `ouHandle` — the organization unit the
 	// caller signed in to. Empty when the identity provider sent none.
@@ -185,6 +198,44 @@ type Verifier struct {
 	// check. Small on purpose: the assertion is minted per request and lives
 	// 15 minutes, so nothing legitimate needs more.
 	leeway time.Duration
+	// scopePrefix is what the identity provider has before each of this
+	// project's permission scopes, from GATEWAY_SCOPE_PREFIX. Empty on a
+	// platform whose provider has none, which sets no such variable.
+	scopePrefix string
+}
+
+// scopePrefixFromEnv reads the optional variable. It is not one of the three a
+// service cannot verify without, and it is read in the fallback mode too: the
+// platform sets it wherever the identity provider names a scope with a prefix,
+// so its absence means "no prefix" and is never a broken deployment.
+func scopePrefixFromEnv() string {
+	return strings.TrimSpace(os.Getenv("GATEWAY_SCOPE_PREFIX"))
+}
+
+// handlesOf turns the scopes a caller's token carries into the handles the
+// contract declares.
+//
+// Some identity providers need a scope's name to be unique beyond one project.
+// There the platform names each of the project's scopes with a prefix, and the
+// caller's token carries `<prefix>claims:read`. This is the ONE place the
+// prefix comes off, so HasScope and every reader of Caller.Scopes see
+// `claims:read`.
+//
+// With a prefix, a scope is a handle only if it carries the prefix: an entry
+// without it is left out. The project's own scopes all carry it there, so a
+// bare `claims:read` came from somewhere else and is not one the caller holds.
+// With no prefix the scopes are the handles, as they stand.
+func handlesOf(scopes []string, prefix string) []string {
+	if prefix == "" {
+		return scopes
+	}
+	handles := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		if strings.HasPrefix(scope, prefix) && len(scope) > len(prefix) {
+			handles = append(handles, scope[len(prefix):])
+		}
+	}
+	return handles
 }
 
 // NewVerifierFromEnv builds the verifier from the three variables the platform
@@ -207,7 +258,7 @@ func NewVerifierFromEnv() (*Verifier, error) {
 			"can reach this one can now claim any identity and any scope. Provision the "+
 			"environment gateway's backend-JWT keypair to restore verification.",
 			"header", forwarded)
-		return &Verifier{header: forwarded, leeway: 60 * time.Second, verifying: false}, nil
+		return &Verifier{header: forwarded, leeway: 60 * time.Second, verifying: false, scopePrefix: scopePrefixFromEnv()}, nil
 	}
 	switch {
 	case certPEM == "":
@@ -234,7 +285,7 @@ func NewVerifierFromEnv() (*Verifier, error) {
 	// nothing on its own and expires on a schedule that has nothing to do with
 	// this request. What must be fresh is the ASSERTION, and its `exp` is
 	// checked on every one.
-	return &Verifier{key: key, issuer: issuer, header: header, leeway: 60 * time.Second, verifying: true}, nil
+	return &Verifier{key: key, issuer: issuer, header: header, leeway: 60 * time.Second, verifying: true, scopePrefix: scopePrefixFromEnv()}, nil
 }
 
 // Middleware verifies the assertion, if the request carries one, and puts the
@@ -354,7 +405,7 @@ func (v *Verifier) Verify(token string, now time.Time) (Caller, error) {
 		UserID: claims.Subject,
 		// Space-separated, as OAuth 2.0 spells a scope list. strings.Fields
 		// rather than strings.Split(" ") so a double space is not a scope.
-		Scopes:    strings.Fields(claims.Scope),
+		Scopes:    handlesOf(strings.Fields(claims.Scope), v.scopePrefix),
 		OrgHandle: claims.OrgHandle,
 	}, nil
 }
@@ -405,7 +456,7 @@ func (v *Verifier) decodeUnverified(r *http.Request, raw string) (Caller, error)
 	if orgHandle == "" {
 		orgHandle = strings.TrimSpace(r.Header.Get(hdrUserOU))
 	}
-	return Caller{UserID: subject, Scopes: scopes, OrgHandle: orgHandle}, nil
+	return Caller{UserID: subject, Scopes: handlesOf(scopes, v.scopePrefix), OrgHandle: orgHandle}, nil
 }
 
 // decodeSegment decodes one base64url JWT segment. Raw (unpadded) encoding is

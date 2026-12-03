@@ -173,7 +173,7 @@ _Avoid_: shared mode, inherit (nothing is copied — the same key is read).
 **Platform resource**:
 A dependency kind: platform-provisioned infrastructure from a typed catalog
 (`resourceType`), approved and provisioned by the user in the console drawer —
-e.g. `postgres-cnpg`, `thunder-app`. Authored under a component's
+e.g. `postgres-cnpg`, `idp-app`. Authored under a component's
 `dependencies[]` in `design.json`; resolved against live platform state, never
 a stored "connected/not" flag.
 _Avoid_: connection (in OpenChoreo that names a consumed endpoint — the
@@ -306,7 +306,7 @@ _Avoid_: reserved name, well-known type name (no resource type's name is ever
 meaningful to the platform itself).
 
 **Thunder application**:
-A platform resource (`resourceType: thunder-app`) representing a per-project
+A platform resource (`resourceType: idp-app`) representing a per-project
 OAuth client on the Platform IdP. Declared under the same dependency name by
 both the SPA that signs users in and the service whose API it protects — the
 architect proposes it when the spec implies end-user sign-in; the user
@@ -650,6 +650,14 @@ Its value lives only in the vault; the platform database records just the name o
 its **SecretReference**, and a recorded name means the secret is set. The two
 client secrets belong to the org's **Publisher client** and its `ae-studio` client.
 _Avoid_: credential (too broad), key (only two of the six hold an LLM credential).
+
+**Platform secret**:
+A secret the platform itself needs to run, not any organization's: the
+database password, the secrets of the platform IdP's clients, the webhook relay
+seed. The installer writes each one once into the platform's own secret
+source; the vault holds a copy.
+_Avoid_: org secret (that is an organization's), vault secret (the vault holds
+only the copy).
 
 ## Requirements model (`skills/prd-contract`, `services/aep-api/internal/platform/reqspec`)
 

@@ -1,4 +1,3 @@
-{{- if not .Values.localSecrets.enabled }}
 # Namespace for the thunder-app-operator. The operator carries no Thunder
 # credentials of its own: it resolves the Thunder for each ThunderApplication
 # from that (org, environment)'s binding record — a ConfigMap labelled
@@ -13,4 +12,3 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
     app.kubernetes.io/part-of: wso2-agentic-engineer
-{{- end }}

@@ -20,11 +20,8 @@ import (
 	"fmt"
 
 	"github.com/wso2/aep/aep-api/internal/clients/oauth"
-	"github.com/wso2/aep/aep-api/internal/clients/secretmanagersvc/providers/openbao"
 	"github.com/wso2/aep/aep-api/internal/config"
-	"github.com/wso2/aep/aep-api/internal/platform/secrets"
 	"github.com/wso2/aep/aep-api/ocauth"
-	"github.com/wso2/aep/aep-api/secretsprovider"
 )
 
 // NewM2MAuthProvider wraps oauth.NewTokenProvider as a public ocauth.AuthProvider
@@ -35,9 +32,8 @@ func NewM2MAuthProvider(tokenURL, clientID, clientSecret, hostHeader string) oca
 
 // NewOSSOptions loads and validates config, then returns Options for the OSS
 // direct-OC entry: M2M AuthProvider when service-auth env is set,
-// DirectOCStrategy, a nil impersonation resolver, and an OpenBao-direct
-// SecretsProvider when OPENBAO_ADDR is configured (nil = delivery off), logged
-// in by Kubernetes auth (OPENBAO_AUTH_*; no static token).
+// DirectOCStrategy, a nil impersonation resolver, secrets stored through
+// OpenChoreo's Secret API (on SECRET_TARGET_PLANE_*).
 func NewOSSOptions() (Options, error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -54,27 +50,10 @@ func NewOSSOptions() (Options, error) {
 		)
 	}
 
-	var secretsProvider secretsprovider.Provider
-	var openBaoAuth secrets.VaultAuth
-	if cfg.OpenBaoAddr != "" {
-		// One session for the process: the provider here and the binding
-		// reader Assemble builds log in once between them, lazily.
-		openBaoAuth = secrets.NewKubernetesAuth(cfg.OpenBaoAuth.Role, cfg.OpenBaoAuth.Mount, cfg.OpenBaoAuth.TokenPath)
-		p, err := openbao.NewProvider(&secretsprovider.OpenBaoConfig{
-			Server: cfg.OpenBaoAddr,
-			Path:   "secret",
-		}, openBaoAuth)
-		if err != nil {
-			return Options{}, fmt.Errorf("openbao secrets provider: %w", err)
-		}
-		secretsProvider = p
-	}
-
 	return Options{
 		AuthProvider:           authProvider,
 		RequestAuthStrategy:    DirectOCStrategy{},
 		ImpersonateOrgResolver: nil,
-		SecretsProvider:        secretsProvider,
-		openBaoAuth:            openBaoAuth,
+		openChoreoSecrets:      true,
 	}, nil
 }

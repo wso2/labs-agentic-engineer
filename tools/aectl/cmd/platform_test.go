@@ -89,6 +89,28 @@ func TestPollAlterPostgresRolePassword_TimesOutOnPersistentFailure(t *testing.T)
 	}
 }
 
+// The secret store's target plane reaches the chart only when config names
+// it; unset leaves the chart default (ClusterDataPlane/default).
+func TestSecretStoreOverrides(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind, plane string
+		want        []string
+	}{
+		"neither set": {"", "", nil},
+		"both set": {"DataPlane", "edge", []string{
+			"--set", "secretStore.targetPlane.kind=DataPlane",
+			"--set", "secretStore.targetPlane.name=edge",
+		}},
+		"only the name": {"", "edge", []string{"--set", "secretStore.targetPlane.name=edge"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := secretStoreOverrides(tc.kind, tc.plane); !slices.Equal(got, tc.want) {
+				t.Fatalf("secretStoreOverrides(%q, %q) = %v, want %v", tc.kind, tc.plane, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestAEStudioOverrides(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("tls.enabled", false)
@@ -115,7 +137,7 @@ func TestAEStudioOverrides(t *testing.T) {
 // testPlatformIDP is the local ThunderID as discovery names it, with the
 // in-cluster endpoints on thunder.url: the values every install so far wrote
 // by appending the paths by hand.
-// presetClaims is the idp.claims block of a shipped preset with nothing laid
+// presetClaims is the platform.idp.claims block of a shipped preset with nothing laid
 // over it, for fixtures.
 func presetClaims(name string) idpclaims.Resolved {
 	r, err := idpclaims.Resolve(name, func(string) (string, idpclaims.Source) { return "", "" })
@@ -142,7 +164,7 @@ var testPlatformIDP = platformIDP{
 	},
 }
 
-// textLikeClaims is an idp.claims block whose values look like another type
+// textLikeClaims is a platform.idp.claims block whose values look like another type
 // to Helm: a boolean, a number, and an empty optional value.
 func textLikeClaims(t *testing.T) idpclaims.Resolved {
 	t.Helper()
@@ -199,7 +221,8 @@ func TestPlatformIDPOverrides_ClaimValuesRenderAsText(t *testing.T) {
 	}
 	idp := testPlatformIDP
 	idp.Claims = textLikeClaims(t)
-	args := append([]string{"template", "t", filepath.Join("..", "..", "..", "deployments", "helm-charts", "platform")}, platformIDPOverrides(idp)...)
+	args := append([]string{"template", "t", filepath.Join("..", "..", "..", "deployments", "helm-charts", "platform"),
+		"--set", "platformSecrets.secretStore=plane-store"}, platformIDPOverrides(idp)...)
 	out, err := exec.Command("helm", args...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("helm template: %v\n%s", err, out)
@@ -318,7 +341,7 @@ func TestSeedGeneratedThunderClientSecrets_OnlyMissing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(wrote) != 1 || wrote[0] != "aep/idp-clients/ae-studio-internal" || len(seeded) != 1 || seeded[0].value == "" {
+	if len(wrote) != 1 || wrote[0] != "aep/idp-clients/ae-studio-internal" || len(seeded) != 1 {
 		t.Fatalf("wrote %v, seeded %v", wrote, seeded)
 	}
 }
@@ -376,7 +399,7 @@ func setValidUpdateConfig(t *testing.T) {
 	viper.Set("thunder.admin_client_id", "admin")
 	viper.Set("oc.api_url", "http://api.openchoreo.localhost:8080")
 	viper.Set("oc.system_namespace", "openchoreo-control-plane")
-	viper.Set("idp.org_handle", "default")
+	viper.Set("platform.idp.org_handle", "default")
 }
 
 // `platform update` (and so `make dev-update`) must carry every pair install
@@ -533,6 +556,60 @@ func TestHelmUpgradeArgs_UserSetOverridesAEStudio(t *testing.T) {
 	}
 }
 
+// The chart's PushSecret must read the namespace aectl writes to and push
+// to the store and keys aectl syncs, and the relay must be on exactly when
+// aectl writes its seed: a --set of another value is refused, in any
+// assignment of the argument; a matching one is kept.
+func TestHelmUpgradeArgs_PinnedValueSet(t *testing.T) {
+	setValidUpdateConfig(t)
+	for set, configKey := range map[string]string{
+		"platformSecrets.namespace=custom-kv":                            "platform_secrets.namespace",
+		"aeStudio.jev.enabled=false,platformSecrets.namespace=custom-kv": "platform_secrets.namespace",
+		"platformSecrets.keyPrefix=other":                                "platform_secrets.key_prefix",
+		"platformSecrets.secretStore=other":                              "oc.secret_target_plane",
+		"aeStudio.webhookRelay.enabled=true":                             "ae_studio.webhook_relay.enabled",
+		"aeStudio.jev.enabled=true":                                      "ae_studio.jev.enabled",
+	} {
+		cfg := updateConfigFromFlags()
+		cfg.SecretStore = "plane-store"
+		cfg.HelmSets = []string{set}
+		if _, err := helmUpgradeArgs(cfg); err == nil || !strings.Contains(err.Error(), configKey) {
+			t.Errorf("--set %s: err = %v", set, err)
+		}
+	}
+	cfg := updateConfigFromFlags()
+	cfg.SecretStore = "plane-store"
+	cfg.HelmSets = []string{"platformSecrets.namespace=" + platformSecretsNamespace() + ",platformSecrets.keyPrefix=" + platformSecretsKeyPrefix() +
+		",platformSecrets.secretStore=plane-store,aeStudio.webhookRelay.enabled=false,aeStudio.jev.enabled=false"}
+	if _, err := helmUpgradeArgs(cfg); err != nil {
+		t.Fatalf("matching values refused: %v", err)
+	}
+}
+
+// An update may not move the PushSecret off the namespace the installed
+// release reads; a release without the value has no PushSecret to move.
+func TestCheckInstalledPlatformSecretsNamespace(t *testing.T) {
+	if err := checkInstalledPlatformSecretsNamespace([]byte(`{"platformSecrets":{"namespace":"aep-kv"}}`), "other-kv"); err == nil ||
+		!strings.Contains(err.Error(), "aep-kv") || !strings.Contains(err.Error(), "other-kv") {
+		t.Fatalf("mismatch: err = %v", err)
+	}
+	if err := checkInstalledPlatformSecretsNamespace([]byte(`{"platformSecrets":{"namespace":"aep-kv"}}`), "aep-kv"); err != nil {
+		t.Fatalf("match: %v", err)
+	}
+	if err := checkInstalledPlatformSecretsNamespace([]byte(`{"idp":{}}`), "aep-kv"); err != nil {
+		t.Fatalf("release without the value: %v", err)
+	}
+}
+
+// An invalid key prefix stops the upgrade before Helm.
+func TestHelmUpgradeArgs_InvalidKeyPrefix(t *testing.T) {
+	setValidUpdateConfig(t)
+	viper.Set("platform_secrets.key_prefix", "Bad_Prefix")
+	if _, err := helmUpgradeArgs(updateConfigFromFlags()); err == nil || !strings.Contains(err.Error(), "platform_secrets.key_prefix") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestAEStudioOverrides_EmptyGatewayHostOmitted(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	if got := strings.Join(aeStudioOverrides("wso2-aep"), " "); strings.Contains(got, "gatewayHost") {
@@ -557,8 +634,8 @@ func TestAEStudioOverrides_WebhookRelaySwitch(t *testing.T) {
 // the paths whose absence means a wiped store: an install that predates the
 // relay is not "wiped".
 func TestWebhookRelaySeed_GeneratedNotRequired(t *testing.T) {
-	if slices.Contains(requiredOpenBaoPaths(), webhookRelaySeedPath) {
-		t.Error("aep/webhook-relay-seed must not be in requiredOpenBaoPaths")
+	if slices.Contains(requiredPlatformPaths(), webhookRelaySeedPath) {
+		t.Error("aep/webhook-relay-seed must not be in requiredPlatformPaths")
 	}
 	seed, err := webhookRelaySeed()
 	if err != nil {
@@ -611,26 +688,37 @@ func TestReuseSecrets_TopsUpTheRelaySeed(t *testing.T) {
 // aep/task-signing-key: a store without it is not "wiped", which keeps an
 // existing install's --reuse-secrets working either way.
 func TestTaskSigningKey_NotRequired(t *testing.T) {
-	if slices.Contains(requiredOpenBaoPaths(), "aep/task-signing-key") {
-		t.Error("aep/task-signing-key must not be in requiredOpenBaoPaths")
+	if slices.Contains(requiredPlatformPaths(), "aep/task-signing-key") {
+		t.Error("aep/task-signing-key must not be in requiredPlatformPaths")
 	}
 }
 
-// aep-api logs in to OpenBao by Kubernetes auth (role aep-api), so an install
-// no longer seeds or requires a static aep/openbao-token: a store without it
-// is not "wiped", and a store that still has it fails nothing.
+// aep-api does not talk to OpenBao, so an install neither seeds nor requires
+// aep/openbao-token: a store without it is not "wiped", and a store that still
+// has it fails nothing.
 func TestOpenBaoToken_NotRequired(t *testing.T) {
-	if slices.Contains(requiredOpenBaoPaths(), "aep/openbao-token") {
-		t.Error("aep/openbao-token must not be in requiredOpenBaoPaths")
+	if slices.Contains(requiredPlatformPaths(), "aep/openbao-token") {
+		t.Error("aep/openbao-token must not be in requiredPlatformPaths")
 	}
 }
 
-// The idp.claims block is layered: the preset, then the config's keys. Each
+// Agents take their key from the org's model connection, so an install
+// neither asks for nor pushes aep/anthropic-api-key.
+func TestAnthropicKey_NotAPlatformSecret(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	for _, list := range [][]string{platformInputPaths(), requiredPlatformPaths(), platformSecretPaths()} {
+		if slices.Contains(list, "aep/anthropic-api-key") {
+			t.Errorf("aep/anthropic-api-key in %v", list)
+		}
+	}
+}
+
+// The platform.idp.claims block is layered: the preset, then the config's keys. Each
 // value says which layer it came from.
 func TestPlatformIDPClaims_LayersPresetAndConfig(t *testing.T) {
 	t.Cleanup(viper.Reset)
-	viper.Set("idp.claims.preset", "asgardeo")
-	viper.Set("idp.claims.org.handle", "from_config")
+	viper.Set("platform.idp.claims.preset", "asgardeo")
+	viper.Set("platform.idp.claims.org.handle", "from_config")
 
 	got, err := platformIDPClaims()
 	if err != nil {
@@ -656,27 +744,27 @@ func TestPlatformIDPClaims_LayersPresetAndConfig(t *testing.T) {
 
 // A claim value is not taken from the environment: it would hold for one
 // run, and the next update without the variable would send the stored value
-// back to the chart. Any AEP_IDP_CLAIMS_* variable stops the command and is
+// back to the chart. Any AEP_PLATFORM_IDP_CLAIMS_* variable stops the command and is
 // named, the preset's and a blank one included.
 func TestPlatformIDPClaims_EnvironmentVariableRefused(t *testing.T) {
 	for _, tc := range []struct{ name, value string }{
-		{"AEP_IDP_CLAIMS_ORG_HANDLE", "org_handle"},
-		{"AEP_IDP_CLAIMS_PRESET", "asgardeo"},
-		{"AEP_IDP_CLAIMS_CALLER_TYPE_USER", " "},
+		{"AEP_PLATFORM_IDP_CLAIMS_ORG_HANDLE", "org_handle"},
+		{"AEP_PLATFORM_IDP_CLAIMS_PRESET", "asgardeo"},
+		{"AEP_PLATFORM_IDP_CLAIMS_CALLER_TYPE_USER", " "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Cleanup(viper.Reset)
 			t.Setenv(tc.name, tc.value)
 			_, err := platformIDPClaims()
-			if err == nil || !strings.Contains(err.Error(), tc.name) || !strings.Contains(err.Error(), "idp.claims") {
-				t.Fatalf("err = %v, want one naming %s and idp.claims", err, tc.name)
+			if err == nil || !strings.Contains(err.Error(), tc.name) || !strings.Contains(err.Error(), "platform.idp.claims") {
+				t.Fatalf("err = %v, want one naming %s and platform.idp.claims", err, tc.name)
 			}
 		})
 	}
 	// Another AEP_* variable is not a claim value.
-	t.Setenv("AEP_IDP_ORG_HANDLE", "default")
+	t.Setenv("AEP_PLATFORM_IDP_ORG_HANDLE", "default")
 	if _, err := platformIDPClaims(); err != nil {
-		t.Fatalf("AEP_IDP_ORG_HANDLE must not be refused: %v", err)
+		t.Fatalf("AEP_PLATFORM_IDP_ORG_HANDLE must not be refused: %v", err)
 	}
 }
 

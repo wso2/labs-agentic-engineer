@@ -236,13 +236,8 @@ workflow-skill:
 # An SRE-only profile that saves the most memory:
 #   WITH_AGENT_MANAGER=0 make dev-env
 #
-# `platform install` otherwise prompts interactively for two secrets — set as
-# env vars here so it doesn't:
-#   ANTHROPIC_API_KEY               platform.go treats an EMPTY value the same
-#                                    as unset (still prompts, then refuses) —
-#                                    "none" is a non-empty placeholder, not a
-#                                    real key. No platform fallback reads it;
-#                                    orgs connect their own in Settings.
+# `platform install` otherwise prompts interactively for a secret — set as an
+# env var here so it doesn't:
 #   AEP_THUNDER_ADMIN_CLIENT_SECRET the secret for ae-install-client, the same
 #                                    client WITH_SKAFFOLD_CLIENT=1 bootstraps
 #                                    above (skaffold/defaults.yaml's
@@ -290,11 +285,17 @@ AECTL_CONFIG ?= skaffold/defaults.yaml
 # directory deployments/scripts/ae-asgardeo-apps.sh wrote the four client
 # secret files to (run it first, with AE_CONSOLE_URL the dev console's URL).
 # OpenChoreo's control plane trusts the organization, no platform ThunderID is
-# installed, and aectl imports those secrets and installs with idp.clients
-# imported. Left out there, because each signs in with a client that exists
-# only in ThunderID: OpenChoreo's portal, the observability plane, Agent
-# Manager, the SRE agent and dev-seed (connect GitHub and the model key in
-# the console's welcome step). A build's last step signs in as OpenChoreo's
+# installed, and aectl imports those secrets and installs with
+# platform.idp.clients imported. Left out there, because each signs in with a
+# client that exists only in ThunderID: OpenChoreo's portal, Agent Manager,
+# the SRE agent and dev-seed (connect GitHub and the model key in the
+# console's welcome step).
+# Of the observability plane only the logs part is installed, and only when
+# the observer's own client is on the organization: run ae-asgardeo-apps.sh
+# with --with-openchoreo-observer and its secret file, oc-observer-reader in
+# AE_ASGARDEO_SECRETS_DIR, makes dev-env install it, so a finished coding
+# run's log can be read back. Without that file the plane is left out.
+# A build's last step signs in as OpenChoreo's
 # own workload publisher client: run ae-asgardeo-apps.sh with
 # --with-openchoreo-publisher and its secret file, in AE_ASGARDEO_SECRETS_DIR,
 # makes dev-env point the build template at the organization
@@ -303,15 +304,17 @@ AECTL_CONFIG ?= skaffold/defaults.yaml
 # It is a mode of a NEW cluster, not a switch on a running one: an org's
 # secret paths are derived from the IdP's id for it.
 #
-# aectl can create AE's five applications itself (idp.clients asgardeo). Give
-# the credential of the organization's admin application in two files:
+# aectl can create AE's six applications itself (platform.idp.clients
+# asgardeo). Give the credential of the organization's admin application in
+# two files:
 #   make dev-env AE_DEV_IDP=asgardeo ASGARDEO_TENANT=<handle> \
 #     ASGARDEO_ADMIN_CLIENT_ID_FILE=<file> ASGARDEO_ADMIN_CLIENT_SECRET_FILE=<file>
 # ae-asgardeo-apps.sh and the four secret files are then not needed, and
-# AE_ASGARDEO_SECRETS_DIR is optional: it only holds OpenChoreo's publisher
-# secret file. The install runs with --replace-client-secrets, because the
-# applications stay in the organization while each new cluster starts with an
-# empty vault. Do not use it on an organization that another install uses.
+# AE_ASGARDEO_SECRETS_DIR is optional: it only holds the secret files of
+# OpenChoreo's publisher and observer clients. The install runs with
+# --replace-client-secrets, because the applications stay in the organization
+# while each new cluster starts with an empty vault. Do not use it on an
+# organization that another install uses.
 AE_DEV_IDP ?= thunder
 ASGARDEO_TENANT ?=
 AE_ASGARDEO_SECRETS_DIR ?=
@@ -319,18 +322,19 @@ ASGARDEO_ADMIN_CLIENT_ID_FILE ?=
 ASGARDEO_ADMIN_CLIENT_SECRET_FILE ?=
 # Asgardeo's API address, for an organization in another region. One value
 # for the cluster script (which points OpenChoreo at the issuer under it) and
-# the generated aectl config (whose idp.issuer is under it): the two must name
-# the same issuer.
+# the generated aectl config (whose platform.idp.issuer is under it): the two
+# must name the same issuer.
 ASGARDEO_BASE_URL ?= https://api.asgardeo.io
 
-# The four client secrets an Asgardeo install imports, by file name and vault
+# The five client secrets an Asgardeo install imports, by file name and vault
 # name (ae-asgardeo-apps.sh; importedClientNames in tools/aectl).
-AE_ASGARDEO_CLIENT_SECRETS := aep-api-client ae-studio-internal org-publisher org-studio
+AE_ASGARDEO_CLIENT_SECRETS := aep-api-client ae-studio-internal aectl-openchoreo org-publisher org-studio
 # The generated aectl config of an Asgardeo dev-env: a build artifact, never
 # committed (it names the developer's organization).
 AE_ASGARDEO_AECTL_CONFIG := tools/aectl/.aectl-asgardeo.yaml
 # Who creates the applications: aectl when an admin credential file is given
-# (idp.clients asgardeo), the organization's admin otherwise (imported).
+# (platform.idp.clients asgardeo), the organization's admin otherwise
+# (imported).
 AE_ASGARDEO_CLIENTS := $(if $(ASGARDEO_ADMIN_CLIENT_ID_FILE)$(ASGARDEO_ADMIN_CLIENT_SECRET_FILE),asgardeo,imported)
 # The admin credential flags of the aectl commands that create or check the
 # applications. The install also replaces a secret that does not match.
@@ -371,8 +375,7 @@ dev-env-asgardeo:
 			./tools/aectl/aectl-skaffold platform secret import --path aep/idp-clients/$$f --value-file "$(AE_ASGARDEO_SECRETS_DIR)/$$f" || exit 1; \
 		done; \
 	fi
-	ANTHROPIC_API_KEY=none \
-		./tools/aectl/aectl-skaffold platform install --addons=all --platform-version=latest --platform-chart=deployments/helm-charts/platform --image-tag=dev-local \
+	./tools/aectl/aectl-skaffold platform install --addons=all --platform-version=latest --platform-chart=deployments/helm-charts/platform --image-tag=dev-local \
 		--ae-studio-image-design-agent="$(call ae_studio_ref,ae-design-agent)" \
 		--ae-studio-image-collab="$(call ae_studio_ref,ae-collab)" \
 		--ae-studio-image-studio-tools="$(call ae_studio_ref,ae-studio-tools)" \
@@ -391,7 +394,7 @@ dev-env-thunder:
 	$(MAKE) dev-images
 	$(MAKE) ae-studio-refs-check
 	./tools/aectl/aectl-skaffold platform config import --config $(AECTL_CONFIG)
-	ANTHROPIC_API_KEY=none AEP_THUNDER_ADMIN_CLIENT_SECRET=ae-install-client-secret \
+	AEP_THUNDER_ADMIN_CLIENT_SECRET=ae-install-client-secret \
 		./tools/aectl/aectl-skaffold platform install --addons=all --platform-version=latest --platform-chart=deployments/helm-charts/platform --image-tag=dev-local \
 		--ae-studio-image-design-agent="$(call ae_studio_ref,ae-design-agent)" \
 		--ae-studio-image-collab="$(call ae_studio_ref,ae-collab)" \
@@ -492,7 +495,7 @@ obs-status:
 # with `aectl platform update` (helm upgrade --reset-then-reuse-values) — a
 # plain CLI flag skaffold's own v4beta11 HelmRelease schema has no field for
 # (see skaffold.yaml's header), and load-bearing: it keeps every value
-# `aectl platform install` set (Thunder/OpenBao URLs, etc.) while rendering on
+# `aectl platform install` set (IdP URLs, the secret store, etc.) while rendering on
 # the current chart's defaults, so a default the chart gained since the
 # install (aeStudio.webhookRelay.image) applies. Plain --reuse-values would
 # keep the install-time chart's defaults instead.
@@ -524,19 +527,14 @@ obs-status:
 # up on a platform whose tokens all read INVALID_TOKEN. Idempotent (a check
 # when the name is pinned).
 #
-# deployments/scripts/openbao-aep-api-auth.sh runs before the upgrade: the
-# local OpenBao is in memory, so a restart forgets aep-api's write-only policy
-# and Kubernetes-auth role, and the new aep-api must find its role at its
-# first write. Idempotent (~2 s).
-#
 # `aectl platform sync-clients` runs after the upgrade because an update never
 # runs the install's Thunder setup: on an install that predates a Thunder
 # client it seeds that client's missing vault key (never rotating an existing
 # one) and registers it. Idempotent, and it touches no database or Thunder
 # admin secret. On an Asgardeo cluster where aectl created the applications
-# (idp.clients asgardeo) it needs the admin credential again: pass the same
-# ASGARDEO_ADMIN_CLIENT_ID_FILE and ASGARDEO_ADMIN_CLIENT_SECRET_FILE as to
-# `make dev-env`. Without them it stops there and names the two flags.
+# (platform.idp.clients asgardeo) it needs the admin credential again: pass
+# the same ASGARDEO_ADMIN_CLIENT_ID_FILE and ASGARDEO_ADMIN_CLIENT_SECRET_FILE
+# as to `make dev-env`. Without them it stops there and names the two flags.
 #
 # One-shot, not a watch loop. Run after `make dev-env`.
 # Console: http://console.ae.localhost:8080
@@ -548,7 +546,6 @@ dev-update:
 	$(MAKE) dev-images
 	$(MAKE) ae-studio-refs-check
 	cd tools/aectl && go build -o aectl-skaffold .
-	bash deployments/scripts/openbao-aep-api-auth.sh
 	./tools/aectl/aectl-skaffold platform update --platform-chart deployments/helm-charts/platform \
 		--set aepApi.image.repository=ghcr.io/wso2/aep/aep-api --set aepApi.image.tag=dev-local \
 		--set console.image.repository=ghcr.io/wso2/aep/console --set console.image.tag=dev-local \

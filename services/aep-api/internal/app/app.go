@@ -19,8 +19,7 @@
 // injectable Seam values, doing NO I/O of its own — deterministic and
 // millisecond-fast, so an assembly test can build the same real graph with a
 // faked Infra (app.Assemble(cfg, app.Fake(), Seam{})). Resolve (infra.go)
-// performs every boot side effect — DB open + migrations, the OpenBao key
-// loads, the dev seed, k8s in-cluster init, the workspace fsck — and hands
+// performs every boot side effect — DB open + migrations, the dev seed, k8s in-cluster init, the workspace fsck — and hands
 // Assemble the results. Public app.Run owns Resolve → Assemble → serve.
 package app
 
@@ -87,7 +86,7 @@ type Watcher interface {
 }
 
 // App is the assembled service graph: the HTTP handler plus the background
-// watchers to launch. Boot side effects (migrations, OpenBao, seed) already ran
+// watchers to launch. Boot side effects (migrations, seed) already ran
 // in Resolve; App holds only what main needs to serve and to shut down, plus the
 // degradation report of which optional capabilities are off.
 type App struct {
@@ -113,14 +112,14 @@ type Seam struct {
 	// Nil = no impersonation header.
 	ImpersonateOrgResolver func(ctx context.Context, namespace string) (string, error)
 
-	// SecretsProvider is the write-only secrets delivery channel.
-	// Nil = delivery off (no secret writes, no external-secret cleanup).
+	// SecretsProvider is an injected secrets delivery channel (an overlay's).
+	// It takes precedence over OpenChoreoSecrets.
 	SecretsProvider secretmanagersvc.Provider
 
-	// OpenBaoAuth is the process's one OpenBao session, the same one the
-	// OpenBao-direct SecretsProvider was built with. The environment Thunder
-	// binding reader shares it. Nil (or OPENBAO_ADDR unset) = no reader.
-	OpenBaoAuth secrets.VaultAuth
+	// OpenChoreoSecrets stores secrets through OpenChoreo's Secret API on
+	// config.SecretTargetPlane when no SecretsProvider is injected. With
+	// neither, delivery is off (no secret writes, no external-secret cleanup).
+	OpenChoreoSecrets bool
 
 	// ResourceLabels are stamped on every OpenChoreo resource AEP writes
 	// (openchoreo.Config.ResourceLabels). Nil = none.
@@ -224,32 +223,18 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 		slog.Info("Observability API", "baseURL", cfg.Observability.BaseURL)
 	}
 
-	// Secrets delivery client. Built only when seam.SecretsProvider is set
-	// (OSS OpenBao-direct or overlay-injected provider). Nil provider =
-	// delivery off — no construction from URL, no plaintext substitute.
+	// Secrets delivery client, over the provider secretsProvider picks. Nil
+	// provider = delivery off — no plaintext substitute.
 	var smClient secretmanagersvc.SecretManagementClient
-	if provider := seam.SecretsProvider; provider != nil {
-		cfgStore := &secretmanagersvc.StoreConfig{Provider: "injected"}
-		if ob := deliveryOpenBaoConfigFromAppConfig(cfg); ob != nil {
-			cfgStore.OpenBao = ob
-		}
-		var ocSR secretmanagersvc.OpenChoreoSecretReferenceClient
-		managesRefs := false
-		if m, ok := provider.(secretmanagersvc.SecretReferenceManager); ok {
-			managesRefs = m.ManagesSecretReferences()
-		}
-		if !managesRefs {
-			ocSR = openchoreo.NewSecretReferenceClient(ocConfig)
-		}
+	if provider := secretsProvider(cfg, seam, ocConfig); provider != nil {
 		smClient, err = secretmanagersvc.NewSecretManagementClientWithConfig(secretmanagersvc.SecretManagementClientConfig{
-			StoreConfig: cfgStore,
+			StoreConfig: &secretmanagersvc.StoreConfig{Provider: "injected"},
 			Provider:    provider,
-			OCClient:    ocSR,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("secrets provider client init: %w", err)
 		}
-		slog.Info("secrets client", "provider", "injected", "managesRefs", managesRefs)
+		slog.Info("secrets client", "injected", seam.SecretsProvider != nil)
 	} else {
 		slog.Warn("secrets provider not injected — secrets delivery disabled")
 	}
@@ -274,7 +259,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	}
 
 	// Credentials services and controllers. The PAT lives only in vault
-	// (written through secretRefWriter); Assemble does no OpenBao/network I/O.
+	// (written through secretRefWriter); Assemble does no network I/O.
 	credService := organization.NewCredentialService(orgCredRepo)
 	// Builds clone with the org's github-pat SecretReference, read from its
 	// org_secrets row: aep-api passes the reference name, never the value.
@@ -539,7 +524,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// (org, environment) from the binding record on the OpenChoreo Environment
 	// plus the admin credential in the secret store (identity_targets.go).
 	//
-	// The resolver is optional — without OpenBao there is no credential to read,
+	// The resolver is optional — with secrets delivery off there is no credential to read,
 	// so `rolesEnsure` reports Enabled()==false and the build skips the roles
 	// gate entirely rather than failing every build. The store is wired
 	// regardless: reading an empty table is a correct "no test user".
@@ -551,16 +536,13 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// than "does not exist", and its mutations refuse — there is nothing to
 	// write to.
 	var identityTargets identity.TargetResolver
-	if bindingKV, kvErr := environmentThunderCredentials(cfg, seam.OpenBaoAuth); kvErr != nil {
-		slog.Warn("roles ensure disabled — the environment Thunder credential store is unreachable",
-			"error", kvErr)
-	} else if bindingKV == nil {
-		slog.Warn("roles ensure disabled — OPENBAO_ADDR is not set, so no environment's Thunder admin credential can be read; " +
+	if smClient == nil {
+		slog.Warn("roles ensure disabled — secrets delivery is off, so no environment's Thunder admin credential can be read; " +
 			"builds will not provision roles or test users")
 	} else {
 		// A build's roles belong to the identity provider of the environment its
 		// project writes into, resolved per project from its write target.
-		resolver := newIdentityTargetResolver(environmentClient, bindingKV,
+		resolver := newIdentityTargetResolver(environmentClient, openChoreoBindingCredentials{secrets: smClient},
 			writeTargets, cfg.ThunderEnvAdminRoute)
 		identityTargets = resolver
 		rolesEnsure = identity.NewEnsureService(resolver, identityStore, artifactSvcGit)
@@ -600,9 +582,6 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 		Issuer:  cfg.PlatformIDP.Issuer,
 		JWKSURL: cfg.PlatformIDP.JWKSURL,
 	}).WithSecretRefWriter(secretRefWriter).WithOrgSecretRefs(orgSecretRepo)
-	// The deployment projection reads the org's IDP profile (the issuer a
-	// protected API is pinned to); it never writes the publisher client's record.
-	deploymentService.SetIDPService(idpService)
 
 	// asServiceIdentity marks OC API calls made from inside dispatch, webhook
 	// handlers, and the watchers as orchestration / async calls: they
@@ -1085,7 +1064,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	params.MCPSpecFetcher = spec.FetchSpecFromURL
 	params.MCPSpecSlicer = spec.SliceOpenAPI
 	// design-save keys BOTH platform-resource derivations on this catalog: the CRT
-	// role marker for end-user auth (thunder-app generalization), and the type's
+	// role marker for end-user auth (no type is known by name), and the type's
 	// declared outputs for the dependency wiring it stamps into design.json. Wired
 	// consumer-side so design holds only a narrow ResourceTypesByName port. When
 	// the design declares a platform-resource dependency and this catalog is
@@ -1153,6 +1132,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	catalogValuePlane := provisioning.NewMemoryValuePlane()
 	provisioningSvc := provisioning.NewService(provisioning.Deps{
 		TryItCallbackURL:  cfg.TryItCallbackURL,
+		ScopePrefix:       cfg.EnvironmentIDP.ScopePrefix,
 		Issues:            issueService,
 		Execs:             executionRepo,
 		Design:            designComponents{store: artifactStore},
@@ -1178,6 +1158,24 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 		ProjectNames:      projectDisplayNamer{client: projectClient},
 	})
 	testUserCoords.svc = provisioningSvc
+	// Which audiences an API behind sign-in is pinned to. The config has
+	// refused any rule this build does not know; under `client-id` the ids
+	// come from the bindings of the project's sign-in resources, which
+	// provisioning owns.
+	deploymentService.SetSignInAudience(cfg.EnvironmentIDP.AudienceRule, provisioningSvc)
+	// How the IdP of generated apps names a project's permission scopes. One
+	// value of the install, handed to each part that names or reads a scope:
+	// the sign-in client's scope list (provisioning, above), each operation's
+	// scope on the gateway (the component service, with the trait's shape),
+	// the service's copy (the deployer, on the binding) and the web app's
+	// copy (the runtime config, below). No prefix is the default, a
+	// ThunderID's.
+	deploymentService.SetScopePrefix(cfg.EnvironmentIDP.ScopePrefix)
+	scopePrefixed, ok := componentService.(projects.ScopePrefixSetter)
+	if !ok {
+		return nil, fmt.Errorf("component service does not take the scope prefix (projects.ScopePrefixSetter)")
+	}
+	scopePrefixed.SetScopePrefix(cfg.EnvironmentIDP.ScopePrefix)
 	// The build provisions every platform resource preflight would report, so
 	// it reads "already provisioned or in flight" through the same adapter.
 	buildInputs.SetProvisionStatus(buildProvisionStatus{svc: provisioningSvc})
@@ -1346,6 +1344,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// The platform tester's callback rides the same patch as the SPAs' own
 	// callbacks, and is what lets an agent-only project be signed in to at all.
 	runtimeConfigSvc.SetTryItCallbackURL(cfg.TryItCallbackURL)
+	runtimeConfigSvc.SetScopePrefix(cfg.EnvironmentIDP.ScopePrefix)
 	// The bindings whose outputs drive window._env_ live in the project's write
 	// target, resolved per emission pass.
 	runtimeConfigSvc.SetWriteTargets(writeTargets)
@@ -1490,6 +1489,10 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// Thunder binding arrives on, and the only one this process can see from
 	// outside the cluster.
 	deploymentService.SetGatewayAssertions(environmentClient)
+	// Whose tokens an API behind end-user sign-in accepts: the gateway's key
+	// manager for the environment's IdP, named on the same annotations by the
+	// installer that gave the gateway that key manager.
+	deploymentService.SetGatewayIDPKeyManagers(environmentClient)
 	configService.SetConverger(deploymentService)
 	// The cross-project access grant is the only deploy observer left. The two
 	// that rode beside it — the env-config.js re-emit and the api-configuration
@@ -1644,7 +1647,7 @@ func computeDegradations(cfg config.Config, secretsDelivery bool) []Degradation 
 		off("cycle-log-archive", "OBSERVER_URL not set — a finished cycle's agent log cannot be read back")
 	}
 	if !secretsDelivery {
-		off("secrets-delivery", "SecretsProvider not injected — secret writes + external-secret cleanup disabled")
+		off("secrets-delivery", "no secrets provider (none injected, OpenChoreo secrets off) — secret writes + external-secret cleanup disabled")
 	}
 	// Working dispatch is the OpenChoreo component path: the BFF creates the run
 	// cycle's Component through platform-api-service and OC renders the Job. It
@@ -1679,43 +1682,6 @@ func (a buildSecretStagerAdapter) StageBuildSecret(ctx context.Context, ocOrgID,
 	return res.SecretRef, nil
 }
 
-// environmentThunderCredentials opens the secret store the environment-tier
-// Thunder binding's admin credential is read from.
-//
-// (nil, nil) when OPENBAO_ADDR is unset or there is no OpenBao session: a
-// stack with no secret store cannot reach any environment's identity provider,
-// and the caller skips the whole feature rather than wiring a resolver that
-// fails every call. It performs no I/O — Assemble stays pure; the first read
-// (and, if the session has none yet, the login) happens when a build asks.
-func environmentThunderCredentials(cfg config.Config, auth secrets.VaultAuth) (bindingCredentialReader, error) {
-	if cfg.OpenBaoAddr == "" || auth == nil {
-		return nil, nil
-	}
-	kv, err := secrets.NewDeliveryKV(cfg.OpenBaoAddr, thunderBindingKVMount, auth)
-	if err != nil {
-		return nil, err
-	}
-	return openBaoBindingCredentials{kv: kv, mount: thunderBindingKVMount}, nil
-}
-
-// thunderBindingKVMount is the KV mount setup-environment-thunder.sh writes the
-// binding credential under, and the one the binding's recorded path is prefixed
-// with. It matches the mount every other local secret is delivered through
-// (deliveryOpenBaoConfigFromAppConfig).
-const thunderBindingKVMount = "secret"
-
-// deliveryOpenBaoConfigFromAppConfig maps local OPENBAO_* config onto the
-// provider-neutral StoreConfig.OpenBao shape. Nil when addr is unset.
-func deliveryOpenBaoConfigFromAppConfig(cfg config.Config) *secretmanagersvc.OpenBaoConfig {
-	if cfg.OpenBaoAddr == "" {
-		return nil
-	}
-	return &secretmanagersvc.OpenBaoConfig{
-		Server: cfg.OpenBaoAddr,
-		Path:   "secret",
-	}
-}
-
 // runnableAgentRuntimes are the coding-agent runtimes this installation can run,
 // and so the only ones an organization may choose. Claude Code is the platform
 // default and always offered (with no AGENT_RUNNER_IMAGE there is no coding
@@ -1727,6 +1693,24 @@ func runnableAgentRuntimes(cfg config.Config) []orgconfig.AgentRuntime {
 		runtimes = append(runtimes, orgconfig.AgentRuntimeOpenCode)
 	}
 	return runtimes
+}
+
+// secretsProvider is the provider secret writes go through: the one injected
+// through the seam (an overlay's) when there is one, else OpenChoreo's Secret
+// API on cfg.SecretTargetPlane when the seam asks for it, else nil (delivery
+// off). The OpenChoreo provider is built here rather than by the entry point
+// because it needs oc, the OpenChoreo client config Assemble derives.
+func secretsProvider(cfg config.Config, seam Seam, oc openchoreo.Config) secretmanagersvc.Provider {
+	if seam.SecretsProvider != nil {
+		return seam.SecretsProvider
+	}
+	if !seam.OpenChoreoSecrets {
+		return nil
+	}
+	return openchoreo.NewSecretsProvider(oc, openchoreo.SecretTargetPlane{
+		Kind: cfg.SecretTargetPlane.Kind,
+		Name: cfg.SecretTargetPlane.Name,
+	})
 }
 
 // ocClientConfig maps aep-api config and the auth seam onto the OpenChoreo client config.

@@ -125,6 +125,12 @@ func (v *submitVault) CreateSecretRef(_ context.Context, loc secretmanagersvc.Se
 	return name, nil
 }
 
+// StoredKey answers like a provider that cannot report the store key, so the
+// writer derives it.
+func (v *submitVault) StoredKey(context.Context, secretmanagersvc.SecretLocation) (string, error) {
+	return "", secretmanagersvc.ErrNotSupported
+}
+
 func (v *submitVault) DeleteSecretRef(_ context.Context, _ secretmanagersvc.SecretLocation, name string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -185,7 +191,7 @@ type submitOptions struct {
 }
 
 func withVaultError() submitOption {
-	return func(o *submitOptions) { o.vaultErr = errors.New("openbao: sealed") }
+	return func(o *submitOptions) { o.vaultErr = errors.New("store: sealed") }
 }
 
 func withConvergeNotConfigured() submitOption {

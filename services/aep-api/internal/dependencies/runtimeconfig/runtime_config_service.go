@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/dependencies"
 	"github.com/wso2/aep/aep-api/internal/platform/k8sname"
 	"github.com/wso2/aep/aep-api/internal/platform/ocname"
@@ -75,7 +76,15 @@ type RuntimeConfigService struct {
 	// drive the SPA live there. Nil is a wiring fault; FilesForComponent
 	// refuses for any component that reads one.
 	writeTargets writeTargetResolver
+	// scopePrefix is what the IdP of generated apps puts before each
+	// permission scope of a project. The zero value is no prefix.
+	scopePrefix config.ScopePrefix
 }
+
+// scopePrefixKey names the scope prefix's key in `window._env_`. It is passed
+// through ocname.EnvVarName with the dependency's name, so the key reads like
+// the dependency's other settings: `<DEP>_SCOPE_PREFIX`.
+const scopePrefixKey = "scope_prefix"
 
 // writeTargetResolver resolves a project's write target.
 // openchoreo.WriteTargets satisfies it.
@@ -118,6 +127,13 @@ func (s *RuntimeConfigService) SetTryItCallbackURL(u string) {
 // bindings live in.
 func (s *RuntimeConfigService) SetWriteTargets(w writeTargetResolver) {
 	s.writeTargets = w
+}
+
+// SetScopePrefix wires the install's scope prefix. A web app that signs users
+// in is told it, where the install has one, so that it reads a token's scopes
+// as the handles its contract declares.
+func (s *RuntimeConfigService) SetScopePrefix(prefix config.ScopePrefix) {
+	s.scopePrefix = prefix
 }
 
 // FilesForComponent computes the literal files the named component's
@@ -209,6 +225,13 @@ func (s *RuntimeConfigService) FilesForComponent(ctx context.Context, orgID, pro
 //     host/port land through the identical mechanism. The values come from each
 //     dependency's provisioned binding outputs (resolved by OC); the BFF never
 //     calls the upstream from this path.
+//   - `<DEP>_SCOPE_PREFIX` — the one key that is not a binding output. It is
+//     added for a dependency whose type carries the `end-user-auth` marker,
+//     and only on an install whose IdP puts a text before each permission
+//     scope (ENVIRONMENT_IDP_SCOPE_PREFIX). It is the platform's to say, not
+//     the resource type's: the prefix belongs to the install's IdP, and a
+//     binding output cannot carry "none", because OpenChoreo refuses an output
+//     with an empty value. Keyed on the marker, never on a type's name.
 //
 // Sibling service URLs are not emitted. The browser calls same-origin `/api`;
 // SPA nginx reverse-proxies to the pod env `<DEP>_URL` OpenChoreo injects.
@@ -384,6 +407,9 @@ func (s *RuntimeConfigService) layerPlatformResources(ctx context.Context, orgID
 		}
 		for _, o := range b.Status.Outputs {
 			out[ocname.EnvVarName(dep.Name, o.Name)] = o.Value
+		}
+		if prefix := s.scopePrefix.For(projectID); m.EndUserAuth && prefix != "" {
+			out[ocname.EnvVarName(dep.Name, scopePrefixKey)] = prefix
 		}
 	}
 	return ready

@@ -17,7 +17,7 @@
 package cmd
 
 // asgardeo_cli.go — AE's clients in an Asgardeo organization, created by
-// aectl (idp.clients asgardeo).
+// aectl (platform.idp.clients asgardeo).
 //
 // The organization's admin gives an admin credential for one command, in two
 // files. aectl holds it in memory for that command: it is not stored in the
@@ -25,18 +25,18 @@ package cmd
 //
 // The direction of a client secret:
 //   - an application aectl creates takes the secret aectl generated and
-//     stored in the vault, as on ThunderID;
+//     wrote into the platform's secrets, as on ThunderID;
 //   - an application that exists cannot be given a secret and cannot show the
-//     one it has. aectl asks the organization for a token with the vault's
+//     one it has. aectl asks the organization for a token with the install's
 //     secret. When that is refused, and only with --replace-client-secrets,
-//     Asgardeo issues a new secret and aectl writes it over the vault path.
+//     Asgardeo issues a new secret and aectl writes it over the install's.
 //
 // A replaced secret reaches a pod only when the pod starts. So aectl keeps,
 // in the pod template of each Deployment that reads a client Secret, a
 // checksum of the Secret. Every run sets the checksum of a Deployment whose
 // checksum is not the Secret's, which changes the template and so restarts
 // the Deployment, and waits for the restart. A run that failed between the
-// write to the vault and the restart is so completed by the next run.
+// write of the secret and the restart is so completed by the next run.
 
 import (
 	"context"
@@ -75,20 +75,20 @@ var (
 // belongs to one run and is never stored.
 func registerIDPAdminFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
-	f.StringVar(&idpAdminClientIDFile, "idp-admin-client-id-file", "", "File holding the client id of the Asgardeo organization's admin application (idp.clients asgardeo only). Read for this run; never stored")
-	f.StringVar(&idpAdminClientSecretFile, "idp-admin-client-secret-file", "", "File holding the client secret of the Asgardeo organization's admin application (idp.clients asgardeo only). Read for this run; never stored or printed")
-	f.BoolVar(&replaceClientSecrets, "replace-client-secrets", false, "idp.clients asgardeo only: where an application exists and the secret in this install's vault is not its secret, have Asgardeo issue a new one. The old secret stops working at once, so do not use it while another install uses the same organization")
+	f.StringVar(&idpAdminClientIDFile, "idp-admin-client-id-file", "", "File holding the client id of the Asgardeo organization's admin application (platform.idp.clients asgardeo only). Read for this run; never stored")
+	f.StringVar(&idpAdminClientSecretFile, "idp-admin-client-secret-file", "", "File holding the client secret of the Asgardeo organization's admin application (platform.idp.clients asgardeo only). Read for this run; never stored or printed")
+	f.BoolVar(&replaceClientSecrets, "replace-client-secrets", false, "platform.idp.clients asgardeo only: where an application exists and the secret in this install's secrets is not its secret, have Asgardeo issue a new one. The old secret stops working at once, so do not use it while another install uses the same organization")
 }
 
 // asgardeoPlatformClientIDs are the platform's clients an Asgardeo
 // organization needs, of aepThunderClients. The rest of that list serves what
 // installs only beside a ThunderID aectl administers.
-var asgardeoPlatformClientIDs = []string{"aep-console-client", "aep-api-client", "ae-studio-internal-client"}
+var asgardeoPlatformClientIDs = []string{"aep-console-client", "aep-api-client", "ae-studio-internal-client", aectlOpenChoreoClientID}
 
-// asgardeoClients is the five clients aectl creates in an Asgardeo
-// organization: the console's, aep-api's own, the AE-only client, and the
-// org's two. Each is the definition the ThunderID list holds, so a client
-// reads the same K8s Secret and vault path on both IdPs.
+// asgardeoClients is the six clients aectl creates in an Asgardeo
+// organization: the console's, aep-api's own, the AE-only client, aectl's
+// own, and the org's two. Each is the definition the ThunderID list holds, so
+// a client reads the same K8s Secret and store path on both IdPs.
 func asgardeoClients() []idpClientDef {
 	var out []idpClientDef
 	for _, d := range aepThunderClients {
@@ -104,7 +104,7 @@ func asgardeoClients() []idpClientDef {
 // is refused.
 func readIDPAdminCredential() (clientID, clientSecret string, err error) {
 	if idpAdminClientIDFile == "" || idpAdminClientSecretFile == "" {
-		return "", "", errors.New("idp.clients is asgardeo: aectl creates the clients with the credential of the organization's admin application. Pass --idp-admin-client-id-file and --idp-admin-client-secret-file")
+		return "", "", errors.New("platform.idp.clients is asgardeo: aectl creates the clients with the credential of the organization's admin application. Pass --idp-admin-client-id-file and --idp-admin-client-secret-file")
 	}
 	read := func(flag, file string) (string, error) {
 		raw, err := os.ReadFile(file)
@@ -134,7 +134,7 @@ func refuseIDPAdminFlags() error {
 		return nil
 	}
 	if idpAdminClientIDFile != "" || idpAdminClientSecretFile != "" || replaceClientSecrets {
-		return fmt.Errorf("--idp-admin-client-id-file, --idp-admin-client-secret-file and --replace-client-secrets are read only when idp.clients is %s (it is %s)", config.ClientsAsgardeo, platformIDPClients())
+		return fmt.Errorf("--idp-admin-client-id-file, --idp-admin-client-secret-file and --replace-client-secrets are read only when platform.idp.clients is %s (it is %s)", config.ClientsAsgardeo, platformIDPClients())
 	}
 	return nil
 }
@@ -186,8 +186,8 @@ type asgardeoAdmin interface {
 	RegenerateSecret(ctx context.Context, appID string) (string, error)
 }
 
-// vaultPut writes a value over a vault path.
-type vaultPut func(ctx context.Context, vaultPath, value string) error
+// storePut writes a value over a store path.
+type storePut func(ctx context.Context, storePath, value string) error
 
 // asgardeoApp is def as the organization holds it.
 func asgardeoApp(def idpClientDef, consoleURL string) asgardeo.App {
@@ -205,7 +205,7 @@ func asgardeoApp(def idpClientDef, consoleURL string) asgardeo.App {
 //     wrong one is a failure;
 //   - a confidential one that exists must accept its secret. If it does not,
 //     and replace is set, Asgardeo issues a new secret, which store writes
-//     over the client's vault path. Without replace it is a failure.
+//     over the client's store path. Without replace it is a failure.
 //
 // Every client is tried. The failures come back as one error that names each
 // client and what to do. replaced is the clients whose secret was replaced,
@@ -213,7 +213,7 @@ func asgardeoApp(def idpClientDef, consoleURL string) asgardeo.App {
 func ensureAsgardeoClients(
 	ctx context.Context, admin asgardeoAdmin, defs []idpClientDef,
 	secretsByName map[string]map[string]string, consoleURL string, replace bool,
-	store vaultPut, report func(clientID, state string),
+	store storePut, report func(clientID, state string),
 ) (replaced []idpClientDef, err error) {
 	var failures []string
 	fail := func(def idpClientDef, problems ...string) {
@@ -260,7 +260,7 @@ func ensureAsgardeoClients(
 				return replaced, err
 			}
 			if !works && !replace {
-				fail(def, fmt.Sprintf("the secret in this install's vault is not the application's secret. Run the command again with --replace-client-secrets: Asgardeo then issues a new secret, and the old one stops working at once. If another install uses this organization, import the secret that install holds instead (aectl platform secret import --path %s)", def.vaultPath()))
+				fail(def, fmt.Sprintf("the secret in this install's store is not the application's secret. Run the command again with --replace-client-secrets: Asgardeo then issues a new secret, and the old one stops working at once. If another install uses this organization, import the secret that install holds instead (aectl platform secret import --path %s)", def.storePath()))
 				continue
 			}
 			if !works {
@@ -270,8 +270,8 @@ func ensureAsgardeoClients(
 				}
 				// Asgardeo holds the new secret from here on, and nothing
 				// else does: a failed write leaves the client without one.
-				if err := store(ctx, def.vaultPath(), fresh); err != nil {
-					return replaced, fmt.Errorf("%s: Asgardeo issued a new secret, but it could not be written to the vault (%w). Run the command again with --replace-client-secrets", def.clientID, err)
+				if err := store(ctx, def.storePath(), fresh); err != nil {
+					return replaced, fmt.Errorf("%s: Asgardeo issued a new secret, but it could not be written to the platform's secrets (%w). Run the command again with --replace-client-secrets", def.clientID, err)
 				}
 				replaced = append(replaced, def)
 				state = "exists, secret replaced"
@@ -289,11 +289,11 @@ func ensureAsgardeoClients(
 // organization, at the place doThunderSetup has on ThunderID: after the
 // chart's Secrets have synced, before the wait for pods. admin is the client
 // preflightAsgardeo returned, and store writes a replaced secret to the
-// vault. skipClients (clientID -> reason) are left untouched with a warning.
+// platform's secrets. skipClients (clientID -> reason) are left untouched with a warning.
 // It ends by bringing the Deployments in line with the client Secrets
 // (reconcileClientSecretReaders), whether or not the clients were set up.
 // rolloutTimeout bounds its wait for their restart.
-func doAsgardeoSetup(ctx context.Context, k8sClient *kubernetes.Clientset, platformNamespace, consoleURL string, admin asgardeoAdmin, store vaultPut, skipClients map[string]string, rolloutTimeout time.Duration) error {
+func doAsgardeoSetup(ctx context.Context, k8sClient *kubernetes.Clientset, platformNamespace, consoleURL string, admin asgardeoAdmin, store storePut, skipClients map[string]string, rolloutTimeout time.Duration) error {
 	secretsByName, err := waitForClientSecrets(ctx, k8sClient, platformNamespace, skipClients)
 	if err != nil {
 		return err
@@ -306,7 +306,7 @@ func doAsgardeoSetup(ctx context.Context, k8sClient *kubernetes.Clientset, platf
 	replaced, err := ensureAsgardeoClients(ctx, admin, clientsToRegister(asgardeoClients(), secretsByName, skipClients),
 		secretsByName, consoleURL, replaceClientSecrets, store,
 		func(clientID, state string) { ui.Success(fmt.Sprintf("%s (%s)", clientID, state)) })
-	// A replaced secret is in the vault whether or not the run failed later,
+	// A replaced secret is written whether or not the run failed later,
 	// and an earlier run may have left a Deployment behind: the cluster is
 	// brought in line either way.
 	steps := reconcileSteps{
@@ -325,34 +325,11 @@ func doAsgardeoSetup(ctx context.Context, k8sClient *kubernetes.Clientset, platf
 	return err
 }
 
-// lazyVaultPut is a vaultPut that connects to OpenBao at its first write, for
-// a command that has no session open, and the function that closes the
-// connection.
-func lazyVaultPut() (put vaultPut, stop func()) {
-	var session *openBaoSession
-	put = func(ctx context.Context, vaultPath, value string) error {
-		if session == nil {
-			s, err := openOpenBaoSession(ctx)
-			if err != nil {
-				return fmt.Errorf("connect to OpenBao: %w", err)
-			}
-			session = s
-		}
-		return session.put(ctx, vaultPath, value)
-	}
-	stop = func() {
-		if session != nil {
-			session.stop()
-		}
-	}
-	return put, stop
-}
-
 // orgClientIDs is the client ids of the org's clients among defs.
 func orgClientIDs(defs []idpClientDef) []string {
 	var ids []string
 	for _, def := range defs {
-		if slices.Contains(orgClientVaultPaths, def.vaultPath()) {
+		if slices.Contains(orgClientStorePaths, def.storePath()) {
 			ids = append(ids, def.clientID)
 		}
 	}
@@ -560,7 +537,7 @@ func waitForRollouts(ctx context.Context, c kubernetes.Interface, namespace stri
 // reconcileSteps are the steps of reconcileClientSecretReaders that reach
 // outside the Deployments, injectable so its order is unit-testable.
 type reconcileSteps struct {
-	// sync makes ESO re-read the vault and returns the Secrets that did not
+	// sync makes ESO push and pull now and returns the Secrets that did not
 	// catch up (Secret name -> reason).
 	sync func(ctx context.Context) (map[string]string, error)
 	// waitRollouts waits until the Deployments names have rolled out.
@@ -573,7 +550,7 @@ type reconcileSteps struct {
 // client Secrets secretNames at the end of a run.
 //
 // Where Asgardeo issued new secrets this run (replaced), sync first makes ESO
-// re-read the vault. Then every Deployment whose checksum is not its
+// push and pull them. Then every Deployment whose checksum is not its
 // Secret's is restarted, since a running pod keeps the value it started
 // with. That covers this run's secrets and a restart an earlier run did not
 // reach. Then it waits until every reader of the Secrets has rolled out,

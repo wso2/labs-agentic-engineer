@@ -25,6 +25,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net/http"
 	"strings"
 	"text/template"
 	"time"
@@ -34,7 +35,33 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/wso2/aep/aectl/internal/helm"
+	"github.com/wso2/aep/aectl/internal/oidc"
+	"github.com/wso2/aep/aectl/internal/thunder"
 )
+
+// idpKeyManagerName is the name of the gateway's key manager for the IdP of
+// generated apps: the entry of `jwtauth_v1.keymanagers` that holds that IdP's
+// issuer and signing keys. A RestApi pins the tokens it accepts by this
+// name (the jwt-auth policy's `issuers` parameter refers to key managers by
+// name, not by issuer URL), so the install publishes it on the Environment
+// as idpKeyManagerAnnotation and aep-api reads it there. Nothing else may
+// spell it.
+//
+// One limit: over a gateway release that is already deployed the install
+// renders nothing, and still publishes this name. It is the name every
+// gateway this package rendered has. A release another installer made, with
+// a key manager of another name, would have its sign-in APIs pinned to a key
+// manager it lacks, and every call to them refused. The value is the
+// chart's own default name and does not change in this step.
+const idpKeyManagerName = "ThunderKeyManager"
+
+// idpKeyManagerAnnotation is the Environment annotation that carries
+// idpKeyManagerName. aep-api's reader is annGatewayIDPKeyManager
+// (services/aep-api/internal/clients/openchoreo/environment_client.go).
+const idpKeyManagerAnnotation = "aep.wso2.com/gateway-idp-keymanager"
+
+// idpDiscoveryTimeout bounds the one read of the IdP's discovery document.
+const idpDiscoveryTimeout = 10 * time.Second
 
 const (
 	// gatewayEncryptionSecretName/Key match deployments/scripts/env.sh's
@@ -85,17 +112,22 @@ type assertion struct {
 }
 
 // installGateway installs (or binds to) this environment's API Platform
-// gateway, wired to the given Thunder binding as its only ThunderKeyManager,
-// and publishes its backend-JWT assertion certificate and OTLP endpoint onto
-// the Environment. Without the endpoint annotation aep-api composes no
-// tracing variables, and every agent in the environment runs untraced with
-// nothing but an aep-api log line to say so.
+// gateway, with the environment's IdP as its one end-user key manager, and
+// publishes that key manager's name, its backend-JWT assertion certificate
+// and its OTLP endpoint onto the Environment. Without the key manager's name
+// aep-api refuses to deploy an API behind end-user sign-in, because it has
+// nothing to pin the API's tokens to. Without the endpoint annotation aep-api
+// composes no tracing variables, and every agent in the environment runs
+// untraced with nothing but an aep-api log line to say so.
+//
+// The key manager's issuer and JWKS address come from the IdP's discovery
+// document, read only when the gateway is rendered: a run over a gateway
+// that is deployed renders nothing and so reads no document.
 //
 // bootstrap.enabled is always false here: this package never registers with
-// Agent Manager (no amp-api call), matching
-// setup-environment-gateway.sh's own behavior when amp-api does not answer —
-// confirmed to still install and serve correctly, since Agent Manager
-// registration is an addition to the release, not a precondition of it.
+// Agent Manager (no amp-api call). A gateway installed that way serves
+// correctly, since Agent Manager registration is an addition to the release,
+// not a precondition of it.
 func installGateway(ctx context.Context, c clients, cfg Config, inst *ThunderInstance) error {
 	namespace := gatewayNamespace(cfg.Org, cfg.Env)
 	release := gatewayRelease(cfg.Org, cfg.Env)
@@ -123,7 +155,11 @@ func installGateway(ctx context.Context, c clients, cfg Config, inst *ThunderIns
 	}
 
 	if !deployed {
-		values, err := renderGatewayValues(cfg, namespace, inst, assert, signingKeyPEM)
+		idp, err := discoverIDPEndpoints(ctx, cfg, inst)
+		if err != nil {
+			return fmt.Errorf("read the environment IdP's discovery document: %w", err)
+		}
+		values, err := renderGatewayValues(cfg, namespace, inst, idp, assert, signingKeyPEM)
 		if err != nil {
 			return fmt.Errorf("render gateway values: %w", err)
 		}
@@ -143,15 +179,44 @@ func installGateway(ctx context.Context, c clients, cfg Config, inst *ThunderIns
 		return fmt.Errorf("wait for gateway %s/%s: %w", namespace, release, err)
 	}
 
-	if _, err := c.applyKubectl(ctx, "annotate", "environment", cfg.Env, "-n", cfg.Org, "--overwrite",
-		"aep.wso2.com/gateway-assertion-issuer="+assert.issuer,
-		"aep.wso2.com/gateway-assertion-header="+assert.header,
-		"aep.wso2.com/gateway-assertion-certificate="+assert.certificate,
-		"aep.wso2.com/otel-endpoint="+gatewayOTelEndpoint(cfg.Org, cfg.Env),
-	); err != nil {
-		return fmt.Errorf("annotate Environment with gateway assertion and OTLP endpoint: %w", err)
+	args := append([]string{"annotate", "environment", cfg.Env, "-n", cfg.Org, "--overwrite"},
+		gatewayAnnotations(cfg, assert)...)
+	if _, err := c.applyKubectl(ctx, args...); err != nil {
+		return fmt.Errorf("annotate Environment with the gateway's key manager, assertion and OTLP endpoint: %w", err)
 	}
 	return nil
+}
+
+// gatewayAnnotations is what the gateway's install publishes on the
+// Environment, as `key=value` arguments: the facts about this gateway that
+// aep-api reads there and must not derive.
+func gatewayAnnotations(cfg Config, assert assertion) []string {
+	return []string{
+		idpKeyManagerAnnotation + "=" + idpKeyManagerName,
+		"aep.wso2.com/gateway-assertion-issuer=" + assert.issuer,
+		"aep.wso2.com/gateway-assertion-header=" + assert.header,
+		"aep.wso2.com/gateway-assertion-certificate=" + assert.certificate,
+		"aep.wso2.com/otel-endpoint=" + gatewayOTelEndpoint(cfg.Org, cfg.Env),
+	}
+}
+
+// discoverIDPEndpoints reads the discovery document of the environment's IdP
+// through a port-forward to its in-cluster Service: the installer's machine
+// does not always reach the IdP's public address. The document must name
+// the issuer the binding record carries (inst.PublicURL), so a port-forward
+// that reaches another IdP is an error and not a gateway that trusts it.
+func discoverIDPEndpoints(ctx context.Context, cfg Config, inst *ThunderInstance) (oidc.Endpoints, error) {
+	pf, err := thunder.PortForwardService(ctx, inst.Namespace, inst.Release+"-service", cfg.Kubeconfig)
+	if err != nil {
+		return oidc.Endpoints{}, fmt.Errorf("port-forward to the IdP: %w", err)
+	}
+	defer pf.Stop()
+
+	localURL := "http://localhost:" + pf.Port
+	if err := thunder.WaitForReachable(ctx, localURL, 2*time.Minute, pf); err != nil {
+		return oidc.Endpoints{}, fmt.Errorf("the IdP is not reachable via port-forward: %w", err)
+	}
+	return oidc.DiscoverVia(ctx, &http.Client{Timeout: idpDiscoveryTimeout}, inst.PublicURL, localURL)
 }
 
 // ensureEncryptionKey generates a random 32-byte AES-256 key on first run and
@@ -302,11 +367,11 @@ apiGateway:
               remote:
                 uri: http://amp-api.wso2-amp.svc.cluster.local:9000/auth/external/jwks.json
                 skipTlsVerify: true
-          - name: ThunderKeyManager
-            issuer: {{ .ThunderIssuer }}
+          - name: {{ .IDPKeyManager }}
+            issuer: {{ .IDPIssuer }}
             jwks:
               remote:
-                uri: {{ .ThunderJWKSURL }}
+                uri: {{ .IDPJWKSURL }}
                 skipTlsVerify: true
       backendjwt_v1:
         algorithm: SHA256withRSA
@@ -321,17 +386,25 @@ bootstrap:
 `
 
 type gatewayValuesData struct {
-	Org, Env, Namespace           string
-	Vhost, RouteHostname          string
-	ThunderIssuer, ThunderJWKSURL string
-	AssertionIssuer               string
-	SigningKeyIndented            string
+	Org, Env, Namespace                  string
+	Vhost, RouteHostname                 string
+	IDPKeyManager, IDPIssuer, IDPJWKSURL string
+	AssertionIssuer                      string
+	SigningKeyIndented                   string
 }
 
-// renderGatewayValues builds the values file setup-environment-gateway.sh
-// itself builds — same shape, always the no-Agent-Manager branch
-// (bootstrap.enabled: false, no identityProviders block).
-func renderGatewayValues(cfg Config, namespace string, inst *ThunderInstance, assert assertion, signingKeyPEM string) (string, error) {
+// renderGatewayValues builds the gateway chart's values file, always in the
+// no-Agent-Manager shape (bootstrap.enabled: false, no identityProviders
+// block).
+//
+// idp is the environment IdP's discovery document. The key manager's issuer
+// is the document's, and its JWKS address is the document's path on the
+// IdP's in-cluster address, which is where the gateway's pods reach it. No
+// path of an IdP is written here.
+func renderGatewayValues(cfg Config, namespace string, inst *ThunderInstance, idp oidc.Endpoints, assert assertion, signingKeyPEM string) (string, error) {
+	if !idp.Configured() {
+		return "", fmt.Errorf("the IdP's endpoints are not known: the gateway's key manager needs its issuer and its JWKS address")
+	}
 	tmpl, err := template.New("gateway-values").Parse(gatewayValuesTemplate)
 	if err != nil {
 		return "", err
@@ -344,8 +417,9 @@ func renderGatewayValues(cfg Config, namespace string, inst *ThunderInstance, as
 		Namespace:          namespace,
 		Vhost:              gatewayVhost(cfg.Org, cfg.Env, cfg.gatewayBaseDomain(), cfg.scheme(), cfg.gatewayPort()),
 		RouteHostname:      gatewayHostname(cfg.Org, cfg.Env, cfg.gatewayBaseDomain()),
-		ThunderIssuer:      inst.PublicURL,
-		ThunderJWKSURL:     strings.TrimRight(inst.AdminURL, "/") + "/oauth2/jwks",
+		IDPKeyManager:      idpKeyManagerName,
+		IDPIssuer:          idp.Issuer,
+		IDPJWKSURL:         idp.OnBase(inst.AdminURL).JWKSURL,
 		AssertionIssuer:    assert.issuer,
 		SigningKeyIndented: indented,
 	}); err != nil {

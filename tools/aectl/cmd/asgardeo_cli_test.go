@@ -44,7 +44,7 @@ import (
 func setAsgardeoClientsConfig(t *testing.T) {
 	t.Helper()
 	setAsgardeoConfig(t)
-	viper.Set("idp.clients", "asgardeo")
+	viper.Set("platform.idp.clients", "asgardeo")
 	viper.Set("asgardeo.api_url", "https://api.asgardeo.io/t/acmecorp/api/server/v1")
 }
 
@@ -58,39 +58,39 @@ func clientIDsOf(defs []idpClientDef) []string {
 
 // aectl creates five clients in an Asgardeo organization: the ones the
 // organization's admin creates with imported clients. Each is the definition
-// the ThunderID list holds, so it reads the same Secret and vault path.
+// the ThunderID list holds, so it reads the same Secret and store path.
 func TestAsgardeoClients(t *testing.T) {
 	setAsgardeoClientsConfig(t)
 	got := asgardeoClients()
-	want := []string{"aep-api-client", "ae-studio-internal-client", "aep-console-client", "aep-publisher-default", "ae-studio-default"}
+	want := []string{"aep-api-client", "ae-studio-internal-client", aectlOpenChoreoClientID, "aep-console-client", "aep-publisher-default", "ae-studio-default"}
 	if ids := clientIDsOf(got); !slices.Equal(ids, want) {
 		t.Fatalf("clients = %v, want %v", ids, want)
 	}
-	var vaultNames []string
+	var pathNames []string
 	for _, d := range got {
 		if i := slices.IndexFunc(thunderClients(), func(t idpClientDef) bool { return t.clientID == d.clientID }); i < 0 {
 			t.Errorf("%s is not a client of the ThunderID list", d.clientID)
 		}
 		if d.clientType == "confidential" {
-			vaultNames = append(vaultNames, d.vaultName)
+			pathNames = append(pathNames, d.pathName)
 		}
 	}
 	// The confidential ones are exactly the clients whose secrets an install
 	// with imported clients imports.
-	if !slices.Equal(vaultNames, importedClientNames) {
-		t.Errorf("vault names %v, want importedClientNames %v", vaultNames, importedClientNames)
+	if !slices.Equal(pathNames, importedClientNames) {
+		t.Errorf("path names %v, want importedClientNames %v", pathNames, importedClientNames)
 	}
 	if ids := clientIDsOf(idpClients()); !slices.Equal(ids, want) {
 		t.Errorf("idpClients under asgardeo = %v", ids)
 	}
 }
 
-// Under idp.clients asgardeo aectl generates the four client secrets and
+// Under platform.idp.clients asgardeo aectl generates the five client secrets and
 // imports none, and nothing of a ThunderID in the cluster is asked for.
 func TestPlatformSecrets_AsgardeoClientsAreGenerated(t *testing.T) {
 	setAsgardeoClientsConfig(t)
 	if administersThunder() {
-		t.Fatal("administersThunder is true under idp.clients asgardeo")
+		t.Fatal("administersThunder is true under platform.idp.clients asgardeo")
 	}
 	generated := generatedClientSecrets()
 	var paths []string
@@ -101,7 +101,7 @@ func TestPlatformSecrets_AsgardeoClientsAreGenerated(t *testing.T) {
 			t.Errorf("%s: generated value is not 32 bytes as hex (err %v)", g.path, err)
 		}
 	}
-	want := []string{"aep/idp-clients/aep-api-client", "aep/idp-clients/ae-studio-internal", "aep/idp-clients/org-publisher", "aep/idp-clients/org-studio"}
+	want := []string{"aep/idp-clients/aep-api-client", "aep/idp-clients/ae-studio-internal", "aep/idp-clients/aectl-openchoreo", "aep/idp-clients/org-publisher", "aep/idp-clients/org-studio"}
 	if !slices.Equal(paths, want) {
 		t.Fatalf("generated client secrets %v, want %v", paths, want)
 	}
@@ -114,13 +114,13 @@ func TestPlatformSecrets_AsgardeoClientsAreGenerated(t *testing.T) {
 			t.Errorf("platformSecretPaths lacks %s, so its Secret is not synced before it is read", p)
 		}
 	}
-	for _, list := range [][]string{platformInputPaths(), requiredOpenBaoPaths()} {
+	for _, list := range [][]string{platformInputPaths(), requiredPlatformPaths()} {
 		if got := strings.Join(list, " "); strings.Contains(got, "thunder") {
 			t.Errorf("a ThunderID path under asgardeo: %s", got)
 		}
 	}
 	if err := sreIDPSupported(); err == nil {
-		t.Error("sre install is not refused under idp.clients asgardeo")
+		t.Error("sre install is not refused under platform.idp.clients asgardeo")
 	}
 	if got := envIDPPlatformTrust(platformIDP{Clients: "asgardeo", Public: testAsgardeoIDP.Public}); got.Configured() {
 		t.Errorf("an environment ThunderID is told to trust the Asgardeo organization: %+v", got)
@@ -172,7 +172,7 @@ func (f *fakeAsgardeoAdmin) RegenerateSecret(_ context.Context, appID string) (s
 }
 
 // asgardeoSecrets is the K8s Secrets of the four confidential clients, each
-// holding the value "vault-<vault name>".
+// holding the value "store-<path name>".
 func asgardeoSecrets() map[string]map[string]string {
 	out := map[string]map[string]string{}
 	for _, d := range asgardeoClients() {
@@ -182,7 +182,7 @@ func asgardeoSecrets() map[string]map[string]string {
 		if out[d.secretNameOrDefault()] == nil {
 			out[d.secretNameOrDefault()] = map[string]string{}
 		}
-		out[d.secretNameOrDefault()][d.secretKey] = "vault-" + d.vaultName
+		out[d.secretNameOrDefault()][d.secretKey] = "store-" + d.pathName
 	}
 	return out
 }
@@ -211,8 +211,8 @@ func runEnsure(t *testing.T, admin *fakeAsgardeoAdmin, replace bool, storeErr er
 }
 
 // In an organization that has none of them, each client is created: a
-// confidential one with the secret the vault holds, the console's with the
-// console URL. Nothing is regenerated and nothing is written to the vault.
+// confidential one with the secret the store holds, the console's with the
+// console URL. Nothing is regenerated and nothing is written to the store.
 func TestEnsureAsgardeoClients_CreatesWhatIsMissing(t *testing.T) {
 	setAsgardeoClientsConfig(t)
 	admin := &fakeAsgardeoAdmin{secrets: map[string]string{}}
@@ -225,8 +225,8 @@ func TestEnsureAsgardeoClients_CreatesWhatIsMissing(t *testing.T) {
 			t.Errorf("%s: state %q, want created", id, run.states[id])
 		}
 	}
-	if admin.secrets["aep-publisher-default"] != "vault-org-publisher" || admin.secrets["aep-api-client"] != "vault-aep-api-client" {
-		t.Errorf("a client was not created with the vault's secret: %v", admin.secrets)
+	if admin.secrets["aep-publisher-default"] != "store-org-publisher" || admin.secrets["aep-api-client"] != "store-aep-api-client" {
+		t.Errorf("a client was not created with the store's secret: %v", admin.secrets)
 	}
 	if !slices.Contains(admin.calls, "create-browser aep-console-client http://console.ae.localhost:8080") {
 		t.Errorf("the console's client was not created with the console URL: %v", admin.calls)
@@ -239,7 +239,7 @@ func TestEnsureAsgardeoClients_CreatesWhatIsMissing(t *testing.T) {
 	}
 }
 
-// An application that exists and accepts the vault's secret is left as it
+// An application that exists and accepts the store's secret is left as it
 // is. A second run changes nothing.
 func TestEnsureAsgardeoClients_LeavesWhatIsRight(t *testing.T) {
 	setAsgardeoClientsConfig(t)
@@ -262,9 +262,9 @@ func TestEnsureAsgardeoClients_LeavesWhatIsRight(t *testing.T) {
 	}
 }
 
-// An application whose secret is not the vault's is a failure without the
+// An application whose secret is not the store's is a failure without the
 // flag: nothing is regenerated, and the error names the client, the flag and
-// the vault path of the other way out. The other clients are still set up.
+// the store path of the other way out. The other clients are still set up.
 func TestEnsureAsgardeoClients_AMismatchStopsWithoutTheFlag(t *testing.T) {
 	setAsgardeoClientsConfig(t)
 	admin := &fakeAsgardeoAdmin{secrets: map[string]string{"aep-publisher-default": "the-secret-of-another-install"}}
@@ -277,7 +277,7 @@ func TestEnsureAsgardeoClients_AMismatchStopsWithoutTheFlag(t *testing.T) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
 	}
-	if strings.Contains(err.Error(), "the-secret-of-another-install") || strings.Contains(err.Error(), "vault-org-publisher") {
+	if strings.Contains(err.Error(), "the-secret-of-another-install") || strings.Contains(err.Error(), "store-org-publisher") {
 		t.Errorf("the error holds a secret: %v", err)
 	}
 	if slices.Contains(admin.calls, "regenerate aep-publisher-default") {
@@ -289,12 +289,12 @@ func TestEnsureAsgardeoClients_AMismatchStopsWithoutTheFlag(t *testing.T) {
 }
 
 // With the flag, Asgardeo issues a new secret and it is written over the
-// client's vault path. Only the mismatched client is touched.
+// client's store path. Only the mismatched client is touched.
 func TestEnsureAsgardeoClients_TheFlagReplacesAMismatchedSecret(t *testing.T) {
 	setAsgardeoClientsConfig(t)
 	admin := &fakeAsgardeoAdmin{secrets: map[string]string{
 		"aep-publisher-default": "an-old-secret",
-		"ae-studio-default":     "vault-org-studio",
+		"ae-studio-default":     "store-org-studio",
 	}}
 	run, replaced, err := runEnsure(t, admin, true, nil)
 	if err != nil {
@@ -304,19 +304,19 @@ func TestEnsureAsgardeoClients_TheFlagReplacesAMismatchedSecret(t *testing.T) {
 		t.Fatalf("replaced = %v, want the one mismatched client", ids)
 	}
 	if len(run.stored) != 1 || run.stored["aep/idp-clients/org-publisher"] != "issued-for-aep-publisher-default" {
-		t.Fatalf("stored = %v, want the issued secret at the client's vault path", run.stored)
+		t.Fatalf("stored = %v, want the issued secret at the client's store path", run.stored)
 	}
 	if run.states["aep-publisher-default"] != "exists, secret replaced" || run.states["ae-studio-default"] != "exists" {
 		t.Errorf("states %v", run.states)
 	}
 }
 
-// A new secret that could not be written to the vault is an error that says
+// A new secret that could not be written to the store is an error that says
 // to run again: Asgardeo holds a secret nothing else has.
-func TestEnsureAsgardeoClients_AFailedVaultWriteIsReported(t *testing.T) {
+func TestEnsureAsgardeoClients_AFailedStoreWriteIsReported(t *testing.T) {
 	setAsgardeoClientsConfig(t)
 	admin := &fakeAsgardeoAdmin{secrets: map[string]string{"aep-api-client": "an-old-secret"}}
-	_, _, err := runEnsure(t, admin, true, errors.New("vault is sealed"))
+	_, _, err := runEnsure(t, admin, true, errors.New("store unavailable"))
 	if err == nil || !strings.Contains(err.Error(), "aep-api-client") || !strings.Contains(err.Error(), "--replace-client-secrets") {
 		t.Fatalf("err = %v, want one naming the client and the flag", err)
 	}
@@ -424,7 +424,7 @@ func TestRefuseIDPAdminFlags(t *testing.T) {
 	if err := refuseIDPAdminFlags(); err == nil {
 		t.Fatal("an admin file flag with imported clients: want an error")
 	}
-	viper.Set("idp.clients", "asgardeo")
+	viper.Set("platform.idp.clients", "asgardeo")
 	if err := refuseIDPAdminFlags(); err != nil {
 		t.Fatalf("under asgardeo: %v", err)
 	}
@@ -511,7 +511,7 @@ var (
 	newSum = secretChecksum(orgSecret("new").Data)
 )
 
-// setOrgSecret is the cluster catching up with the vault: the Secret takes
+// setOrgSecret is the cluster catching up with the store: the Secret takes
 // value.
 func setOrgSecret(t *testing.T, c *fake.Clientset, value string) {
 	t.Helper()
@@ -770,7 +770,7 @@ func TestReconcileClientSecretReaders_TheReconnectWarningSurvivesAFailedRun(t *t
 }
 
 // A restart that fails leaves the Deployment with the old checksum. The
-// next run replaces nothing, since the vault's secret now works, and still
+// next run replaces nothing, since the store's secret now works, and still
 // restarts the Deployment: its checksum is not the Secret's.
 func TestReconcileClientSecretReaders_TheNextRunCompletesAFailedRestart(t *testing.T) {
 	c := replaceRun(t)

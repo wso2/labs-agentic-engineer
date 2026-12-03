@@ -42,6 +42,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
 	"github.com/wso2/aep/aep-api/internal/platform/securityspec"
 	"github.com/wso2/aep/aep-api/internal/spec"
 )
@@ -706,16 +707,21 @@ func protectedComponent(t *testing.T) spec.DesignComponent {
 	}
 }
 
-// TestDesiredDeploymentFor_ProjectsOperationsAndAudience — the whole wiring:
-// the contract becomes the trait's operation table (the shape, one value for
-// every environment) and the resource-server identifier becomes the
-// environment's accepted audience.
-func TestDesiredDeploymentFor_ProjectsOperationsAndAudience(t *testing.T) {
+// testSignInPin is the pin a deploy pass resolves for the fixture project.
+func testSignInPin() SignInPin {
+	return SignInPin{KeyManager: testIDPKeyManager, Audiences: []string{testAudience}}
+}
+
+// TestDesiredDeploymentFor_ProjectsOperationsAndPin — the whole wiring: the
+// contract becomes the trait's operation table (the shape, one value for every
+// environment), and the pass's pin becomes the environment's accepted key
+// manager and audience.
+func TestDesiredDeploymentFor_ProjectsOperationsAndPin(t *testing.T) {
 	desired := DesiredDeploymentFor(DeploymentInputs{
 		Component:     protectedComponent(t),
 		ComponentName: "expense-api",
 		Environment:   "default",
-		Audience:      testAudience,
+		SignInPin:     testSignInPin(),
 	})
 	if desired.APIOperationsProblem != "" {
 		t.Fatalf("the fixture contract was refused: %s", desired.APIOperationsProblem)
@@ -733,12 +739,16 @@ func TestDesiredDeploymentFor_ProjectsOperationsAndAudience(t *testing.T) {
 	if want := []interface{}{testAudience}; !reflect.DeepEqual(jwt["audience"], want) {
 		t.Fatalf("jwtAuth.audience = %#v, want %#v", jwt["audience"], want)
 	}
+	if want := []interface{}{testIDPKeyManager}; !reflect.DeepEqual(jwt["issuers"], want) {
+		t.Fatalf("jwtAuth.issuers = %#v, want %#v", jwt["issuers"], want)
+	}
 }
 
 // TestDesiredDeploymentFor_NoSignInKeepsTheDefault — a component with no
-// sign-in dependency keeps the trait's `/*` × six methods default and pins no
-// audience. This is the pre-scopes behaviour, unchanged, and it is what every
-// `service-required` API still runs on.
+// sign-in dependency keeps the trait's `/*` × six methods default and takes
+// nothing of the pass's pin: no key manager and no audience. It is what every
+// `service-required` API runs on, whose callers' tokens the platform does not
+// mint.
 func TestDesiredDeploymentFor_NoSignInKeepsTheDefault(t *testing.T) {
 	component := protectedComponent(t)
 	component.ExposesAPI = &spec.ExposesAPI{Auth: "service-required", Managed: true}
@@ -747,7 +757,7 @@ func TestDesiredDeploymentFor_NoSignInKeepsTheDefault(t *testing.T) {
 		Component:     component,
 		ComponentName: "expense-api",
 		Environment:   "default",
-		Audience:      testAudience,
+		SignInPin:     testSignInPin(),
 	})
 	if ops, ok := apiConfigurationParameters(t, desired)["operations"]; ok {
 		t.Fatalf("a component with no end-user sign-in got an operation table: %#v", ops)
@@ -759,6 +769,9 @@ func TestDesiredDeploymentFor_NoSignInKeepsTheDefault(t *testing.T) {
 	jwt := config["jwtAuth"].(map[string]interface{})
 	if aud := jwt["audience"].([]interface{}); len(aud) != 0 {
 		t.Fatalf("jwtAuth.audience = %#v, want empty for a component with no end-user sign-in", aud)
+	}
+	if iss := jwt["issuers"].([]interface{}); len(iss) != 0 {
+		t.Fatalf("jwtAuth.issuers = %#v, want empty for a component with no end-user sign-in", iss)
 	}
 }
 
@@ -774,7 +787,7 @@ func TestDesiredDeploymentFor_UnreadableContractFallsBackLoudly(t *testing.T) {
 		Component:     component,
 		ComponentName: "expense-api",
 		Environment:   "default",
-		Audience:      testAudience,
+		SignInPin:     testSignInPin(),
 	})
 	if _, ok := apiConfigurationParameters(t, desired)["operations"]; ok {
 		t.Fatal("an unreadable contract still rendered an operation table")
@@ -782,11 +795,15 @@ func TestDesiredDeploymentFor_UnreadableContractFallsBackLoudly(t *testing.T) {
 	if desired.APIOperationsProblem == "" {
 		t.Fatal("an unreadable contract was swallowed silently")
 	}
-	// The audience is a fact about the TOKEN, not about the rows: it is still
-	// pinned, so a token minted for another resource server is still rejected.
+	// The pin is a fact about the TOKEN, not about the rows: it still holds, so
+	// a token of another key manager, or one minted for another resource
+	// server, is still rejected.
 	jwt := desired.Binding.TraitEnvironmentConfigs["expense-api-http"]["jwtAuth"].(map[string]interface{})
 	if want := []interface{}{testAudience}; !reflect.DeepEqual(jwt["audience"], want) {
 		t.Fatalf("jwtAuth.audience = %#v, want %#v", jwt["audience"], want)
+	}
+	if want := []interface{}{testIDPKeyManager}; !reflect.DeepEqual(jwt["issuers"], want) {
+		t.Fatalf("jwtAuth.issuers = %#v, want %#v", jwt["issuers"], want)
 	}
 }
 
@@ -801,5 +818,222 @@ func TestProjectAudience(t *testing.T) {
 		if got := ProjectAudience(tc[0], tc[1]); got != "" {
 			t.Fatalf("ProjectAudience(%q, %q) = %q, want no audience", tc[0], tc[1], got)
 		}
+	}
+}
+
+// ---- the scope prefix -------------------------------------------------------
+
+const testScopePrefix = "ae1:expense-tracker:"
+
+// scopesRequired collects the scope every rendered operation asks for.
+func scopesRequired(t *testing.T, ops []interface{}) []string {
+	t.Helper()
+	var out []string
+	for _, raw := range ops {
+		row := raw.(map[string]interface{})
+		policies, ok := row["policies"].([]interface{})
+		if !ok {
+			continue
+		}
+		for _, p := range policies {
+			params, _ := p.(map[string]interface{})["params"].(map[string]interface{})
+			scopes, ok := params["scopes"].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			for _, s := range scopes["anyOf"].([]interface{}) {
+				out = append(out, s.(string))
+			}
+		}
+	}
+	return out
+}
+
+// jwtAuthBlock is the jwtAuth block of the fixture component's environment
+// config. It fails the test when the block is missing, so an assertion on a
+// key of it cannot pass on a block that was never written.
+func jwtAuthBlock(t *testing.T, desired DesiredDeployment) map[string]interface{} {
+	t.Helper()
+	block, ok := desired.Binding.TraitEnvironmentConfigs["expense-api-http"]["jwtAuth"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("no jwtAuth block: %#v", desired.Binding.TraitEnvironmentConfigs["expense-api-http"])
+	}
+	return block
+}
+
+// TestDesiredDeploymentFor_ScopePrefixNamesTheScopeAsTheIdPDoes: on an IdP
+// that needs unique scope names, the gateway is told each operation's scope
+// under its name there. The gateway compares whole strings, so a bare handle
+// in the policy would refuse every signed-in caller. The name is
+// securityspec.ScopeName's, which is also what the sign-in client asks for
+// (securityspec.ClientScopes), so the two sides name one scope one way.
+func TestDesiredDeploymentFor_ScopePrefixNamesTheScopeAsTheIdPDoes(t *testing.T) {
+	inputs := DeploymentInputs{
+		Component:     protectedComponent(t),
+		ComponentName: "expense-api",
+		Environment:   "default",
+		SignInPin:     testSignInPin(),
+	}
+	bare := scopesRequired(t, apiConfigurationParameters(t, DesiredDeploymentFor(inputs))["operations"].([]interface{}))
+	if len(bare) == 0 {
+		t.Fatal("the fixture contract names no scope; the test proves nothing")
+	}
+
+	inputs.ProjectScopePrefix = testScopePrefix
+	prefixed := scopesRequired(t, apiConfigurationParameters(t, DesiredDeploymentFor(inputs))["operations"].([]interface{}))
+	if len(prefixed) != len(bare) {
+		t.Fatalf("%d scoped operations with a prefix, %d without", len(prefixed), len(bare))
+	}
+	for i, handle := range bare {
+		if want := securityspec.ScopeName(testScopePrefix, handle); prefixed[i] != want || want == handle {
+			t.Fatalf("operation scope = %q, want %q", prefixed[i], want)
+		}
+	}
+}
+
+// TestDesiredDeploymentFor_ScopePrefixReachesTheService: the caller's scopes
+// reach a service as the IdP named them, so the service is told the prefix.
+// It is told with or without a gateway assertion: a service reads the caller's
+// scopes in both cases.
+func TestDesiredDeploymentFor_ScopePrefixReachesTheService(t *testing.T) {
+	inputs := DeploymentInputs{
+		Component:          protectedComponent(t),
+		ComponentName:      "expense-api",
+		Environment:        "default",
+		SignInPin:          testSignInPin(),
+		ProjectScopePrefix: testScopePrefix,
+	}
+	if got := jwtAuthBlock(t, DesiredDeploymentFor(inputs))["scopePrefix"]; got != testScopePrefix {
+		t.Fatalf("no assertion: jwtAuth.scopePrefix = %#v, want %q", got, testScopePrefix)
+	}
+	inputs.GatewayAssertion = openchoreo.GatewayAssertion{Issuer: "aep-gateway-acme-default", Certificate: testAssertionCert}
+	if got := jwtAuthBlock(t, DesiredDeploymentFor(inputs))["scopePrefix"]; got != testScopePrefix {
+		t.Fatalf("with an assertion: jwtAuth.scopePrefix = %#v, want %q", got, testScopePrefix)
+	}
+
+	// No prefix writes no key at all: the trait hands the service the
+	// variable only for a value that is set.
+	inputs.ProjectScopePrefix = ""
+	if got, set := jwtAuthBlock(t, DesiredDeploymentFor(inputs))["scopePrefix"]; set {
+		t.Fatalf("jwtAuth.scopePrefix = %#v, want the key left out", got)
+	}
+}
+
+// TestJwtAuthConfig_KeysAreDeclaredByTheTrait: the same trap as the operation
+// table's keys, on the environment's half. OpenChoreo prunes a key the trait's
+// schema does not declare, silently. A pruned `scopePrefix` is a service that
+// is never told the prefix.
+func TestJwtAuthConfig_KeysAreDeclaredByTheTrait(t *testing.T) {
+	desired := DesiredDeploymentFor(DeploymentInputs{
+		Component:          protectedComponent(t),
+		ComponentName:      "expense-api",
+		Environment:        "default",
+		SignInPin:          testSignInPin(),
+		ProjectScopePrefix: testScopePrefix,
+	})
+	block := jwtAuthBlock(t, desired)
+	if _, set := block["scopePrefix"]; !set {
+		t.Fatal("the block carries no scopePrefix; the test would not see it pruned")
+	}
+	assertKeysDeclared(t, "jwtAuth", block, traitEnvironmentConfigDef(t, "JwtAuthConfig"))
+}
+
+// traitEnvironmentConfigDef is one named schema of the ClusterTrait's
+// per-environment config.
+func traitEnvironmentConfigDef(t *testing.T, name string) map[string]interface{} {
+	t.Helper()
+	body, err := os.ReadFile(traitPath)
+	if err != nil {
+		t.Fatalf("read the trait (layout drift?): %v", err)
+	}
+	var trait map[string]interface{}
+	if err := yaml.Unmarshal(body, &trait); err != nil {
+		t.Fatalf("the trait does not parse: %v", err)
+	}
+	node := trait
+	for _, key := range []string{"spec", "environmentConfigs", "openAPIV3Schema", "$defs", name} {
+		next, ok := node[key].(map[string]interface{})
+		if !ok {
+			t.Fatalf("the trait has no spec.environmentConfigs…%s", key)
+		}
+		node = next
+	}
+	return node
+}
+
+// TestDesiredDeploymentFor_NoSignInTakesNoScopePrefix: the prefix names the
+// scopes of a token the web app's sign-in minted. An API called by services
+// carries no operation table and its callers' tokens are not the platform's,
+// so it is composed with no prefix whatever the pass holds.
+func TestDesiredDeploymentFor_NoSignInTakesNoScopePrefix(t *testing.T) {
+	component := protectedComponent(t)
+	component.ExposesAPI = &spec.ExposesAPI{Auth: "service-required", Managed: true}
+	desired := DesiredDeploymentFor(DeploymentInputs{
+		Component:          component,
+		ComponentName:      "expense-api",
+		Environment:        "default",
+		ProjectScopePrefix: testScopePrefix,
+	})
+	if got, set := jwtAuthBlock(t, desired)["scopePrefix"]; set {
+		t.Fatalf("jwtAuth.scopePrefix = %#v, want none for an API not behind end-user sign-in", got)
+	}
+}
+
+// TestTrait_DeliversTheScopePrefixToTheServiceOnlyWhenSet pins the trait's
+// Deployment patch that hands a service the scope prefix. OpenChoreo renders
+// the patch, so no Go test runs its condition; this reads the trait itself and
+// checks what the patch says: the variable's name the service assets read, the
+// value it takes from the key this projection writes, and a condition that
+// holds only for a prefix that is set and does not wait for a gateway keypair.
+func TestTrait_DeliversTheScopePrefixToTheServiceOnlyWhenSet(t *testing.T) {
+	body, err := os.ReadFile(traitPath)
+	if err != nil {
+		t.Fatalf("read the trait (layout drift?): %v", err)
+	}
+	var trait struct {
+		Spec struct {
+			Patches []struct {
+				Target struct {
+					Kind  string `yaml:"kind"`
+					Where string `yaml:"where"`
+				} `yaml:"target"`
+				Operations []struct {
+					Op    string `yaml:"op"`
+					Path  string `yaml:"path"`
+					Value struct {
+						Name  string `yaml:"name"`
+						Value string `yaml:"value"`
+					} `yaml:"value"`
+				} `yaml:"operations"`
+			} `yaml:"patches"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal(body, &trait); err != nil {
+		t.Fatalf("the trait does not parse: %v", err)
+	}
+	found := 0
+	for _, p := range trait.Spec.Patches {
+		for _, op := range p.Operations {
+			if op.Value.Name != "GATEWAY_SCOPE_PREFIX" {
+				continue
+			}
+			found++
+			if p.Target.Kind != "Deployment" || op.Op != "add" || op.Path != "/spec/template/spec/containers/0/env/-" {
+				t.Errorf("the patch adds %s by %s %s on a %s; want an add to the container's env on the Deployment",
+					op.Value.Name, op.Op, op.Path, p.Target.Kind)
+			}
+			if op.Value.Value != "${environmentConfigs.jwtAuth.scopePrefix}" {
+				t.Errorf("GATEWAY_SCOPE_PREFIX takes %q; want the jwtAuth.scopePrefix key this projection writes", op.Value.Value)
+			}
+			if !strings.Contains(p.Target.Where, `environmentConfigs.jwtAuth.scopePrefix != ""`) {
+				t.Errorf("the patch's condition %q does not require a prefix that is set", p.Target.Where)
+			}
+			if strings.Contains(p.Target.Where, "certificate") || strings.Contains(p.Target.Where, "backendJwt") {
+				t.Errorf("the patch's condition %q waits for the gateway's keypair; a service reads its caller's scopes without one too", p.Target.Where)
+			}
+		}
+	}
+	if found != 1 {
+		t.Fatalf("the trait delivers GATEWAY_SCOPE_PREFIX %d times, want once", found)
 	}
 }

@@ -11,7 +11,22 @@ scope table) · **point 1 amended** by
 (`security.json` no longer says which operation a screen reaches; a screen's
 gate is the scope of the operation it loads) · **the "every test account is a
 role's account" consequence amended** on 2026-09-20 (a self-service role gets a
-test login too, bound to the account). Every other point stands.
+test login too, bound to the account) · **point 4 narrowed** on 2026-11-28: the
+project's identifier is the audience where the IdP honours the `resource`
+parameter, which is every install's default (`ENVIRONMENT_IDP_AUDIENCE_RULE`,
+`resource`). Under the rule `client-id`, for an IdP that puts the OAuth
+client's id in `aud`, the gateway pins the ids of the project's sign-in
+clients instead, and those differ per environment. · **point 1
+extended** on 2026-11-29: a handle is the scope's name in a design, and a
+scope's name on the IdP is the project's scope prefix followed by the handle
+(`ENVIRONMENT_IDP_SCOPE_PREFIX`; empty on every install by default, so the
+two are the same there). An IdP whose scope names must be unique beyond one
+project needs the prefix. The gateway's policy and the sign-in client name a
+scope as the IdP does, so the gateway's whole-string compare of point 1 is
+between two names of the same kind. The generated web app takes the prefix
+off the token's scopes before it gates a screen on a handle, and the service's
+reader of the gateway's assertion takes it off too, so both read handles.
+Every other point stands.
 **Supersedes the role half of:** [ADR-0022](ADR-0022-roles-and-test-users-are-shared-directory-objects.md),
 whose group and test-account model stands unchanged.
 

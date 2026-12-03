@@ -74,6 +74,14 @@ func Load() (Config, error) {
 		ThunderEnvAdminRoute:     r.thunderEnvAdminRoute(),
 		KubeAPI:                  r.kubeAPI(),
 		APIGatewayHost:           r.readOptionalString("API_GATEWAY_HOST", ""),
+		EnvironmentIDP: EnvironmentIDPConfig{
+			// Trimmed, and an empty value is the default too: a chart value
+			// left blank must not read as a third rule.
+			AudienceRule: audienceRuleOrDefault(r.readOptionalString("ENVIRONMENT_IDP_AUDIENCE_RULE", "")),
+			// Trimmed: a chart value left blank is no prefix, not a prefix of
+			// spaces.
+			ScopePrefix: ScopePrefix(strings.TrimSpace(r.readOptionalString("ENVIRONMENT_IDP_SCOPE_PREFIX", ""))),
+		},
 		PlatformIDP: PlatformIDPDefaults{
 			Issuer: r.readOptionalString("PLATFORM_IDP_ISSUER", "http://thunder.openchoreo.localhost:8080"),
 			// The platform IdP's in-cluster JWKS. deployments/scripts/env.sh
@@ -121,11 +129,9 @@ func Load() (Config, error) {
 		// existing local .env files / release-bindings keep working.
 		GitHubRepoVisibility:    r.readOptionalString("GITHUB_REPO_VISIBILITY", "public"),
 		CredentialEncryptionKey: r.readOptionalString("CREDENTIAL_ENCRYPTION_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
-		OpenBaoAddr:             r.readOptionalString("OPENBAO_ADDR", ""),
-		OpenBaoAuth: OpenBaoAuthConfig{
-			Role:      r.readOptionalString("OPENBAO_AUTH_ROLE", "aep-api"),
-			Mount:     r.readOptionalString("OPENBAO_AUTH_MOUNT", "kubernetes"),
-			TokenPath: r.readOptionalString("OPENBAO_AUTH_TOKEN_PATH", "/var/run/secrets/kubernetes.io/serviceaccount/token"),
+		SecretTargetPlane: SecretTargetPlaneConfig{
+			Kind: r.readOptionalString("SECRET_TARGET_PLANE_KIND", "ClusterDataPlane"),
+			Name: r.readOptionalString("SECRET_TARGET_PLANE_NAME", "default"),
 		},
 		GitHubAppSlug:               r.readOptionalString("GITHUB_APP_SLUG", "aep-platform"),
 		CredentialValidatorInterval: r.readOptionalDuration("CREDENTIAL_VALIDATOR_INTERVAL", 24*time.Hour),
@@ -505,6 +511,16 @@ func loadEnvFile(path string) error {
 		}
 	}
 	return scanner.Err()
+}
+
+// audienceRuleOrDefault is the audience rule as configured, or
+// AudienceRuleResource when none is. It is the only place the default is
+// decided; Validate refuses any value that is not a rule.
+func audienceRuleOrDefault(raw string) AudienceRule {
+	if rule := strings.TrimSpace(raw); rule != "" {
+		return AudienceRule(rule)
+	}
+	return AudienceRuleResource
 }
 
 // idpClaims reads the platform IdP's claim names and values

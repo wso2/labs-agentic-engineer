@@ -43,16 +43,16 @@ var testAsgardeoIDP = func() platformIDP {
 func setAsgardeoConfig(t *testing.T) {
 	t.Helper()
 	t.Cleanup(viper.Reset)
-	viper.Set("idp.clients", "imported")
-	viper.Set("idp.claims.preset", "asgardeo")
-	viper.Set("idp.issuer", "https://api.asgardeo.io/t/acmecorp/oauth2/token")
-	viper.Set("idp.org_handle", "acmecorp")
+	viper.Set("platform.idp.clients", "imported")
+	viper.Set("platform.idp.claims.preset", "asgardeo")
+	viper.Set("platform.idp.issuer", "https://api.asgardeo.io/t/acmecorp/oauth2/token")
+	viper.Set("platform.idp.org_handle", "acmecorp")
 	viper.Set("oc.api_url", "http://api.openchoreo.localhost:8080")
 	viper.Set("oc.system_namespace", "openchoreo-control-plane")
 	viper.Set("console.public_url", "http://console.ae.localhost:8080")
 }
 
-// On Asgardeo the document is read over idp.issuer, the pods get the public
+// On Asgardeo the document is read over platform.idp.issuer, the pods get the public
 // endpoints whatever thunder.url says, and the one org's handle and
 // namespace travel with the IdP.
 func TestDiscoverPlatformIDP_Asgardeo(t *testing.T) {
@@ -67,7 +67,7 @@ func TestDiscoverPlatformIDP_Asgardeo(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	issuer := srv.URL + "/t/acmecorp/oauth2/token"
-	viper.Set("idp.issuer", issuer)
+	viper.Set("platform.idp.issuer", issuer)
 	// Left over from a Thunder config: not read on Asgardeo.
 	viper.Set("thunder.url", "http://thunder-service.thunder.svc.cluster.local:8090")
 	viper.Set("thunder.public_url", "http://thunder.openchoreo.localhost:8080")
@@ -170,7 +170,7 @@ func TestAEStudioExtraEgress_AsgardeoOpensNoIDPNamespace(t *testing.T) {
 	}
 }
 
-// What the vault holds by who creates the clients. With imported clients
+// What the store holds by who creates the clients. With imported clients
 // aectl generates no client secret and writes no Thunder admin input; the four client secrets are the admin's
 // to import, and are restored from the cluster like any imported key.
 func TestPlatformSecrets_ByWhoCreatesTheClients(t *testing.T) {
@@ -203,10 +203,10 @@ func TestPlatformSecrets_ByWhoCreatesTheClients(t *testing.T) {
 		if got := strings.Join(platformInputPaths(), " "); !strings.Contains(got, "aep/thunder-admin/client-secret") {
 			t.Errorf("no Thunder admin input: %s", got)
 		}
-		if got := strings.Join(requiredOpenBaoPaths(), " "); !strings.Contains(got, "aep/thunder-admin/client-id") {
+		if got := strings.Join(requiredPlatformPaths(), " "); !strings.Contains(got, "aep/thunder-admin/client-id") {
 			t.Errorf("the Thunder admin credentials are not required: %s", got)
 		}
-		if got := paths(importedPlatformSecrets()); strings.Contains(got, "org-publisher") {
+		if got := strings.Join(importedSecretPaths(), " "); strings.Contains(got, "org-publisher") {
 			t.Errorf("a Thunder install imports an org client secret: %s", got)
 		}
 		for _, s := range importedClientSecrets() {
@@ -226,7 +226,7 @@ func TestPlatformSecrets_ByWhoCreatesTheClients(t *testing.T) {
 		if got := strings.Join(platformInputPaths(), " "); strings.Contains(got, "thunder") {
 			t.Errorf("a Thunder input on Asgardeo: %s", got)
 		}
-		if got := strings.Join(requiredOpenBaoPaths(), " "); strings.Contains(got, "thunder-admin") || !strings.Contains(got, "aep/postgres-password") {
+		if got := strings.Join(requiredPlatformPaths(), " "); strings.Contains(got, "thunder-admin") || !strings.Contains(got, "aep/postgres-password") {
 			t.Errorf("required paths: %s", got)
 		}
 		got := paths(importedClientSecrets())
@@ -244,40 +244,30 @@ func TestPlatformSecrets_ByWhoCreatesTheClients(t *testing.T) {
 				t.Errorf("%s has a generator: an imported secret is never generated", s.path)
 			}
 		}
-		if !strings.Contains(paths(importedPlatformSecrets()), "aep/idp-clients/org-studio") {
-			t.Error("the imported client secrets are not restored with the other imported keys")
-		}
 	})
 }
 
-// memSeedStore is a vault and, optionally, the cluster's last-synced copies.
+// memSeedStore is the source Secret in memory.
 type memSeedStore struct {
-	vault   map[string]string
-	cluster map[string]string
+	values map[string]string
 }
 
 func (m *memSeedStore) store() seedStore {
 	return seedStore{
-		exists: func(path string) (bool, error) { _, ok := m.vault[path]; return ok, nil },
-		put:    func(path, value string) error { m.vault[path] = value; return nil },
-		recover: func(path string) (string, string, error) {
-			if v, ok := m.cluster[path]; ok {
-				return v, "wso2-aep/some-secret", nil
-			}
-			return "", "", nil
-		},
+		exists: func(path string) (bool, error) { _, ok := m.values[path]; return ok, nil },
+		put:    func(path, value string) error { m.values[path] = value; return nil },
 	}
 }
 
-// Before Helm runs on Asgardeo, each imported client secret must be in the
-// vault. One the vault lost but the cluster still holds is restored; one
-// nothing holds stops the install with the command that imports it. No value
-// is ever printed.
-func TestRequireImportedClientSecrets(t *testing.T) {
+// Before Helm runs with imported clients, each imported client secret must be
+// in the source Secret. A missing one stops the install with the command that
+// imports it. No value is ever printed.
+func TestRequireImportedSecrets_Clients(t *testing.T) {
 	setAsgardeoConfig(t)
 	all := map[string]string{
 		"aep/idp-clients/aep-api-client":     "s1",
 		"aep/idp-clients/ae-studio-internal": "s2",
+		"aep/idp-clients/aectl-openchoreo":   "s5",
 		"aep/idp-clients/org-publisher":      "s3",
 		"aep/idp-clients/org-studio":         "s4",
 	}
@@ -292,21 +282,21 @@ func TestRequireImportedClientSecrets(t *testing.T) {
 		return out
 	}
 
-	m := &memSeedStore{vault: copyOf(all)}
-	if restored, err := requireImportedClientSecrets(m.store()); err != nil || len(restored) != 0 {
-		t.Fatalf("all imported: restored %v, err %v", restored, err)
+	m := &memSeedStore{values: copyOf(all)}
+	if err := requireImportedSecrets(m.store()); err != nil {
+		t.Fatalf("all imported: err %v", err)
 	}
 
-	// The vault lost one; the cluster still holds it.
-	m = &memSeedStore{vault: copyOf(all, "aep/idp-clients/org-studio"), cluster: map[string]string{"aep/idp-clients/org-studio": "s4"}}
-	restored, err := requireImportedClientSecrets(m.store())
-	if err != nil || len(restored) != 1 || m.vault["aep/idp-clients/org-studio"] != "s4" {
-		t.Fatalf("restore from the cluster: restored %v, err %v, vault %v", restored, err, m.vault["aep/idp-clients/org-studio"])
+	// aectl's own client was never imported: it stops, naming its import.
+	m = &memSeedStore{values: copyOf(all, "aep/idp-clients/aectl-openchoreo")}
+	if err := requireImportedSecrets(m.store()); err == nil ||
+		!strings.Contains(err.Error(), "aectl platform secret import --path aep/idp-clients/aectl-openchoreo") {
+		t.Fatalf("a missing aectl-openchoreo import: err = %v", err)
 	}
 
 	// Two were never imported.
-	m = &memSeedStore{vault: copyOf(all, "aep/idp-clients/org-publisher", "aep/idp-clients/aep-api-client")}
-	_, err = requireImportedClientSecrets(m.store())
+	m = &memSeedStore{values: copyOf(all, "aep/idp-clients/org-publisher", "aep/idp-clients/aep-api-client")}
+	err := requireImportedSecrets(m.store())
 	if err == nil {
 		t.Fatal("two missing imports were accepted")
 	}
@@ -323,21 +313,22 @@ func TestRequireImportedClientSecrets(t *testing.T) {
 	if strings.Contains(msg, "org-studio") || strings.Contains(msg, "s1") {
 		t.Errorf("error names a present secret or a value: %s", msg)
 	}
-	if _, generated := m.vault["aep/idp-clients/org-publisher"]; generated {
+	if _, generated := m.values["aep/idp-clients/org-publisher"]; generated {
 		t.Error("a missing imported secret was generated")
 	}
 }
 
-// On a Thunder install there is nothing to import, so nothing is required.
-func TestRequireImportedClientSecrets_ThunderRequiresNone(t *testing.T) {
+// On a Thunder install with Jev off there is nothing to import, so nothing
+// is required.
+func TestRequireImportedSecrets_ThunderRequiresNone(t *testing.T) {
 	t.Cleanup(viper.Reset)
-	m := &memSeedStore{vault: map[string]string{}}
-	if restored, err := requireImportedClientSecrets(m.store()); err != nil || len(restored) != 0 {
-		t.Fatalf("restored %v, err %v", restored, err)
+	m := &memSeedStore{values: map[string]string{}}
+	if err := requireImportedSecrets(m.store()); err != nil {
+		t.Fatalf("err %v", err)
 	}
 }
 
-// sync-clients with imported clients restores and checks the imported
+// sync-clients with imported clients checks the imported
 // secrets and syncs the cluster's Secrets; it registers nothing, since aectl
 // administers nothing on the IdP.
 func TestSyncClients_ImportedClientsRegisterNothing(t *testing.T) {
@@ -358,10 +349,10 @@ func TestSyncClients_ImportedClientsRegisterNothing(t *testing.T) {
 func TestSreInstall_RefusedWithImportedClients(t *testing.T) {
 	setAsgardeoConfig(t)
 	err := sreIDPSupported()
-	if err == nil || !strings.Contains(err.Error(), "idp.clients") {
-		t.Fatalf("err = %v, want a refusal naming idp.clients", err)
+	if err == nil || !strings.Contains(err.Error(), "platform.idp.clients") {
+		t.Fatalf("err = %v, want a refusal naming platform.idp.clients", err)
 	}
-	viper.Set("idp.clients", "thunder")
+	viper.Set("platform.idp.clients", "thunder")
 	if err := sreIDPSupported(); err != nil {
 		t.Fatalf("thunder: %v", err)
 	}

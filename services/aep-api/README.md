@@ -109,13 +109,13 @@ path or secrets backend:
 | `AuthProvider` | no bearer on M2M OC calls |
 | `RequestAuthStrategy` | all-M2M / never pass-through (**direct-OC mode**) |
 | `ImpersonateOrgResolver` (+ optional late-bound builder) | no `X-Impersonate-Org` |
-| `SecretsProvider` | secrets delivery off (no KV writes / SecretReference authoring) |
+| `SecretsProvider` | OpenChoreo's Secret API when the entry asks for it (OSS does), else secrets delivery off |
 | `ResourceLabels` | no extra labels on OpenChoreo writes |
 
 **OSS `cmd/aep-api`** runs in **direct-OC mode**: M2M `AuthProvider` when service
 auth is configured, `DirectOCStrategy` (always M2M), a nil impersonation
-resolver, and an OpenBao-direct `SecretsProvider` when `OPENBAO_ADDR` is set
-(Kubernetes-auth login, `OPENBAO_AUTH_*`; no static token).
+resolver, and secrets stored through OpenChoreo's Secret API on
+`SECRET_TARGET_PLANE_*`.
 An **overlay module** is a separate process entry that imports the same `app`
 package and injects different `Options` — typically a **PAS strategy** for auth
 an sm-api-backed `SecretsProvider` for cloud delivery, and the wso2cloud
@@ -213,6 +213,18 @@ point at enforcement, they don't restate it.
 - **One org per install.** A token that does not declare the install's org handle reads
   as no org, on the user edge and on every machine-token verifier; aep-api asks no IdP
   about an org → `platform/auth/dialect/dialect_test.go` (`TestOrg_OnlyTheInstallsOrg`)
+- **One name for a scope on the IdP of generated apps.** A design names a permission scope by
+  its handle (`claims:read`). Where the install's IdP puts a text before each scope of a project
+  (`ENVIRONMENT_IDP_SCOPE_PREFIX`, `config.ScopePrefix`), every part that names or reads a scope
+  gets the install's one value from the composition root: the sign-in client's scope list
+  (`dependencies/provisioning`) and each operation's scope on the gateway (`projects`), both
+  spelled by `securityspec.ScopeName`; a service's `GATEWAY_SCOPE_PREFIX` (`projects`, through the
+  `api-configuration` trait); and a web app's `<DEP>_SCOPE_PREFIX` (`dependencies/runtimeconfig`).
+  The empty value is no prefix, and then none of them changes a thing. The value is set when the
+  install is made and is not changed after: a project's sign-in client keeps the scope list it was
+  first provisioned with, and a release keeps the policy it was cut with →
+  `platform/securityspec` (`TestClientScopesCarryTheScopePrefixOnHandlesOnly`) ·
+  `projects/api_operations_test.go` (`TestDesiredDeploymentFor_ScopePrefixNamesTheScopeAsTheIdPDoes`)
 
 ## Where to look
 

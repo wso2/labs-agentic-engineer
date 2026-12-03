@@ -51,24 +51,8 @@ type SecretInfo struct {
 
 // StoreConfig holds configuration for secret store backends.
 type StoreConfig struct {
-	// Provider is the name of the provider to use (e.g., "openbao", "vault", "aws").
+	// Provider is the name of the provider to use.
 	Provider string `json:"provider"`
-
-	// OpenBao contains OpenBao/Vault-specific configuration.
-	OpenBao *OpenBaoConfig `json:"openbao,omitempty"`
-}
-
-// OpenBaoConfig contains configuration for OpenBao/Vault.
-// Only KV v2 secrets engine is supported.
-type OpenBaoConfig struct {
-	// Server is the OpenBao server address (e.g., "https://openbao.example.com").
-	Server string `json:"server"`
-
-	// Path is the mount path for the KV secrets engine (e.g., "secret").
-	Path string `json:"path"`
-
-	// There is no static token: the OSS provider logs in by Kubernetes auth
-	// (internal/platform/secrets.NewKubernetesAuth, OPENBAO_AUTH_*).
 }
 
 // SecretLocation identifies where a secret lives in the KV hierarchy.
@@ -92,9 +76,9 @@ type SecretLocation struct {
 	// SecretReference CR must be authored — the same namespace as the
 	// Workload/ReleaseBinding that will secretKeyRef it (locally the OC
 	// org handle, e.g. "default"). Distinct from OrgBaseNamespace, which
-	// is only the vault path segment. Required when the OpenBao-direct
-	// path authors SecretReferences via the OC API; unused when the
-	// provider manages SecretReferences itself.
+	// is only the vault path segment. Required on every write: the provider
+	// creates the SecretReference there (OpenChoreo's Secret API is called
+	// per namespace).
 	ControlPlaneNamespace string
 
 	// ProjectName is the OC Project handle. Optional — empty for

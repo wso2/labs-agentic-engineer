@@ -134,7 +134,13 @@ func toView(v identity.PanelView) gen.ProjectRolesView {
 		ResourceServer:     v.ResourceServer,
 	}
 	if v.SignIn != nil {
-		out.SignIn = &gen.ProjectSignIn{Issuer: v.SignIn.Issuer, ClientID: v.SignIn.ClientID}
+		out.SignIn = &gen.ProjectSignIn{
+			Issuer:   v.SignIn.Issuer,
+			ClientID: v.SignIn.ClientID,
+			// Never null on the wire: the contract makes it a list, and a
+			// project with no permission catalog has an empty one.
+			Scopes: append([]string{}, v.SignIn.Scopes...),
+		}
 	}
 	for _, r := range v.Roles {
 		out.Roles = append(out.Roles, gen.ProjectRoleState{

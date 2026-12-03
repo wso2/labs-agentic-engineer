@@ -2070,7 +2070,7 @@ func TestProvisioningComponent_CollectValues_RegisteredName_409(t *testing.T) {
 		t.Fatalf("409 envelope = %+v", e)
 	}
 	if prov.provisionCalls != 0 {
-		t.Fatalf("Registered values POST must not provision project OpenBao, calls=%d", prov.provisionCalls)
+		t.Fatalf("Registered values POST must not provision a project secret store, calls=%d", prov.provisionCalls)
 	}
 }
 

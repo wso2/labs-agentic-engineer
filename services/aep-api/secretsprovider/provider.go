@@ -43,35 +43,34 @@ type Provider interface {
 	Capabilities() StoreCapabilities
 }
 
-// SecretReferenceManager is an optional interface a Provider can implement to
-// signal that it manages SecretReference CRDs internally (e.g., the Secret
-// Manager API). When a provider implements this and ManagesSecretReferences()
-// returns true, the high-level secret management client will NOT attempt to
-// create/update/delete SecretReferences via the OpenChoreo client.
+// SecretReferenceManager is the interface a Provider implements to declare
+// that it creates the SecretReference for every value it stores (OpenChoreo's
+// Secret API, the Secret Manager API). The high-level secret management client
+// never authors SecretReferences itself, so it accepts only a provider whose
+// ManagesSecretReferences() returns true.
 type SecretReferenceManager interface {
 	ManagesSecretReferences() bool
 }
 
-// SecretPathResolver is an optional interface a SecretsClient implements when
-// the path PushSecret stores a location under is a pure function of the
-// location. It lets the high-level client author the SecretReference that
-// points at a value before writing the value (the reference reserves a fresh
-// name, so a name clash never overwrites another reference's value).
-// SecretPath must return exactly the path PushSecret returns for the same
-// location. Required of every client whose provider does not manage
-// SecretReferences.
-type SecretPathResolver interface {
-	SecretPath(location SecretLocation) (string, error)
+// StoredKeyResolver is an optional interface a SecretsClient implements when
+// the backend chooses where a value is stored. StoredKey returns the store
+// key a consumer reads the secret at location by — the SecretReference's
+// spec.data[].remoteRef.key — so callers never rebuild the backend's layout.
+// It returns ErrSecretNotFound when no such secret exists.
+type StoredKeyResolver interface {
+	StoredKey(ctx context.Context, location SecretLocation) (string, error)
 }
 
 // SecretsClient performs secret operations on a backend.
 // This interface follows the external-secrets SecretsClient pattern.
 // Each provider interprets the SecretLocation according to its storage model:
-//   - OpenBao: constructs KV path from location segments (org/project/env/entity)
+//   - OpenChoreo's Secret API: a SecretReference named from the location, in
+//     the location's control-plane namespace
 //   - Cloud Secret Manager API: uses location fields as labels for secret organization
 type SecretsClient interface {
 	// PushSecret writes a secret to the backend, replacing all existing data.
-	// Returns the secret reference (KV path for OpenBao, secret ID for cloud).
+	// Returns the secret reference (the SecretReference name for OpenChoreo,
+	// the secret ID for cloud).
 	// If the secret already exists, it will be fully replaced.
 	// Metadata is used for ownership tracking (managed-by).
 	//
@@ -86,7 +85,8 @@ type SecretsClient interface {
 
 	// PatchSecret merges data with an existing secret (server-side merge).
 	// Keys in value are added/updated, keys set to null are deleted, omitted keys are preserved.
-	// Returns the secret reference (KV path for OpenBao, secret ID for cloud).
+	// Returns the secret reference (the SecretReference name for OpenChoreo,
+	// the secret ID for cloud).
 	// Returns ErrSecretNotFound if the secret doesn't exist.
 	PatchSecret(ctx context.Context, location SecretLocation, value []byte, metadata *SecretMetadata) (string, error)
 

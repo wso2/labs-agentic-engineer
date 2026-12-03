@@ -436,7 +436,7 @@ func gateNumber(issues *fakeIssues, depName string) int {
 // TestProvisionForBuild_RegisteredExternal_AuthorsFromOrgCells: a Registered
 // External resource (non-empty EnvCells) authors the project's Resource
 // instance from org non-secret cells — not design defaults — and records the
-// instance on the value plane. No project OpenBao Provision.
+// instance on the value plane. No project secret store Provision.
 func TestProvisionForBuild_RegisteredExternal_AuthorsFromOrgCells(t *testing.T) {
 	plane := NewMemoryValuePlane()
 	plane.PutEnvCells("acme", "stripe", []EnvCell{
@@ -472,7 +472,7 @@ func TestProvisionForBuild_RegisteredExternal_AuthorsFromOrgCells(t *testing.T) 
 		t.Fatalf("Registered build must AuthorPreparedValues once, got %d", ext.authorPreparedCalls)
 	}
 	if ext.calls != 0 {
-		t.Fatalf("Registered build must not Provision (project OpenBao), got %d", ext.calls)
+		t.Fatalf("Registered build must not Provision (project secret store), got %d", ext.calls)
 	}
 	got := ext.authorByEnv["default"]
 	if got.Plain["region"] != "us" {
@@ -526,7 +526,7 @@ func TestProvisionForBuild_ProjectResourceIgnoresOrgCellsOfTheSameName(t *testin
 // without talking to SM-API. Tests assert the key is forwarded, not its format.
 type fakeOrgSecrets struct {
 	key    string
-	copied []string // "fromVaultKey -> entity" per carried-over environment
+	copied []string // "fromProject/fromEntity -> entity" per carried-over environment
 }
 
 func (f *fakeOrgSecrets) WriteOrgCatalogSecret(context.Context, string, string, map[string]string) (string, error) {
@@ -537,8 +537,8 @@ func (f *fakeOrgSecrets) OrgCatalogVaultKey(context.Context, string, string) (st
 	return f.key, nil
 }
 
-func (f *fakeOrgSecrets) CopyOrgCatalogSecret(_ context.Context, _, fromVaultKey, entityName string) (string, error) {
-	f.copied = append(f.copied, fromVaultKey+" -> "+entityName)
+func (f *fakeOrgSecrets) CopyOrgCatalogSecret(_ context.Context, _, fromProject, fromEntity, entityName string) (string, error) {
+	f.copied = append(f.copied, fromProject+"/"+fromEntity+" -> "+entityName)
 	return f.key, nil
 }
 
@@ -556,7 +556,7 @@ func (f fakeEnvs) List(context.Context, string) ([]EnvironmentInfo, error) {
 
 // TestProvisionForBuild_RegisteredExternal_AuthorsOrgSecretStorePath: register
 // with a wired OrgSecretWriter persists the returned vault key on the value
-// plane; build authoring passes it as SecretStorePath. No project OpenBao
+// plane; build authoring passes it as SecretStorePath. No project secret store
 // Provision. Secret cells stay out of Plain.
 func TestProvisionForBuild_RegisteredExternal_AuthorsOrgSecretStorePath(t *testing.T) {
 	plane := NewMemoryValuePlane()
@@ -608,7 +608,7 @@ func TestProvisionForBuild_RegisteredExternal_AuthorsOrgSecretStorePath(t *testi
 		t.Fatalf("Registered build must AuthorPreparedValues once, got %d", ext.authorPreparedCalls)
 	}
 	if ext.calls != 0 {
-		t.Fatalf("Registered build must not Provision (project OpenBao), got %d", ext.calls)
+		t.Fatalf("Registered build must not Provision (project secret store), got %d", ext.calls)
 	}
 	got := ext.authorByEnv["default"]
 	if got.SecretStorePath == "" {
@@ -670,7 +670,7 @@ func TestProvisionForBuild_RegisteredAfterRestart_AuthorsOrgSecretStorePath(t *t
 		t.Fatalf("SecretStorePath = %q, want reconstructed org-catalog key %q", got.SecretStorePath, writer.key)
 	}
 	if ext.calls != 0 {
-		t.Fatalf("Registered restart build must not Provision (project OpenBao), got %d", ext.calls)
+		t.Fatalf("Registered restart build must not Provision (project secret store), got %d", ext.calls)
 	}
 }
 

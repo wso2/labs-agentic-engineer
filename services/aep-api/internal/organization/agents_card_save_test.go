@@ -161,6 +161,12 @@ func (v *saveVault) CreateSecretRef(_ context.Context, loc secretmanagersvc.Secr
 	return name, nil
 }
 
+// StoredKey answers like a provider that cannot report the store key, so the
+// writer derives it.
+func (v *saveVault) StoredKey(context.Context, secretmanagersvc.SecretLocation) (string, error) {
+	return "", secretmanagersvc.ErrNotSupported
+}
+
 func (v *saveVault) DeleteSecretRef(_ context.Context, _ secretmanagersvc.SecretLocation, name string) error {
 	v.log.add("delete:%s", name)
 	if v.deleteErr != nil {
@@ -429,7 +435,7 @@ func TestApply_AVaultRefusalIsA502AndOneValueFreeLogLine(t *testing.T) {
 	defer slog.SetDefault(prev)
 
 	f := newSaveFixture(t)
-	f.vault.createErr = fmt.Errorf("openbao: 403 permission denied for %s", saveKey1)
+	f.vault.createErr = fmt.Errorf("store: 403 permission denied for %s", saveKey1)
 	err := f.save(connectPatch(saveKey1))
 	wantStoreRefusal(t, err, "llm")
 

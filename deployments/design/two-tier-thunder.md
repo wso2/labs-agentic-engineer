@@ -81,8 +81,10 @@ same at both tiers, and every one of them exists because breaking it is silent:
   one.** Both provisioning scripts have a CREATE mode and a BIND mode, decided
   by whether the release already exists; the removal script has the same guard
   in reverse.
-- **Bind to what exists, do not re-derive it.** The gateway reads its issuer out
-  of the binding record, not out of a name.
+- **Bind to what exists, do not re-derive it.** The gateway's key manager takes
+  its issuer and its JWKS address from the IdP's own discovery document, which
+  must name the issuer the binding record carries. Neither comes out of a name
+  or a path.
 - **Always send the resource indicator.** See below.
 - **Register by handle, not by URL.** `amp-api`'s URL-registration path is
   SSRF-hardened and rejects `*.localhost`, so the local flow registers the
@@ -90,21 +92,21 @@ same at both tiers, and every one of them exists because breaking it is silent:
 
 ## The binding record
 
-One environment, one record, written to the four places its consumers can
-actually reach. None of them can read the other three.
+One environment, one record, written to the places its consumers can
+actually reach. None of them can read the others.
 
 | Projection | Where | Read by |
 |---|---|---|
 | `ConfigMap thunder-binding-<org>-<env>` | the T2 namespace | `thunder-app` (by label, cluster-wide watch), `setup-environment-gateway.sh`, `verify-convergence.sh`, `seed-test-users.sh` |
 | `Secret <release>-aep-system-client` | the T2 namespace | the record of what the instance was given; what a re-run reuses instead of rotating |
 | `Secret thunder-binding-<org>-<env>` | `thunder-app-operator-system` | `thunder-app` — its Secret informer and RBAC are restricted to its own namespace, deliberately, so the credential has to be delivered there |
-| OpenBao `secret/aep/thunder/<org>/<env>` | OpenBao | `aep-api`, which runs in-cluster with no Kubernetes access to these Secrets and logs in to OpenBao by Kubernetes auth (role `aep-api`, read on `secret/data/aep/thunder/*` only) |
-| `aep.wso2.com/thunder-*` annotations | the OpenChoreo `Environment` | `aep-api` again — it sees the OpenChoreo API and OpenBao, and nothing else |
+| OpenChoreo secret `thunder-binding-<org>-<env>` (`clientId`, `clientSecret`) | the org's namespace, through OpenChoreo's Secret API | `aep-api`, through OpenChoreo's Secret API (its access also allows reading other secrets' values). Stored by `aectl` as its own client, `aectl-openchoreo-client`; the `Environment`'s `aep.wso2.com/thunder-secret-ref` names it |
+| `aep.wso2.com/thunder-*` annotations | the OpenChoreo `Environment` | `aep-api` again — it sees the OpenChoreo API and nothing else |
+| `aep.wso2.com/gateway-idp-keymanager` annotation | the OpenChoreo `Environment` | `aep-api`, at each deploy: the NAME of the gateway's key manager for this environment's IdP. An API behind end-user sign-in is pinned to it (the gateway's jwt-auth policy takes `issuers` as key manager names). Written by the gateway's install (`aectl`, `internal/envidp/gateway.go`), which also gave the gateway that key manager, with the `gateway-assertion-*` annotations |
 
 The ConfigMap is the authority: it names the release, the issuer, the in-cluster
 admin URL, the System resource-server identifier, the trusted-issuer triple, and
-**where the other projections live** (`secretName` / `secretNamespace` for the
-operator, `secretPath` for `aep-api`). The labels are the contract, not the
+**where the operator's Secret lives** (`secretName` / `secretNamespace`). The labels are the contract, not the
 names — `aep.wso2.com/kind=thunder-binding` plus `/org` and `/env` — because the
 namespace is derived by Agent Manager's naming library and can be truncated.
 
@@ -147,8 +149,8 @@ stale prefix.
 An environment Thunder trusts the platform IdP as an issuer so a platform token
 is *understood* there (and then refused on audience, which is the correct
 answer — the tiers are not interchangeable). This holds where the platform IdP
-is a ThunderID aectl administers. Where it is not (`idp.clients` `imported`
-or `asgardeo`: an Asgardeo organization, for example; ADR-0054) the
+is a ThunderID aectl administers. Where it is not (`platform.idp.clients`
+`imported` or `asgardeo`: an Asgardeo organization, for example; ADR-0054) the
 environment Thunder is given no trusted issuer: the trust serves Agent
 Manager, which installs only where aectl registers its clients on that
 ThunderID.
@@ -226,7 +228,7 @@ last and cannot answer for a run that never got there.)
 Anything not ours is left running, and only AEP's own artefacts are withdrawn:
 its `aep-system-client` application and `aep-system-client-thunder-admin` role
 **deregistered from the instance over its admin API**, its Secrets and
-ConfigMaps deleted by their `managed-by` label, the OpenBao entry removed, the
+ConfigMaps deleted by their `managed-by` label, the
 `Environment` annotations stripped. Agent Manager's registrations are only
 deleted for an instance AEP created and has just removed, and the
 `thunder-url` handle is freed only after the system-client credential is
@@ -257,10 +259,11 @@ has no command in this repository today.
   own environment's binding issuer.
 - **11** — every `Environment` has exactly one binding ConfigMap; the release it
   names is deployed; the five `Environment` annotations equal the ConfigMap; the
-  OpenBao document exists and carries the same issuer; and the credential in the
+  OpenChoreo secret that `thunder-secret-ref` names exists; and the credential in the
   mirrored Secret mints `scope=system` and reaches `GET <issuer>/users` with 200.
-- **12** — each gateway's *rendered* `ThunderKeyManager` issuer equals its
-  binding's. The rendered config, not the values file: it is what the controller
+- **12** — each gateway's *rendered* key manager for the IdP (the one the
+  `Environment`'s `gateway-idp-keymanager` annotation names) has its binding's
+  issuer. The rendered config, not the values file: it is what the controller
   actually loaded, and these scripts never upgrade a release in place, so a
   gateway that outlives a re-provisioned Thunder keeps trusting the old issuer.
 - **13** — in the platform IdP's merged bootstrap ConfigMap, each server_config

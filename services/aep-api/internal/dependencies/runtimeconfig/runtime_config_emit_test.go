@@ -46,6 +46,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/gen"
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
@@ -287,7 +288,7 @@ func buildComponentJSON(name, typ string, deps []string, prDeps []prDep) string 
 
 func Test_platformResourceDeps(t *testing.T) {
 	t.Parallel()
-	auth := spec.Dependency{Kind: spec.DependencyKindPlatformResource, Name: "user-auth", ResourceType: "thunder-app"}
+	auth := spec.Dependency{Kind: spec.DependencyKindPlatformResource, Name: "user-auth", ResourceType: "idp-app"}
 	db := spec.Dependency{Kind: spec.DependencyKindPlatformResource, Name: "orders-db", ResourceType: "postgres-cnpg"}
 	comp := spec.Dependency{Kind: spec.DependencyKindComponent, Name: "api"}
 
@@ -356,14 +357,14 @@ func Test_buildEnvValues_genericEmission(t *testing.T) {
 		t.Parallel()
 		files := map[string]string{
 			spec.DesignRootFile:          rootDesignMd(),
-			"components/web/design.json": webappWithPR("web", []prDep{{"user-auth", "thunder-app"}}),
+			"components/web/design.json": webappWithPR("web", []prDep{{"user-auth", "idp-app"}}),
 		}
 		design := readDesign(t, files)
 		web := componentNamed(t, design, "web")
 
 		oc := ocResolving(map[string]string{"web": "http://web.local/"})
 		rc := rcOutputs(authOutputs(), nil)
-		cat := &fakeCatalog{markers: authMarkers("thunder-app")}
+		cat := &fakeCatalog{markers: authMarkers("idp-app")}
 		svc := svcWithCatalog(oc, rc, nil, cat)
 
 		out, ready := svc.buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
@@ -408,7 +409,7 @@ func Test_buildEnvValues_genericEmission(t *testing.T) {
 		t.Parallel()
 		files := map[string]string{
 			spec.DesignRootFile:          rootDesignMd(),
-			"components/web/design.json": webappWithPR("web", []prDep{{"user-auth", "thunder-app"}, {"orders-db", "postgres-cnpg"}}),
+			"components/web/design.json": webappWithPR("web", []prDep{{"user-auth", "idp-app"}, {"orders-db", "postgres-cnpg"}}),
 		}
 		design := readDesign(t, files)
 		web := componentNamed(t, design, "web")
@@ -418,8 +419,8 @@ func Test_buildEnvValues_genericEmission(t *testing.T) {
 			"proj-user-auth-default": authOutputs(),
 			"proj-orders-db-default": {"host": "db.local", "port": "5432"},
 		}, nil)
-		// thunder-app carries the consumer-URL marker; postgres-cnpg carries none.
-		cat := &fakeCatalog{markers: authMarkers("thunder-app")}
+		// idp-app carries the consumer-URL marker; postgres-cnpg carries none.
+		cat := &fakeCatalog{markers: authMarkers("idp-app")}
 		svc := svcWithCatalog(oc, rc, nil, cat)
 
 		out, ready := svc.buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
@@ -442,7 +443,7 @@ func Test_buildEnvValues_genericEmission(t *testing.T) {
 				t.Errorf("out[%q] = %v; want %v", k, out[k], v)
 			}
 		}
-		// Only the annotated (thunder-app) dep is patched; postgres has no marker.
+		// Only the annotated (idp-app) dep is patched; postgres has no marker.
 		calls := rc.PatchBindingEnvironmentConfigsCalls()
 		if len(calls) != 1 {
 			t.Fatalf("want exactly 1 patch (annotated dep only); got %d", len(calls))
@@ -456,7 +457,7 @@ func Test_buildEnvValues_genericEmission(t *testing.T) {
 		t.Parallel()
 		files := map[string]string{
 			spec.DesignRootFile:          rootDesignMd(),
-			"components/web/design.json": webappWithPR("web", []prDep{{"user-auth", "thunder-app"}}),
+			"components/web/design.json": webappWithPR("web", []prDep{{"user-auth", "idp-app"}}),
 		}
 		design := readDesign(t, files)
 		web := componentNamed(t, design, "web")
@@ -464,7 +465,7 @@ func Test_buildEnvValues_genericEmission(t *testing.T) {
 		oc := ocResolving(map[string]string{"web": "http://web.local"})
 		rc := rcOutputs(authOutputs(), nil)
 		cat := &fakeCatalog{markers: map[string]dependencies.TypeMarkers{
-			"thunder-app": dependencies.MarkersFrom(nil, map[string]string{
+			"idp-app": dependencies.MarkersFrom(nil, map[string]string{
 				dependencies.AnnotationConsumerURLEnvConfig: "redirectUris",
 				dependencies.AnnotationConsumerURLPath:      "/oauth/callback",
 			}),
@@ -519,7 +520,7 @@ func Test_buildEnvValues_genericEmission(t *testing.T) {
 
 		oc := ocResolving(map[string]string{"api": "http://api.local"})
 		rc := rcOutputs(authOutputs(), nil) // wired but must never be touched
-		cat := &fakeCatalog{markers: authMarkers("thunder-app")}
+		cat := &fakeCatalog{markers: authMarkers("idp-app")}
 		svc := svcWithCatalog(oc, rc, nil, cat)
 
 		out, ready := svc.buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
@@ -555,7 +556,7 @@ func Test_buildEnvValues_defers(t *testing.T) {
 
 	authWebFiles := map[string]string{
 		spec.DesignRootFile:          rootDesignMd(),
-		"components/web/design.json": webappWithPR("web", []prDep{{"user-auth", "thunder-app"}}, "api"),
+		"components/web/design.json": webappWithPR("web", []prDep{{"user-auth", "idp-app"}}, "api"),
 		"components/api/design.json": serviceComponentMd(),
 	}
 
@@ -633,7 +634,7 @@ func Test_buildEnvValues_defers(t *testing.T) {
 		web := componentNamed(t, design, "web")
 
 		oc := ocResolving(map[string]string{"api": "http://api.local", "web": "http://web.local"})
-		cat := &fakeCatalog{markers: authMarkers("thunder-app")}
+		cat := &fakeCatalog{markers: authMarkers("idp-app")}
 		out, ready := svcWithCatalog(oc, nil, nil, cat).buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
 		if ready {
 			t.Fatalf("want ready=false when the resource client is unwired")
@@ -686,7 +687,7 @@ func Test_buildEnvValues_defers(t *testing.T) {
 
 		oc := ocResolving(map[string]string{"api": "http://api.local", "web": "http://web.local"})
 		rc := rcOutputs(nil, nil) // binding has no status yet
-		cat := &fakeCatalog{markers: authMarkers("thunder-app")}
+		cat := &fakeCatalog{markers: authMarkers("idp-app")}
 		out, ready := svcWithCatalog(oc, rc, nil, cat).buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
 		if ready {
 			t.Fatalf("want ready=false when the binding outputs are not ready")
@@ -705,7 +706,7 @@ func Test_buildEnvValues_defers(t *testing.T) {
 
 		oc := ocResolving(map[string]string{"api": "http://api.local", "web": "http://web.local"})
 		rc := rcOutputs(map[string]string{}, nil) // status present, zero outputs
-		cat := &fakeCatalog{markers: authMarkers("thunder-app")}
+		cat := &fakeCatalog{markers: authMarkers("idp-app")}
 		_, ready := svcWithCatalog(oc, rc, nil, cat).buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
 		if ready {
 			t.Fatalf("want ready=false when the binding has zero outputs")
@@ -723,7 +724,7 @@ func Test_buildEnvValues_defers(t *testing.T) {
 
 		oc := ocResolving(map[string]string{"api": "http://api.local", "web": "http://web.local"})
 		rc := rcOutputs(authOutputs(), errors.New("oc: patch failed"))
-		cat := &fakeCatalog{markers: authMarkers("thunder-app")}
+		cat := &fakeCatalog{markers: authMarkers("idp-app")}
 		out, ready := svcWithCatalog(oc, rc, nil, cat).buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
 		if !ready {
 			t.Fatalf("want ready=true; a failed callback registration is not a missing start-up value")
@@ -754,7 +755,7 @@ func Test_buildEnvValues_defers(t *testing.T) {
 		// api resolves (its wave went first); the SPA's own URL does not exist yet.
 		oc := ocResolving(map[string]string{"api": "http://api.local"})
 		rc := rcOutputs(authOutputs(), nil)
-		cat := &fakeCatalog{markers: authMarkers("thunder-app")}
+		cat := &fakeCatalog{markers: authMarkers("idp-app")}
 		out, ready := svcWithCatalog(oc, rc, nil, cat).buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
 		if !ready {
 			t.Fatalf("want ready=true; the SPA's own URL is not a value the SPA reads")
@@ -773,10 +774,10 @@ func Test_buildEnvValues_defers(t *testing.T) {
 		t.Parallel()
 		oc := ocResolving(map[string]string{"api": "http://api.local"}) // no "web" origin
 		rc := rcOutputs(authOutputs(), nil)
-		cat := &fakeCatalog{markers: authMarkers("thunder-app")}
+		cat := &fakeCatalog{markers: authMarkers("idp-app")}
 		files := map[string]string{
 			spec.DesignRootFile:          rootDesignMd(),
-			"components/web/design.json": webappWithPR("web", []prDep{{"user-auth", "thunder-app"}}, "api"),
+			"components/web/design.json": webappWithPR("web", []prDep{{"user-auth", "idp-app"}}, "api"),
 			"components/api/design.json": serviceComponentMd(),
 		}
 		svc := svcWithCatalog(oc, rc, storeWith(files), cat)
@@ -806,7 +807,7 @@ func Test_buildEnvValues_defers(t *testing.T) {
 		rc.GetBindingFunc = func(context.Context, string, string) (*openchoreo.ResourceReleaseBinding, error) {
 			return nil, errors.New("oc down")
 		}
-		cat := &fakeCatalog{markers: authMarkers("thunder-app")}
+		cat := &fakeCatalog{markers: authMarkers("idp-app")}
 		_, ready := svcWithCatalog(oc, rc, nil, cat).buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
 		if ready {
 			t.Fatalf("want ready=false when GetBinding errors")
@@ -900,8 +901,8 @@ func Test_FilesForComponent(t *testing.T) {
 			"web": "http://web.local/",
 		})
 		rc := rcOutputs(authOutputs(), nil)
-		cat := &fakeCatalog{markers: authMarkers("thunder-app")}
-		svc := svcWithCatalog(oc, rc, storeWith(webAndAPI("thunder-app")), cat)
+		cat := &fakeCatalog{markers: authMarkers("idp-app")}
+		svc := svcWithCatalog(oc, rc, storeWith(webAndAPI("idp-app")), cat)
 
 		files, ready, err := svc.FilesForComponent(ctx, "acme", "proj", "web")
 		if err != nil {
@@ -990,8 +991,8 @@ func Test_FilesForComponent(t *testing.T) {
 		t.Parallel()
 		oc := ocResolving(map[string]string{"api": "http://api.local", "web": "http://web.local"})
 		rc := rcOutputs(nil, nil) // binding has no status yet
-		cat := &fakeCatalog{markers: authMarkers("thunder-app")}
-		svc := svcWithCatalog(oc, rc, storeWith(webAndAPI("thunder-app")), cat)
+		cat := &fakeCatalog{markers: authMarkers("idp-app")}
+		svc := svcWithCatalog(oc, rc, storeWith(webAndAPI("idp-app")), cat)
 
 		files, ready, err := svc.FilesForComponent(ctx, "acme", "proj", "web")
 		if err != nil {
@@ -1069,6 +1070,92 @@ func Test_FilesForComponent(t *testing.T) {
 		var svc *RuntimeConfigService
 		if err := mustFiles(t, svc, ctx, "acme", "proj", "web"); err != nil {
 			t.Errorf("nil receiver EmitForComponent should be nil; got %v", err)
+		}
+	})
+}
+
+// signInMarkers is the marker set of a type that IS sign-in: the role label
+// beside the consumer-URL annotation. Built through the real MarkersFrom, so
+// the test keys on the marker the way production does.
+func signInMarkers(resourceType string) map[string]dependencies.TypeMarkers {
+	return map[string]dependencies.TypeMarkers{
+		resourceType: dependencies.MarkersFrom(
+			map[string]string{dependencies.LabelRole: dependencies.RoleEndUserAuth},
+			map[string]string{dependencies.AnnotationConsumerURLEnvConfig: "redirectUris"},
+		),
+	}
+}
+
+// The scope prefix is the one key of `window._env_` that is not a binding
+// output. An IdP that needs scope names unique beyond one project has a text
+// before each permission scope, and the web app must know it to read a token's
+// scopes as handles. The platform says it, for a sign-in dependency, and only
+// where the install has such a text.
+func Test_buildEnvValues_scopePrefix(t *testing.T) {
+	ctx := context.Background()
+	prefix := config.ScopePrefix("ae1:{project}:")
+	webWith := func(depName, resourceType string) (*spec.DesignFile, *spec.DesignComponent) {
+		files := map[string]string{
+			spec.DesignRootFile:          rootDesignMd(),
+			"components/web/design.json": webappWithPR("web", []prDep{{depName, resourceType}}),
+		}
+		design := readDesign(t, files)
+		return design, componentNamed(t, design, "web")
+	}
+
+	t.Run("a sign-in dependency on an install with a prefix gets the key, named as its other settings are", func(t *testing.T) {
+		t.Parallel()
+		design, web := webWith("user-auth", "idp-app")
+		svc := svcWithCatalog(ocResolving(map[string]string{"web": "http://web.local"}),
+			rcOutputs(authOutputs(), nil), nil, &fakeCatalog{markers: signInMarkers("idp-app")})
+		svc.SetScopePrefix(prefix)
+
+		out, ready := svc.buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
+		if !ready {
+			t.Fatalf("want ready=true; out=%v", out)
+		}
+		if got := out["USER_AUTH_SCOPE_PREFIX"]; got != "ae1:proj:" {
+			t.Fatalf("USER_AUTH_SCOPE_PREFIX = %v, want %q", got, "ae1:proj:")
+		}
+		if len(out) != len(authOutputs())+1 {
+			t.Fatalf("emitted %v; want the binding's outputs and the one prefix key", keySet(out))
+		}
+	})
+
+	t.Run("an install with no prefix emits the binding's outputs and nothing else", func(t *testing.T) {
+		t.Parallel()
+		design, web := webWith("user-auth", "idp-app")
+		for name, set := range map[string]func(*RuntimeConfigService){
+			"no prefix wired":       func(*RuntimeConfigService) {},
+			"an empty prefix wired": func(s *RuntimeConfigService) { s.SetScopePrefix("") },
+		} {
+			svc := svcWithCatalog(ocResolving(map[string]string{"web": "http://web.local"}),
+				rcOutputs(authOutputs(), nil), nil, &fakeCatalog{markers: signInMarkers("idp-app")})
+			set(svc)
+			out, ready := svc.buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
+			if !ready {
+				t.Fatalf("%s: want ready=true; out=%v", name, out)
+			}
+			if _, set := out["USER_AUTH_SCOPE_PREFIX"]; set || len(out) != len(authOutputs()) {
+				t.Fatalf("%s: emitted %v; want exactly the binding's outputs", name, keySet(out))
+			}
+		}
+	})
+
+	t.Run("a dependency that is not sign-in never gets the key", func(t *testing.T) {
+		t.Parallel()
+		design, web := webWith("orders-db", "postgres-cnpg")
+		outputs := map[string]string{"host": "db.local", "port": "5432"}
+		svc := svcWithCatalog(ocResolving(map[string]string{"web": "http://web.local"}),
+			rcOutputs(outputs, nil), nil, &fakeCatalog{markers: map[string]dependencies.TypeMarkers{}})
+		svc.SetScopePrefix(prefix)
+
+		out, ready := svc.buildEnvValues(ctx, "acme", "proj", testWriteTarget, design, web)
+		if !ready {
+			t.Fatalf("want ready=true; out=%v", out)
+		}
+		if _, set := out["ORDERS_DB_SCOPE_PREFIX"]; set || len(out) != len(outputs) {
+			t.Fatalf("emitted %v; want the database's outputs only", keySet(out))
 		}
 	})
 }

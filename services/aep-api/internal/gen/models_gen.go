@@ -2401,10 +2401,13 @@ type ProjectRolesView struct {
 	TestUsers []ProjectTestUserState `json:"testUsers,omitempty"`
 }
 
-// ProjectSignIn How a client outside a project's own components signs in to it - the issuer to sign in AT and the public OAuth client to sign in AS. Both are public. Absent from a view when the project declares no sign-in resource or its binding has not resolved yet.
+// ProjectSignIn How a client outside a project's own components signs in to it - the issuer to sign in AT, the public OAuth client to sign in AS and the scopes to ask for. All are public. Absent from a view when the project declares no sign-in resource or its binding has not resolved yet.
 type ProjectSignIn struct {
 	ClientID string `json:"clientId"`
 	Issuer   string `json:"issuer"`
+
+	// Scopes The scopes the client asks for, each under its name on the identity provider - the OIDC scopes and the project's permission scopes. A permission scope's name there can differ from its handle in the design, so a caller passes these on as they are and builds none from a handle.
+	Scopes []string `json:"scopes"`
 }
 
 // ProjectStatus Computed SDLC phase and artifact states.

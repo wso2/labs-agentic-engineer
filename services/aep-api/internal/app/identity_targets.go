@@ -29,11 +29,9 @@ package app
 //	the admin credential at the binding's secret path      (the secret store)
 //	a thundersvc client built from the two                 (this file)
 //
-// aep-api runs OUTSIDE the cluster in the local stack, so those annotations and
-// that secret path are the only two of the binding record's three projections it
-// can reach; the ConfigMap and the mirrored Secret that
-// deployments/scripts/setup-environment-thunder.sh also writes are for the
-// in-cluster operator.
+// The annotations and the OpenChoreo secret are the binding record's
+// projections aep-api reads; the ConfigMap and the mirrored Secret that aectl
+// also writes are for the in-cluster operator.
 
 import (
 	"context"
@@ -45,9 +43,9 @@ import (
 	"time"
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
+	"github.com/wso2/aep/aep-api/internal/clients/secretmanagersvc"
 	"github.com/wso2/aep/aep-api/internal/clients/thundersvc"
 	"github.com/wso2/aep/aep-api/internal/identity"
-	"github.com/wso2/aep/aep-api/internal/platform/secrets"
 )
 
 // identityTargetTTL bounds how long a resolved client is reused.
@@ -60,12 +58,16 @@ import (
 // per-request cost.
 const identityTargetTTL = 10 * time.Minute
 
-// thunderCredentialKeys are the fields setup-environment-thunder.sh writes at
-// the binding's secret path.
+// The keys of the binding's OpenChoreo secret, as aectl writes them.
 const (
 	credentialKeyClientID     = "clientId"
 	credentialKeyClientSecret = "clientSecret"
 )
+
+// bindingRecovery is the only recovery for a missing binding, and it applies
+// to one environment, so it is named with its scope.
+const bindingRecovery = "aectl platform install binds only the environment named by " +
+	"oc.pipeline_source_environment in oc.default_org_namespace; re-run it if that is this environment"
 
 // The two ways to address an environment's Thunder, and the config value that
 // picks one. See identityTargetResolver.adminBaseURL.
@@ -80,11 +82,9 @@ type environmentBindingReader interface {
 	GetThunderBinding(ctx context.Context, orgID, environment string) (openchoreo.ThunderBinding, error)
 }
 
-// bindingCredentialReader reads the admin credential the binding points at. The
-// path arrives from the binding INCLUDING its mount, exactly as the script
-// recorded it, so the implementation — not this adapter — owns the mount.
+// bindingCredentialReader reads the admin credential the binding names.
 type bindingCredentialReader interface {
-	ReadBindingCredential(ctx context.Context, secretPath string) (map[string]string, error)
+	ReadBindingCredential(ctx context.Context, namespace, name string) (map[string]string, error)
 }
 
 // writeTargetReader names the environment a project writes into, narrowed from
@@ -175,24 +175,23 @@ func (r *identityTargetResolver) Resolve(ctx context.Context, scope identity.Sco
 	if err != nil {
 		if errors.Is(err, openchoreo.ErrNoThunderBinding) {
 			return identity.Target{}, fmt.Errorf(
-				"environment %q of %q has no Thunder binding (run setup-environment-thunder.sh %s %s): %w",
-				scope.Environment, scope.OrgID, scope.OrgID, scope.Environment, err)
+				"environment %q of %q has no Thunder binding (%s): %w",
+				scope.Environment, scope.OrgID, bindingRecovery, err)
 		}
 		return identity.Target{}, fmt.Errorf("read the Thunder binding of %s: %w", scope, err)
 	}
 
-	fields, err := r.credentials.ReadBindingCredential(ctx, binding.SecretPath)
+	fields, err := r.credentials.ReadBindingCredential(ctx, scope.OrgID, binding.SecretRef)
 	if err != nil {
 		return identity.Target{}, fmt.Errorf("read the admin credential of %s: %w", scope, err)
 	}
 	clientID, clientSecret := fields[credentialKeyClientID], fields[credentialKeyClientSecret]
 	if clientID == "" || clientSecret == "" {
-		// The binding names a path that holds nothing usable. Reported as a
-		// missing binding rather than an auth failure, because the recovery is
-		// the same script: re-run it and the credential is written again.
+		// Reported as a missing binding rather than an auth failure: the
+		// recovery is the same.
 		return identity.Target{}, fmt.Errorf(
-			"the admin credential of %s is missing from the secret store (run setup-environment-thunder.sh %s %s): %w",
-			scope, scope.OrgID, scope.Environment, openchoreo.ErrNoThunderBinding)
+			"the admin credential of %s is missing from the secret store (%s): %w",
+			scope, bindingRecovery, openchoreo.ErrNoThunderBinding)
 	}
 
 	baseURL := r.adminBaseURL(binding)
@@ -437,28 +436,12 @@ func (d invalidatingDirectory) ListRoleAssignments(ctx context.Context, role ide
 	return principals, d.check(err)
 }
 
-// openBaoBindingCredentials reads the binding's admin credential out of the
-// local secret store.
-//
-// The read goes through platform/secrets, which is the ONE package permitted to
-// speak to OpenBao — the import fence in that package's tests is what keeps
-// per-org isolation resting on a single door rather than on every domain's good
-// behaviour.
-type openBaoBindingCredentials struct {
-	kv *secrets.DeliveryKV
-	// mount is the KV mount the paths in the binding record are written under.
-	// The binding names the path WITH its mount ("secret/aep/thunder/<org>/<env>")
-	// because that is what an operator types at the CLI; DeliveryKV is
-	// mount-relative like every other caller, so the prefix comes off here.
-	mount string
+// openChoreoBindingCredentials reads the binding's credential through the
+// secret client (OpenChoreo's Secret API).
+type openChoreoBindingCredentials struct {
+	secrets secretmanagersvc.SecretManagementClient
 }
 
-func (r openBaoBindingCredentials) ReadBindingCredential(ctx context.Context, secretPath string) (map[string]string, error) {
-	prefix := r.mount + "/"
-	if !strings.HasPrefix(secretPath, prefix) {
-		// A path under a different mount is a binding this process cannot read,
-		// and guessing would read some other secret entirely.
-		return nil, fmt.Errorf("binding credential path %q is not under the configured KV mount %q", secretPath, r.mount)
-	}
-	return r.kv.Get(ctx, strings.TrimPrefix(secretPath, prefix))
+func (r openChoreoBindingCredentials) ReadBindingCredential(ctx context.Context, namespace, name string) (map[string]string, error) {
+	return r.secrets.GetSecretWithValue(ctx, secretmanagersvc.SecretLocation{ControlPlaneNamespace: namespace, RefName: name})
 }

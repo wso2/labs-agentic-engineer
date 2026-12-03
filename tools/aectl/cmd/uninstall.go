@@ -47,12 +47,18 @@ var uninstallCmd = &cobra.Command{
 	Long: `Uninstalls the platform Helm chart and deletes its PersistentVolumeClaims.
 
 This command reverses exactly what aep platform install did:
-  - helm uninstall <platform-release>
+  - helm uninstall <platform-release>, which returns when every object the
+    chart created is gone, its namespaces included, so an install can follow
+    at once
   - deletes the platform's PersistentVolumeClaims (Helm never removes these)
   - optionally deletes the aep-cli-config ConfigMap (--purge-config)
 
+The Secrets ESO synced into the namespace go with the chart's
+ExternalSecrets; the next install syncs them again from the store.
+
 What it does NOT touch:
-  - OpenBao secrets or ESO-synced Secrets
+  - the platform's secrets: the aep-platform-secrets Secret and its copy in
+    the secret store
   - the wso2-aep namespace itself
 
 To also remove the SRE observability plane use aep sre uninstall (when available).`,
@@ -74,7 +80,7 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 		if uninstallPurgeConfig {
 			fmt.Printf("  The aep-cli-config ConfigMap will also be deleted.\n")
 		}
-		fmt.Printf("  %s OpenBao secrets and ESO are NOT affected.\n\n", ui.Gray("note:"))
+		fmt.Printf("  %s The platform's secrets (aep-platform-secrets and the store) are kept.\n\n", ui.Gray("note:"))
 		fmt.Print("  Type \"yes\" to confirm: ")
 		scanner := bufio.NewScanner(os.Stdin)
 		scanner.Scan()
@@ -92,7 +98,7 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 	}
 
 	ui.Step(fmt.Sprintf("Uninstalling platform chart %q", uninstallPlatformRelease))
-	out, err := exec.CommandContext(ctx, "helm", "uninstall", uninstallPlatformRelease, "-n", uninstallNamespace).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "helm", helmUninstallArgs(uninstallPlatformRelease, uninstallNamespace)...).CombinedOutput()
 	if err != nil {
 		ui.Warn(fmt.Sprintf("helm uninstall %s: %v — %s", uninstallPlatformRelease, err, strings.TrimSpace(string(out))))
 	} else {
@@ -138,6 +144,17 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	fmt.Printf("\n  %s Done. %s\n\n", ui.Green("✓"), ui.Gray("OpenBao secrets and ESO are NOT affected."))
+	fmt.Printf("\n  %s Done. %s\n\n", ui.Green("✓"), ui.Gray("The platform's secrets (aep-platform-secrets and the store) are kept."))
 	return nil
+}
+
+// uninstallTimeout bounds the wait for the chart's objects to be deleted.
+const uninstallTimeout = "10m"
+
+// helmUninstallArgs uninstalls release and waits until every object it
+// created is gone. Without the wait a namespace the chart owns is still
+// terminating when helm returns, and an install that follows writes into it
+// and loses what it wrote.
+func helmUninstallArgs(release, namespace string) []string {
+	return []string{"uninstall", release, "-n", namespace, "--wait", "--timeout", uninstallTimeout}
 }
