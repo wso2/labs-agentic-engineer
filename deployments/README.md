@@ -825,8 +825,8 @@ The sources:
 - the platform's own secrets: the Secret `aep-platform-secrets` in `aep-kv`
   (`platform_secrets.namespace`), pushed by the chart's PushSecret of the same
   name to the store OpenChoreo's plane names (`oc.secret_target_plane`);
-- the org secrets and each environment's Thunder binding credential
-  (`thunder-binding-<org>-<env>`): OpenChoreo's Secrets in
+- the org secrets and each environment's IdP binding credential
+  (`idp-binding-<org>-<env>`): OpenChoreo's Secrets in
   `openchoreo-kv-<ns>`, pushed by OpenChoreo's PushSecrets.
 
 Until the push, the ESO-synced Secrets keep their last value, so running pods

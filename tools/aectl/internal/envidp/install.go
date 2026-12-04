@@ -49,7 +49,7 @@ func Install(ctx context.Context, k8sClient kubernetes.Interface, cfg Config) er
 	}
 
 	if err := writeBindingRecord(ctx, c, cfg, inst); err != nil {
-		return fmt.Errorf("write Thunder binding record: %w", err)
+		return fmt.Errorf("write IdP binding record: %w", err)
 	}
 
 	if err := installGateway(ctx, c, cfg, inst); err != nil {

@@ -339,7 +339,7 @@ func TestTeardown_ADirectoryFailureStillForgetsTheRows(t *testing.T) {
 func TestTeardown_AnUnreachableDirectoryStillForgetsTheRows(t *testing.T) {
 	t.Parallel()
 	f := newTeardownFixture(t)
-	f.targets.err = errors.New("no thunder binding for this environment")
+	f.targets.err = errors.New("no IdP binding for this environment")
 
 	report := f.svc.Teardown(context.Background(), teardownOrg, teardownProject)
 

@@ -111,7 +111,7 @@ var Available = []Addon{
 			// thunder-app-operator-credentials Secret this used to name —
 			// see operator-namespace.yaml's own comment). It resolves
 			// Thunder per (org, environment) from that pair's binding
-			// record instead: a Secret named "thunder-binding-<org>-<env>"
+			// record instead: a Secret named "idp-binding-<org>-<env>"
 			// (envidp.BindingName) mirrored into this namespace by
 			// internal/envidp's Install step (cmd.runAEPInit runs that step
 			// before this addon installs). The org/env pair is only known at

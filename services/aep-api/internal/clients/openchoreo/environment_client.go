@@ -30,11 +30,11 @@ import (
 // List returns this package's own wire-mapping EnvironmentInfo; the
 // environmentLister adapter in internal/app/tasks_adapters.go converts those
 // rows to provisioning's domain type to satisfy provisioning.EnvironmentLister,
-// so neither package depends on the other's type. GetThunderBinding is how
+// so neither package depends on the other's type. GetIDPBinding is how
 // aep-api finds the environment's own identity provider.
 type EnvironmentClient interface {
 	List(ctx context.Context, orgID string) ([]EnvironmentInfo, error)
-	GetThunderBinding(ctx context.Context, orgID, environment string) (ThunderBinding, error)
+	GetIDPBinding(ctx context.Context, orgID, environment string) (IDPBinding, error)
 	// GetAIGatewayBinding is how aep-api finds the environment's AI gateway —
 	// the LLM proxy an Agent-Manager-governed agent's model traffic flows
 	// through. An environment without one is not an error; see
@@ -64,21 +64,23 @@ type EnvironmentInfo struct {
 	Validation   string
 }
 
-// Thunder binding annotations, written onto the Environment by aectl. They are
+// IdP binding annotations, written onto the Environment by aectl. They are
 // the non-secret half of the binding record; the credential is the OpenChoreo
-// secret SecretRef names.
+// secret SecretRef names. The system resource identifier keeps ThunderID's
+// name, because only a ThunderID has one: it refuses a system-scope token
+// request without that `resource` value.
 const (
-	annThunderIssuer                   = "aep.wso2.com/thunder-issuer"
-	annThunderAdminURL                 = "aep.wso2.com/thunder-admin-url"
+	annIDPIssuer                       = "aep.wso2.com/idp-issuer"
+	annIDPAdminURL                     = "aep.wso2.com/idp-admin-url"
 	annThunderSystemResourceIdentifier = "aep.wso2.com/thunder-system-resource-identifier"
-	annThunderSecretRef                = "aep.wso2.com/thunder-secret-ref"
-	annThunderBinding                  = "aep.wso2.com/thunder-binding"
+	annIDPSecretRef                    = "aep.wso2.com/idp-secret-ref"
+	annIDPBinding                      = "aep.wso2.com/idp-binding"
 )
 
 // Gateway-assertion annotations, written onto the Environment by
 // deployments/scripts/setup-environment-gateway.sh when it provisions the
 // environment gateway's signing keypair. They reach aep-api the same way the
-// Thunder binding does and for the same reason: the OpenChoreo API is the only
+// IdP binding does and for the same reason: the OpenChoreo API is the only
 // projection of an environment-level fact it can read from outside the cluster.
 //
 // All three describe the VERIFICATION half. The signing key itself stays in the
@@ -104,14 +106,14 @@ const annGatewayIDPKeyManager = "aep.wso2.com/gateway-idp-keymanager"
 // (`aectl platform install`), and no retry of the read supplies the name.
 var ErrNoGatewayIDPKeyManager = errors.New("openchoreo: environment names no gateway key manager for its IdP")
 
-// ErrNoThunderBinding is the answer for an environment that exists but has no
+// ErrNoIDPBinding is the answer for an environment that exists but has no
 // identity provider bound to it. It is its own error because the recovery is
 // specific: binding an environment, not retrying.
-var ErrNoThunderBinding = errors.New("openchoreo: environment has no Thunder binding")
+var ErrNoIDPBinding = errors.New("openchoreo: environment has no IdP binding")
 
-// ThunderBinding is one environment's identity provider, as the Environment
+// IDPBinding is one environment's identity provider, as the Environment
 // records it.
-type ThunderBinding struct {
+type IDPBinding struct {
 	OrgID       string
 	Environment string
 	// Issuer is the public issuer — what a token minted there says, and the one
@@ -190,22 +192,22 @@ func (c *environmentClient) List(ctx context.Context, orgID string) ([]Environme
 	return infos, nil
 }
 
-// GetThunderBinding reads the environment's identity-provider binding off its
+// GetIDPBinding reads the environment's identity-provider binding off its
 // annotations.
 //
-// An environment with none is ErrNoThunderBinding, distinguished from every
+// An environment with none is ErrNoIDPBinding, distinguished from every
 // transport failure, because the two need opposite responses: the first is
 // "provision one", the second is "retry".
-func (c *environmentClient) GetThunderBinding(ctx context.Context, orgID, environment string) (ThunderBinding, error) {
+func (c *environmentClient) GetIDPBinding(ctx context.Context, orgID, environment string) (IDPBinding, error) {
 	if strings.TrimSpace(orgID) == "" || strings.TrimSpace(environment) == "" {
-		return ThunderBinding{}, fmt.Errorf("get thunder binding: org and environment are both required")
+		return IDPBinding{}, fmt.Errorf("get IdP binding: org and environment are both required")
 	}
 	resp, err := c.oc.GetEnvironmentWithResponse(ctx, orgID, environment)
 	if err != nil {
-		return ThunderBinding{}, fmt.Errorf("failed to get environment %s/%s: %w", orgID, environment, err)
+		return IDPBinding{}, fmt.Errorf("failed to get environment %s/%s: %w", orgID, environment, err)
 	}
 	if resp.StatusCode() != http.StatusOK || resp.JSON200 == nil {
-		return ThunderBinding{}, handleErrorResponse(resp.StatusCode(), ErrorResponses{
+		return IDPBinding{}, handleErrorResponse(resp.StatusCode(), ErrorResponses{
 			JSON401: resp.JSON401,
 			JSON403: resp.JSON403,
 			JSON404: resp.JSON404,
@@ -216,7 +218,7 @@ func (c *environmentClient) GetThunderBinding(ctx context.Context, orgID, enviro
 	if resp.JSON200.Metadata.Annotations != nil {
 		annotations = *resp.JSON200.Metadata.Annotations
 	}
-	return thunderBindingFromAnnotations(orgID, environment, annotations)
+	return idpBindingFromAnnotations(orgID, environment, annotations)
 }
 
 // GatewayAssertion is what a service behind this environment's gateway needs in
@@ -259,7 +261,7 @@ func (a GatewayAssertion) Configured() bool { return strings.TrimSpace(a.Certifi
 // its annotations.
 //
 // An environment that publishes none is NOT an error: the zero GatewayAssertion
-// comes back and Configured() reports false. Unlike a missing Thunder binding —
+// comes back and Configured() reports false. Unlike a missing IdP binding —
 // which means a deployment cannot mint a token at all — a missing assertion
 // means only that this environment's gateway was provisioned before assertions
 // existed, or by something that does not provision them. The deployment still
@@ -348,7 +350,7 @@ func gatewayAssertionFromAnnotations(orgID, environment string, annotations map[
 	return assertion
 }
 
-// thunderBindingFromAnnotations is the parse, split out so it can be tested
+// idpBindingFromAnnotations is the parse, split out so it can be tested
 // without a server.
 //
 // Every field the caller needs to MINT a token is required: an issuer with no
@@ -356,38 +358,38 @@ func gatewayAssertionFromAnnotations(orgID, environment string, annotations map[
 // silent scope-drop this platform has already been bitten by (a 200 from the
 // token endpoint, a scope-less token, and a 403 four requests later). A
 // half-written binding is therefore reported as absent rather than used.
-func thunderBindingFromAnnotations(orgID, environment string, annotations map[string]string) (ThunderBinding, error) {
-	binding := ThunderBinding{
+func idpBindingFromAnnotations(orgID, environment string, annotations map[string]string) (IDPBinding, error) {
+	binding := IDPBinding{
 		OrgID:                    orgID,
 		Environment:              environment,
-		Issuer:                   strings.TrimSpace(annotations[annThunderIssuer]),
-		AdminURL:                 strings.TrimSpace(annotations[annThunderAdminURL]),
+		Issuer:                   strings.TrimSpace(annotations[annIDPIssuer]),
+		AdminURL:                 strings.TrimSpace(annotations[annIDPAdminURL]),
 		SystemResourceIdentifier: strings.TrimSpace(annotations[annThunderSystemResourceIdentifier]),
-		SecretRef:                strings.TrimSpace(annotations[annThunderSecretRef]),
-		Name:                     strings.TrimSpace(annotations[annThunderBinding]),
+		SecretRef:                strings.TrimSpace(annotations[annIDPSecretRef]),
+		Name:                     strings.TrimSpace(annotations[annIDPBinding]),
 	}
 	var missing []string
 	for _, required := range []struct {
 		key, value string
 	}{
-		{annThunderIssuer, binding.Issuer},
+		{annIDPIssuer, binding.Issuer},
 		{annThunderSystemResourceIdentifier, binding.SystemResourceIdentifier},
-		{annThunderSecretRef, binding.SecretRef},
+		{annIDPSecretRef, binding.SecretRef},
 	} {
 		if required.value == "" {
 			missing = append(missing, required.key)
 		}
 	}
 	if len(missing) > 0 {
-		return ThunderBinding{}, fmt.Errorf("%w: %s/%s is missing %s",
-			ErrNoThunderBinding, orgID, environment, strings.Join(missing, ", "))
+		return IDPBinding{}, fmt.Errorf("%w: %s/%s is missing %s",
+			ErrNoIDPBinding, orgID, environment, strings.Join(missing, ", "))
 	}
 	return binding, nil
 }
 
 // AI gateway binding annotations, written onto the Environment by
 // deployments/scripts/setup-environment-aigateway.sh. Same shape and the same
-// reasoning as the Thunder binding above: aep-api runs outside the cluster, so
+// reasoning as the IdP binding above: aep-api runs outside the cluster, so
 // the Environment is the one projection of the record it can read.
 const (
 	annAIGatewayEndpoint = "aep.wso2.com/aigateway-endpoint"
@@ -458,7 +460,7 @@ type AIGatewayBinding struct {
 }
 
 // GetAIGatewayBinding reads the environment's AI gateway binding off its
-// annotations. Mirrors GetThunderBinding exactly, including the choice to
+// annotations. Mirrors GetIDPBinding exactly, including the choice to
 // report a partial record as absent.
 func (c *environmentClient) GetAIGatewayBinding(ctx context.Context, orgID, environment string) (AIGatewayBinding, error) {
 	if strings.TrimSpace(orgID) == "" || strings.TrimSpace(environment) == "" {
@@ -494,7 +496,7 @@ func (c *environmentClient) GetAIGatewayBinding(ctx context.Context, orgID, envi
 // agent has nowhere to send model traffic, without the admin URL nothing can be
 // registered, and without the gateway id a provider cannot be attached to
 // anything. A record missing any of them is reported ABSENT rather than half
-// used — the same rule thunderBindingFromAnnotations applies, for the same
+// used — the same rule idpBindingFromAnnotations applies, for the same
 // reason: the failure would otherwise surface far from its cause.
 func aiGatewayBindingFromAnnotations(orgID, environment string, annotations map[string]string) (AIGatewayBinding, error) {
 	binding := AIGatewayBinding{

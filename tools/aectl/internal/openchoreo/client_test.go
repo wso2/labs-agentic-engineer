@@ -133,16 +133,16 @@ func TestPutSecret_CreatesWithTheClientsToken(t *testing.T) {
 	api, apiSrv := newFakeSecretAPI(t)
 	c := newTestClient(t, fakeIdP(t), apiSrv)
 
-	if err := c.PutSecret(context.Background(), "default", "thunder-binding-default-development", plane,
+	if err := c.PutSecret(context.Background(), "default", "idp-binding-default-development", plane,
 		map[string]string{"clientId": "aep-system-client", "clientSecret": "v1"}); err != nil {
 		t.Fatalf("PutSecret: %v", err)
 	}
-	got := api.secrets["thunder-binding-default-development"]
+	got := api.secrets["idp-binding-default-development"]
 	if got["clientId"] != "aep-system-client" || got["clientSecret"] != "v1" || len(got) != 2 {
 		t.Errorf("stored data = %v", got)
 	}
-	if api.planes["thunder-binding-default-development"] != plane {
-		t.Errorf("targetPlane = %+v, want %+v", api.planes["thunder-binding-default-development"], plane)
+	if api.planes["idp-binding-default-development"] != plane {
+		t.Errorf("targetPlane = %+v, want %+v", api.planes["idp-binding-default-development"], plane)
 	}
 	if len(api.requests) != 1 || api.requests[0] != "POST /api/v1alpha1/namespaces/default/secrets Bearer tok-1" {
 		t.Errorf("requests = %v, want one POST carrying the client's token", api.requests)
@@ -151,19 +151,19 @@ func TestPutSecret_CreatesWithTheClientsToken(t *testing.T) {
 
 func TestPutSecret_ExistingSecretIsUpdated(t *testing.T) {
 	api, apiSrv := newFakeSecretAPI(t)
-	api.secrets["thunder-binding-default-development"] = map[string]string{"clientId": "aep-system-client", "clientSecret": "old"}
+	api.secrets["idp-binding-default-development"] = map[string]string{"clientId": "aep-system-client", "clientSecret": "old"}
 	c := newTestClient(t, fakeIdP(t), apiSrv)
 
-	if err := c.PutSecret(context.Background(), "default", "thunder-binding-default-development", plane,
+	if err := c.PutSecret(context.Background(), "default", "idp-binding-default-development", plane,
 		map[string]string{"clientId": "aep-system-client", "clientSecret": "new"}); err != nil {
 		t.Fatalf("PutSecret: %v", err)
 	}
-	if got := api.secrets["thunder-binding-default-development"]["clientSecret"]; got != "new" {
+	if got := api.secrets["idp-binding-default-development"]["clientSecret"]; got != "new" {
 		t.Errorf("clientSecret = %q, want new", got)
 	}
 	want := []string{
 		"POST /api/v1alpha1/namespaces/default/secrets Bearer tok-1",
-		"PUT /api/v1alpha1/namespaces/default/secrets/thunder-binding-default-development Bearer tok-1",
+		"PUT /api/v1alpha1/namespaces/default/secrets/idp-binding-default-development Bearer tok-1",
 	}
 	if strings.Join(api.requests, "|") != strings.Join(want, "|") {
 		t.Errorf("requests = %v, want %v", api.requests, want)

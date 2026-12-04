@@ -1258,7 +1258,7 @@ func TestEnsureResolvesTheDirectoryOncePerBuild(t *testing.T) {
 // publish them, and send validation to a sign-in that rejects every one.
 func TestEnsureFailsWhenTheEnvironmentHasNoIdentityProvider(t *testing.T) {
 	h := newHarness(rolesJSON(t, []string{"Viewer"}, userFixture{"test-viewer", "Viewer"}))
-	h.targets.err = errors.New(`environment "default" of "org-acme" has no Thunder binding`)
+	h.targets.err = errors.New(`environment "default" of "org-acme" has no IdP binding`)
 
 	_, declared, err := h.svc.EnsureForTag(context.Background(), testOrg, testProject, testTag)
 	if err == nil {
@@ -1267,7 +1267,7 @@ func TestEnsureFailsWhenTheEnvironmentHasNoIdentityProvider(t *testing.T) {
 	if !declared {
 		t.Fatal("declared = false — the design does carry a roles document, and the gate branches on that separately")
 	}
-	if !strings.Contains(err.Error(), "no Thunder binding") {
+	if !strings.Contains(err.Error(), "no IdP binding") {
 		t.Fatalf("error %q does not name the missing binding", err)
 	}
 	if writes := h.dir.writes(); len(writes) != 0 {

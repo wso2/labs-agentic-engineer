@@ -97,11 +97,11 @@ actually reach. None of them can read the others.
 
 | Projection | Where | Read by |
 |---|---|---|
-| `ConfigMap thunder-binding-<org>-<env>` | the T2 namespace | `thunder-app` (by label, cluster-wide watch), `setup-environment-gateway.sh`, `verify-convergence.sh`, `seed-test-users.sh` |
+| `ConfigMap idp-binding-<org>-<env>` | the T2 namespace | `thunder-app` (by label, cluster-wide watch), `setup-environment-gateway.sh`, `verify-convergence.sh`, `seed-test-users.sh` |
 | `Secret <release>-aep-system-client` | the T2 namespace | the record of what the instance was given; what a re-run reuses instead of rotating |
-| `Secret thunder-binding-<org>-<env>` | `thunder-app-operator-system` | `thunder-app` — its Secret informer and RBAC are restricted to its own namespace, deliberately, so the credential has to be delivered there |
-| OpenChoreo secret `thunder-binding-<org>-<env>` (`clientId`, `clientSecret`) | the org's namespace, through OpenChoreo's Secret API | `aep-api`, through OpenChoreo's Secret API (its access also allows reading other secrets' values). Stored by `aectl` as its own client, `aectl-openchoreo-client`; the `Environment`'s `aep.wso2.com/thunder-secret-ref` names it |
-| `aep.wso2.com/thunder-*` annotations | the OpenChoreo `Environment` | `aep-api` again — it sees the OpenChoreo API and nothing else |
+| `Secret idp-binding-<org>-<env>` | `thunder-app-operator-system` | `thunder-app` — its Secret informer and RBAC are restricted to its own namespace, deliberately, so the credential has to be delivered there |
+| OpenChoreo secret `idp-binding-<org>-<env>` (`clientId`, `clientSecret`) | the org's namespace, through OpenChoreo's Secret API | `aep-api`, through OpenChoreo's Secret API (its access also allows reading other secrets' values). Stored by `aectl` as its own client, `aectl-openchoreo-client`; the `Environment`'s `aep.wso2.com/idp-secret-ref` names it |
+| `aep.wso2.com/idp-*` annotations, and `aep.wso2.com/thunder-system-resource-identifier` (only a ThunderID has one) | the OpenChoreo `Environment` | `aep-api` again — it sees the OpenChoreo API and nothing else |
 | `aep.wso2.com/gateway-idp-keymanager` annotation | the OpenChoreo `Environment` | `aep-api`, at each deploy: the NAME of the gateway's key manager for this environment's IdP. An API behind end-user sign-in is pinned to it (the gateway's jwt-auth policy takes `issuers` as key manager names). Written by the gateway's install (`aectl`, `internal/envidp/gateway.go`), which also gave the gateway that key manager, with the `gateway-assertion-*` annotations |
 
 The ConfigMap is the authority: it names the release, the issuer, the in-cluster
@@ -109,6 +109,8 @@ admin URL, the System resource-server identifier, the trusted-issuer triple, and
 **where the operator's Secret lives** (`secretName` / `secretNamespace`). The labels are the contract, not the
 names — `aep.wso2.com/kind=thunder-binding` plus `/org` and `/env` — because the
 namespace is derived by Agent Manager's naming library and can be truncated.
+The label value still says `thunder-binding`: the sign-in operator selects by
+it and is released on its own line, so it changes with the operator's names.
 
 Consumers in the code: `thunder-app`'s target resolution in
 `single-cluster/resource-types/thunder-app/operator/`; `aep-api`'s in
@@ -259,7 +261,7 @@ has no command in this repository today.
   own environment's binding issuer.
 - **11** — every `Environment` has exactly one binding ConfigMap; the release it
   names is deployed; the five `Environment` annotations equal the ConfigMap; the
-  OpenChoreo secret that `thunder-secret-ref` names exists; and the credential in the
+  OpenChoreo secret that `idp-secret-ref` names exists; and the credential in the
   mirrored Secret mints `scope=system` and reaches `GET <issuer>/users` with 200.
 - **12** — each gateway's *rendered* key manager for the IdP (the one the
   `Environment`'s `gateway-idp-keymanager` annotation names) has its binding's

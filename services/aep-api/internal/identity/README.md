@@ -60,7 +60,7 @@ flowchart LR
 
 | Port | Satisfied by | Mapped at |
 |---|---|---|
-| `TargetResolver` | the project's write target (`openchoreo.WriteTargets`) + the Environment's `aep.wso2.com/thunder-*` annotations (`clients/openchoreo`) + the admin credential at the binding's secret path (`platform/secrets`) | `app/identity_targets.go` |
+| `TargetResolver` | the project's write target (`openchoreo.WriteTargets`) + the Environment's `aep.wso2.com/idp-*` annotations (`clients/openchoreo`) + the admin credential at the binding's secret path (`platform/secrets`) | `app/identity_targets.go` |
 | `Directory` | `clients/thundersvc`, one client per `(org, environment)` — groups and users, plus resource servers, resources, actions, roles and assignments | `app/identity_adapters.go` |
 | `DesignReader` | `spec.ArtifactService.GetDesignAtTag` | `app/identity_adapters.go` |
 | `SignInCoordinates` | `provisioning.Service.SignInCoordinates` — the sign-in resource's binding outputs | `app/sign_in_coords_adapter.go` (late-bound: provisioning is built after the panel) |

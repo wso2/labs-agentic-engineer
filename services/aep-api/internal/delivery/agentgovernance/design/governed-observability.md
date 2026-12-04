@@ -32,7 +32,7 @@ only by deploying a real agent and calling the endpoint from inside its pod.
 So the address is RECORDED, not derived: aectl's environment-IdP step
 (`tools/aectl/internal/envidp/gateway.go`, `gatewayOTelEndpoint`) writes
 `aep.wso2.com/otel-endpoint` onto the Environment, beside the AI gateway and
-Thunder bindings, and composition uses it verbatim. The route is part of the
+IdP bindings, and composition uses it verbatim. The route is part of the
 recorded value, so aep-api never has to know AMP spells it `/otel`, and a chart
 rename (the Service name really does contain `gateway-gateway`) changes the
 provisioner rather than aep-api.

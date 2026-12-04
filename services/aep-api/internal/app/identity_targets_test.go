@@ -35,15 +35,15 @@ const (
 
 // fakeBindings is the OpenChoreo half: the Environment's binding annotations.
 type fakeBindings struct {
-	binding openchoreo.ThunderBinding
+	binding openchoreo.IDPBinding
 	err     error
 	calls   int
 }
 
-func (f *fakeBindings) GetThunderBinding(_ context.Context, orgID, environment string) (openchoreo.ThunderBinding, error) {
+func (f *fakeBindings) GetIDPBinding(_ context.Context, orgID, environment string) (openchoreo.IDPBinding, error) {
 	f.calls++
 	if f.err != nil {
-		return openchoreo.ThunderBinding{}, f.err
+		return openchoreo.IDPBinding{}, f.err
 	}
 	binding := f.binding
 	binding.OrgID, binding.Environment = orgID, environment
@@ -88,12 +88,12 @@ var acmeDefault = identity.Scope{OrgID: "acme", Environment: "default"}
 
 func newTestResolver(t *testing.T, route string) (*identityTargetResolver, *fakeBindings, *fakeCredentials) {
 	t.Helper()
-	bindings := &fakeBindings{binding: openchoreo.ThunderBinding{
+	bindings := &fakeBindings{binding: openchoreo.IDPBinding{
 		Issuer:                   targetIssuer,
 		AdminURL:                 targetAdminURL,
 		SystemResourceIdentifier: targetIssuer + "/mcp",
-		SecretRef:                "thunder-binding-acme-default",
-		Name:                     "thunder-binding-acme-default",
+		SecretRef:                "idp-binding-acme-default",
+		Name:                     "idp-binding-acme-default",
 	}}
 	credentials := &fakeCredentials{fields: map[string]string{
 		"clientId": "aep-system-client", "clientSecret": "s3cret",
@@ -123,7 +123,7 @@ func TestIdentityTargetResolver_ResolvesFromTheBindingAndTheSecretStore(t *testi
 	if bindings.calls != 1 || credentials.calls != 1 {
 		t.Fatalf("bindings=%d credentials=%d, want one read each", bindings.calls, credentials.calls)
 	}
-	if credentials.refs[0] != "acme/thunder-binding-acme-default" {
+	if credentials.refs[0] != "acme/idp-binding-acme-default" {
 		t.Fatalf("credential read at %q, want the binding's secret in the org's namespace", credentials.refs[0])
 	}
 }
@@ -250,13 +250,13 @@ func TestIdentityTargetResolver_InvalidatesOnARejectedCredential(t *testing.T) {
 // to do rather than surface as a bare 404 from the OpenChoreo API.
 func TestIdentityTargetResolver_UnboundEnvironmentNamesTheFix(t *testing.T) {
 	resolver, bindings, _ := newTestResolver(t, adminRouteIssuer)
-	bindings.err = openchoreo.ErrNoThunderBinding
+	bindings.err = openchoreo.ErrNoIDPBinding
 
 	_, err := resolver.Resolve(context.Background(), acmeDefault)
 	if err == nil {
 		t.Fatal("Resolve succeeded for an unbound environment")
 	}
-	if !errors.Is(err, openchoreo.ErrNoThunderBinding) {
+	if !errors.Is(err, openchoreo.ErrNoIDPBinding) {
 		t.Fatalf("the sentinel was lost: %v", err)
 	}
 	// aectl platform install binds one environment only, so the error must not
@@ -278,9 +278,9 @@ func TestIdentityTargetResolver_MissingCredentialIsNotAUsableTarget(t *testing.T
 		"read failed":           {err: errors.New("openchoreo: connection refused")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			bindings := &fakeBindings{binding: openchoreo.ThunderBinding{
+			bindings := &fakeBindings{binding: openchoreo.IDPBinding{
 				Issuer: targetIssuer, SystemResourceIdentifier: targetIssuer + "/mcp",
-				SecretRef: "thunder-binding-acme-default",
+				SecretRef: "idp-binding-acme-default",
 			}}
 			resolver := newIdentityTargetResolver(bindings, credentials, &fakeScopeTargets{}, adminRouteIssuer)
 			if _, err := resolver.Resolve(context.Background(), acmeDefault); err == nil {
@@ -373,9 +373,9 @@ type recordingBindings struct {
 	envs []string
 }
 
-func (r *recordingBindings) GetThunderBinding(ctx context.Context, orgID, environment string) (openchoreo.ThunderBinding, error) {
+func (r *recordingBindings) GetIDPBinding(ctx context.Context, orgID, environment string) (openchoreo.IDPBinding, error) {
 	r.envs = append(r.envs, environment)
-	return r.fakeBindings.GetThunderBinding(ctx, orgID, environment)
+	return r.fakeBindings.GetIDPBinding(ctx, orgID, environment)
 }
 
 type fakeSecretValues struct {
@@ -395,14 +395,14 @@ func (f *fakeSecretValues) GetSecretWithValue(_ context.Context, loc secretmanag
 
 func TestOpenChoreoBindingCredentials_ReadsTheNamedSecret(t *testing.T) {
 	store := &fakeSecretValues{values: map[string]map[string]string{
-		"acme/thunder-binding-acme-default": {"clientId": "aep-system-client", "clientSecret": "s3cret"},
+		"acme/idp-binding-acme-default": {"clientId": "aep-system-client", "clientSecret": "s3cret"},
 	}}
-	got, err := openChoreoBindingCredentials{secrets: store}.ReadBindingCredential(context.Background(), "acme", "thunder-binding-acme-default")
+	got, err := openChoreoBindingCredentials{secrets: store}.ReadBindingCredential(context.Background(), "acme", "idp-binding-acme-default")
 	if err != nil || got["clientSecret"] != "s3cret" {
 		t.Fatalf("ReadBindingCredential = (%v, %v)", got, err)
 	}
 
-	_, err = openChoreoBindingCredentials{secrets: store}.ReadBindingCredential(context.Background(), "acme", "thunder-binding-acme-staging")
+	_, err = openChoreoBindingCredentials{secrets: store}.ReadBindingCredential(context.Background(), "acme", "idp-binding-acme-staging")
 	if !errors.Is(err, secretmanagersvc.ErrSecretNotFound) {
 		t.Fatalf("missing secret: err = %v, want ErrSecretNotFound", err)
 	}

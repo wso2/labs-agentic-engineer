@@ -255,7 +255,7 @@ func TestCatalogEnabledNeedsBothCollaborators(t *testing.T) {
 // environment already has.
 func TestCatalogFailsWhenTheEnvironmentHasNoIdentityProvider(t *testing.T) {
 	targets := newFakeTargets(newFakeDirectory())
-	targets.err = errors.New("environment \"default\" of \"org-acme\" has no Thunder binding")
+	targets.err = errors.New("environment \"default\" of \"org-acme\" has no IdP binding")
 
 	if _, err := NewCatalogService(targets, newFakeStore()).List(context.Background(), catalogOrg); err == nil {
 		t.Fatal("List succeeded for an environment with no identity provider")

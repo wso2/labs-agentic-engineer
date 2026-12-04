@@ -238,12 +238,12 @@ func TestEnvironmentClient_List_NonOK(t *testing.T) {
 	}
 }
 
-// ---- the Thunder binding ----------------------------------------------------
+// ---- the IdP binding --------------------------------------------------------
 
 // The binding is read off the Environment's annotations, which is the only one
 // of its three projections aep-api can reach: it runs outside the cluster, so
 // the ConfigMap and the Secret the same script writes are both invisible to it.
-func TestEnvironmentClient_GetThunderBinding_ReadsTheAnnotations(t *testing.T) {
+func TestEnvironmentClient_GetIDPBinding_ReadsTheAnnotations(t *testing.T) {
 	var gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
@@ -251,11 +251,11 @@ func TestEnvironmentClient_GetThunderBinding_ReadsTheAnnotations(t *testing.T) {
 			"metadata": map[string]any{
 				"name": "default",
 				"annotations": map[string]string{
-					"aep.wso2.com/thunder-issuer":                     "http://default-idp.amp.localhost:8080",
-					"aep.wso2.com/thunder-admin-url":                  "http://thunder-acme-default-service.thunder-acme-default.svc.cluster.local:8090",
+					"aep.wso2.com/idp-issuer":                         "http://default-idp.amp.localhost:8080",
+					"aep.wso2.com/idp-admin-url":                      "http://thunder-acme-default-service.thunder-acme-default.svc.cluster.local:8090",
 					"aep.wso2.com/thunder-system-resource-identifier": "http://default-idp.amp.localhost:8080/mcp",
-					"aep.wso2.com/thunder-secret-ref":                 "thunder-binding-acme-default",
-					"aep.wso2.com/thunder-binding":                    "thunder-binding-acme-default",
+					"aep.wso2.com/idp-secret-ref":                     "idp-binding-acme-default",
+					"aep.wso2.com/idp-binding":                        "idp-binding-acme-default",
 					"openchoreo.dev/description":                      "an unrelated annotation",
 				},
 			},
@@ -263,30 +263,30 @@ func TestEnvironmentClient_GetThunderBinding_ReadsTheAnnotations(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	got, err := newTestEnvironmentClient(t, srv).GetThunderBinding(context.Background(), "acme", "default")
+	got, err := newTestEnvironmentClient(t, srv).GetIDPBinding(context.Background(), "acme", "default")
 	if err != nil {
-		t.Fatalf("GetThunderBinding: %v", err)
+		t.Fatalf("GetIDPBinding: %v", err)
 	}
 	if gotPath != "/api/v1/namespaces/acme/environments/default" {
 		t.Fatalf("path = %q", gotPath)
 	}
-	want := ThunderBinding{
+	want := IDPBinding{
 		OrgID: "acme", Environment: "default",
 		Issuer:                   "http://default-idp.amp.localhost:8080",
 		AdminURL:                 "http://thunder-acme-default-service.thunder-acme-default.svc.cluster.local:8090",
 		SystemResourceIdentifier: "http://default-idp.amp.localhost:8080/mcp",
-		SecretRef:                "thunder-binding-acme-default",
-		Name:                     "thunder-binding-acme-default",
+		SecretRef:                "idp-binding-acme-default",
+		Name:                     "idp-binding-acme-default",
 	}
 	if got != want {
 		t.Fatalf("binding =\n%+v\nwant\n%+v", got, want)
 	}
 }
 
-// An environment with no binding is ErrNoThunderBinding, not a transport error
+// An environment with no binding is ErrNoIDPBinding, not a transport error
 // and not a zero-valued binding: "provision one" and "retry" are opposite
 // recoveries, and a zero binding would send a mint at an empty issuer.
-func TestEnvironmentClient_GetThunderBinding_UnboundEnvironment(t *testing.T) {
+func TestEnvironmentClient_GetIDPBinding_UnboundEnvironment(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(t, w, http.StatusOK, map[string]any{
 			"metadata": map[string]any{"name": "staging"},
@@ -294,11 +294,11 @@ func TestEnvironmentClient_GetThunderBinding_UnboundEnvironment(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := newTestEnvironmentClient(t, srv).GetThunderBinding(context.Background(), "acme", "staging")
-	if !errors.Is(err, ErrNoThunderBinding) {
-		t.Fatalf("want ErrNoThunderBinding, got %v", err)
+	_, err := newTestEnvironmentClient(t, srv).GetIDPBinding(context.Background(), "acme", "staging")
+	if !errors.Is(err, ErrNoIDPBinding) {
+		t.Fatalf("want ErrNoIDPBinding, got %v", err)
 	}
-	for _, want := range []string{"acme/staging", annThunderSecretRef} {
+	for _, want := range []string{"acme/staging", annIDPSecretRef} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("the error must name the environment and what it lacks (%q), got: %v", want, err)
 		}
@@ -309,25 +309,25 @@ func TestEnvironmentClient_GetThunderBinding_UnboundEnvironment(t *testing.T) {
 // mint, and a mint missing the resource indicator is the silent trap this
 // platform has already been bitten by: the token endpoint answers 200 with a
 // scope-less token, and every admin call 403s with nothing saying why.
-func TestEnvironmentClient_GetThunderBinding_PartialBindingIsAbsent(t *testing.T) {
+func TestEnvironmentClient_GetIDPBinding_PartialBindingIsAbsent(t *testing.T) {
 	for name, annotations := range map[string]map[string]string{
 		"no resource indicator": {
-			"aep.wso2.com/thunder-issuer":     "http://default-idp.amp.localhost:8080",
-			"aep.wso2.com/thunder-secret-ref": "thunder-binding-acme-default",
+			"aep.wso2.com/idp-issuer":     "http://default-idp.amp.localhost:8080",
+			"aep.wso2.com/idp-secret-ref": "idp-binding-acme-default",
 		},
 		"no credential reference": {
-			"aep.wso2.com/thunder-issuer":                     "http://default-idp.amp.localhost:8080",
+			"aep.wso2.com/idp-issuer":                         "http://default-idp.amp.localhost:8080",
 			"aep.wso2.com/thunder-system-resource-identifier": "http://default-idp.amp.localhost:8080/mcp",
 		},
 		"no issuer": {
 			"aep.wso2.com/thunder-system-resource-identifier": "http://default-idp.amp.localhost:8080/mcp",
-			"aep.wso2.com/thunder-secret-ref":                 "thunder-binding-acme-default",
+			"aep.wso2.com/idp-secret-ref":                     "idp-binding-acme-default",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := thunderBindingFromAnnotations("acme", "default", annotations)
-			if !errors.Is(err, ErrNoThunderBinding) {
-				t.Fatalf("want ErrNoThunderBinding for a %s, got %v", name, err)
+			_, err := idpBindingFromAnnotations("acme", "default", annotations)
+			if !errors.Is(err, ErrNoIDPBinding) {
+				t.Fatalf("want ErrNoIDPBinding for a %s, got %v", name, err)
 			}
 		})
 	}
@@ -336,11 +336,11 @@ func TestEnvironmentClient_GetThunderBinding_PartialBindingIsAbsent(t *testing.T
 // The admin URL is optional: a caller that reaches the instance at its public
 // issuer needs no in-cluster address, and refusing the binding for a missing one
 // would make the whole feature unusable from outside the cluster.
-func TestEnvironmentClient_GetThunderBinding_AdminURLIsOptional(t *testing.T) {
-	got, err := thunderBindingFromAnnotations("acme", "default", map[string]string{
-		"aep.wso2.com/thunder-issuer":                     "http://default-idp.amp.localhost:8080",
+func TestEnvironmentClient_GetIDPBinding_AdminURLIsOptional(t *testing.T) {
+	got, err := idpBindingFromAnnotations("acme", "default", map[string]string{
+		"aep.wso2.com/idp-issuer":                         "http://default-idp.amp.localhost:8080",
 		"aep.wso2.com/thunder-system-resource-identifier": "http://default-idp.amp.localhost:8080/mcp",
-		"aep.wso2.com/thunder-secret-ref":                 "thunder-binding-acme-default",
+		"aep.wso2.com/idp-secret-ref":                     "idp-binding-acme-default",
 	})
 	if err != nil {
 		t.Fatalf("a binding with no admin URL must still be usable: %v", err)
@@ -399,7 +399,7 @@ func TestAIGatewayBindingAbsentEntirely(t *testing.T) {
 
 // ---- the gateway assertion --------------------------------------------------
 
-// Read off the SAME projection as the Thunder binding, for the same reason: the
+// Read off the SAME projection as the IdP binding, for the same reason: the
 // annotations are the only copy of an environment-level fact this process can
 // see. setup-environment-gateway.sh writes them when it provisions the
 // environment gateway's signing keypair.
@@ -415,7 +415,7 @@ func TestEnvironmentClient_GetGatewayAssertion_ReadsTheAnnotations(t *testing.T)
 					"aep.wso2.com/gateway-assertion-issuer":      "aep-gateway-acme-default",
 					"aep.wso2.com/gateway-assertion-header":      "x-jwt-assertion",
 					"aep.wso2.com/gateway-assertion-certificate": cert,
-					"aep.wso2.com/thunder-issuer":                "an unrelated annotation",
+					"aep.wso2.com/idp-issuer":                    "an unrelated annotation",
 				},
 			},
 		})

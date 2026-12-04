@@ -25,7 +25,7 @@ package app
 // four reads this package is the only one able to make together:
 //
 //	the project's write target                             (OpenChoreo API)
-//	the Environment's aep.wso2.com/thunder-* annotations   (OpenChoreo API)
+//	the Environment's aep.wso2.com/idp-* annotations       (OpenChoreo API)
 //	the admin credential at the binding's secret path      (the secret store)
 //	a thundersvc client built from the two                 (this file)
 //
@@ -79,7 +79,7 @@ const (
 // environmentBindingReader is the OpenChoreo read this adapter needs — the
 // Environment's binding annotations, narrowed from openchoreo.EnvironmentClient.
 type environmentBindingReader interface {
-	GetThunderBinding(ctx context.Context, orgID, environment string) (openchoreo.ThunderBinding, error)
+	GetIDPBinding(ctx context.Context, orgID, environment string) (openchoreo.IDPBinding, error)
 }
 
 // bindingCredentialReader reads the admin credential the binding names.
@@ -171,14 +171,14 @@ func (r *identityTargetResolver) Resolve(ctx context.Context, scope identity.Sco
 		return hit, nil
 	}
 
-	binding, err := r.environments.GetThunderBinding(ctx, scope.OrgID, scope.Environment)
+	binding, err := r.environments.GetIDPBinding(ctx, scope.OrgID, scope.Environment)
 	if err != nil {
-		if errors.Is(err, openchoreo.ErrNoThunderBinding) {
+		if errors.Is(err, openchoreo.ErrNoIDPBinding) {
 			return identity.Target{}, fmt.Errorf(
-				"environment %q of %q has no Thunder binding (%s): %w",
+				"environment %q of %q has no IdP binding (%s): %w",
 				scope.Environment, scope.OrgID, bindingRecovery, err)
 		}
-		return identity.Target{}, fmt.Errorf("read the Thunder binding of %s: %w", scope, err)
+		return identity.Target{}, fmt.Errorf("read the IdP binding of %s: %w", scope, err)
 	}
 
 	fields, err := r.credentials.ReadBindingCredential(ctx, scope.OrgID, binding.SecretRef)
@@ -191,7 +191,7 @@ func (r *identityTargetResolver) Resolve(ctx context.Context, scope identity.Sco
 		// recovery is the same.
 		return identity.Target{}, fmt.Errorf(
 			"the admin credential of %s is missing from the secret store (%s): %w",
-			scope, bindingRecovery, openchoreo.ErrNoThunderBinding)
+			scope, bindingRecovery, openchoreo.ErrNoIDPBinding)
 	}
 
 	baseURL := r.adminBaseURL(binding)
@@ -237,7 +237,7 @@ func (r *identityTargetResolver) Resolve(ctx context.Context, scope identity.Sco
 //
 // Falling back to the issuer when the binding carries no admin URL keeps a
 // binding written before that annotation existed usable.
-func (r *identityTargetResolver) adminBaseURL(binding openchoreo.ThunderBinding) string {
+func (r *identityTargetResolver) adminBaseURL(binding openchoreo.IDPBinding) string {
 	if r.adminRoute == adminRouteBinding && binding.AdminURL != "" {
 		return binding.AdminURL
 	}
