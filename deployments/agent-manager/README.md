@@ -141,5 +141,5 @@ install` stops on it. Reinstall from scratch, or delete the object and re-run
 ## Chart versions
 
 Everything here is composed against Agent Manager 1.0.0-rc2 and OpenChoreo
-1.2.5. A chart bump invalidates these files rather than being absorbed by them:
+1.3.4. A chart bump invalidates these files rather than being absorbed by them:
 re-render, re-compose, re-check. Each file's own header says what to re-derive.
