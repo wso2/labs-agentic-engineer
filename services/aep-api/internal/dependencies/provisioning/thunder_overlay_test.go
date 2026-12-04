@@ -384,7 +384,7 @@ func TestProvision_AuthoredResourceCannotWin(t *testing.T) {
 
 // The access-token lifetime has no design surface: the CRT's default stands, so
 // the overlay must not author the parameter at all. (A short-lived fixture app
-// is made by patching its ThunderApplication CR — see 4.V.)
+// is made by patching its IDPApplication CR — see 4.V.)
 func TestProvision_ValidityPeriodIsLeftToTheResourceTypeDefault(t *testing.T) {
 	plat := &fakePlatProv{}
 	svc := thunderOverlayService(designWithIDPApp(nil), plat, &fakeSecurityJSON{raw: securityJSONV2(t)})

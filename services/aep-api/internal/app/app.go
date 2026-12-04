@@ -34,10 +34,10 @@ import (
 
 	"github.com/wso2/aep/aep-api/internal/app/crtcatalog"
 	"github.com/wso2/aep/aep-api/internal/clients/agentmanager"
+	"github.com/wso2/aep/aep-api/internal/clients/idpapp"
 	"github.com/wso2/aep/aep-api/internal/clients/observability"
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
 	"github.com/wso2/aep/aep-api/internal/clients/secretmanagersvc"
-	"github.com/wso2/aep/aep-api/internal/clients/thunderapp"
 	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/delivery"
 	"github.com/wso2/aep/aep-api/internal/delivery/agentgovernance"
@@ -1356,27 +1356,27 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// The deployment service's two config inputs, wired here because both are
 	// built after it.
 	deploymentService.SetConfigSources(configService, runtimeConfigSvc)
-	// Thunder deploy-wait: after OC Ready, a web-app with ConsumerURLEnvConfig
-	// stays pending until the ThunderApplication CR carries the SPA callback.
+	// Sign-in deploy-wait: after OC Ready, a web-app with ConsumerURLEnvConfig
+	// stays pending until the IDPApplication CR carries the SPA callback.
 	// Nil reader (no kube API base — local compose) skips the wait.
-	deploymentService.SetResourceCatalog(thunderWaitMarkerCatalog{cat: resourceTypeCatalog})
+	deploymentService.SetResourceCatalog(idpAppWaitMarkerCatalog{cat: resourceTypeCatalog})
 	deploymentService.SetResourceClient(resourceClient)
 	if cfg.KubeAPI.BaseURL != "" {
-		thunderClient, err := thunderapp.New(thunderapp.Config{
+		idpAppClient, err := idpapp.New(idpapp.Config{
 			BaseURL:     cfg.KubeAPI.BaseURL,
 			BearerToken: cfg.KubeAPI.BearerToken,
 			TokenFile:   cfg.KubeAPI.TokenFile,
 			CAFile:      cfg.KubeAPI.CAFile,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("thunderapp client: %w", err)
+			return nil, fmt.Errorf("idpapp client: %w", err)
 		}
-		deploymentService.SetThunderApplicationReader(thunderApplicationReader{
-			client: thunderClient,
+		deploymentService.SetIDPApplicationReader(idpApplicationReader{
+			client: idpAppClient,
 		})
-		slog.Info("ThunderApplication CR reader", "baseURL", cfg.KubeAPI.BaseURL)
+		slog.Info("IDPApplication CR reader", "baseURL", cfg.KubeAPI.BaseURL)
 	} else {
-		slog.Info("ThunderApplication CR reader disabled — no KUBERNETES_SERVICE_HOST/PORT or KUBE_API_BASE_URL; thunder deploy-wait skipped")
+		slog.Info("IDPApplication CR reader disabled — no KUBERNETES_SERVICE_HOST/PORT or KUBE_API_BASE_URL; sign-in deploy-wait skipped")
 	}
 
 	// An ai-agent's model access. Without this the deploy still succeeds and

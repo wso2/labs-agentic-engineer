@@ -435,7 +435,7 @@ func (s *RuntimeConfigService) layerPlatformResources(ctx context.Context, orgID
 // each one comes up, and never regresses to a placeholder.
 //
 // The deploy-verdict wait in the projects domain computes the same value from
-// the same design for the same field (projects.thunderPass). Two writers are
+// the same design for the same field (projects.idpAppPass). Two writers are
 // tolerable only because both are pure functions of the design and therefore
 // agree; collapsing them to one is the follow-up.
 func consumerCallbackSet(design *spec.DesignFile, depName, path string, originOf func(string) string, fixed ...string) []string {

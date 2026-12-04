@@ -386,7 +386,7 @@ any script in this repo anymore** — nothing here currently wires them into
 either local-dev path. They're kept anyway because parts of them are load-bearing
 elsewhere and were deliberately NOT deleted along with the Compose chain:
 
-- `single-cluster/resource-types/thunder-app/operator/` — a real Go module
+- `single-cluster/resource-types/idp-app/operator/` — a real Go module
   (`go.work` member), built and released as its own product image by
   `.github/workflows/images.yml` / `release.yml`, and deployed by the shared
   platform Helm chart (`helm-charts/platform/templates/thunder/operator-namespace.yaml`).

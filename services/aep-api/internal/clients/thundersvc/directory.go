@@ -19,7 +19,7 @@ package thundersvc
 // directory.go — the group/user half of the Thunder admin surface, used by the
 // build-time roles ensure to make a project's declared roles and test users
 // real. Everything here lands in the DEFAULT organization unit, matching where
-// the thunder-app operator registers every generated app's OAuth client: a user
+// the idp-app operator registers every generated app's OAuth client: a user
 // in a different OU is not a user of the app.
 //
 // Three Thunder facts shape this file, all established against a running

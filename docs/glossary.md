@@ -199,28 +199,34 @@ and one **environment Thunder** per `(org, environment)`. See
 `deployments/design/two-tier-thunder.md`.
 
 ### Platform IdP (T1)
-The one shared ThunderID per cluster — release and namespace `platform-idp`,
-installed by `deployments/scripts/setup-thunder.sh`, and the issuer OpenChoreo's
-control plane is configured with. It backs platform sign-in for both consoles
-and every service-to-service token. It is owned by neither product: each
-publishes its own bootstrap bundle (AEP's is
-`deployments/single-cluster/thunder-resources/`) and the installer composes the
-documents ThunderID keeps only one of. ADR-0027, ADR-0028.
+The IdP people sign in to for the platform's consoles, the issuer of the
+platform's service-to-service tokens, and the issuer OpenChoreo's control plane
+is configured with. One per install. It is either a ThunderID in the cluster on
+which `aectl` registers AE's clients (`platform.idp.clients: thunder`; on a
+local cluster, release and namespace `thunder`, installed by
+`deployments/scripts/setup-env-for-aectl.sh`), or an IdP outside the cluster
+that its admin runs, such as an Asgardeo organization (`imported` or
+`asgardeo`). A ThunderID here is owned by neither product: each publishes its
+own bootstrap bundle (AEP's is `deployments/single-cluster/thunder-resources/`)
+and the installer composes the documents ThunderID keeps only one of. The users
+of a generated app never sign in here: see **Environment Thunder (T2)** and
+**IdP application**. ADR-0027, ADR-0028, ADR-0054.
 
 ### Environment Thunder (T2)
 One ThunderID per `(org, environment)` — release and namespace
 `thunder-<org>-<env>`, issuer `http://<env>-idp.amp.localhost:8080`, installed
-by `deployments/scripts/setup-environment-thunder.sh`. It holds what belongs to
-what is *deployed* in that environment: generated apps' end-user identity, and
-the roles and test users a version declares. It trusts the platform IdP as an
-issuer but is not interchangeable with it — a platform token is refused at an
-environment's gateway. ADR-0029.
+by `aectl platform install` (`tools/aectl/internal/envidp`). It holds what
+belongs to what is *deployed* in that environment: generated apps' end-user
+identity, and the roles and test users a version declares. It trusts the
+platform IdP as an issuer only where that IdP is a ThunderID `aectl`
+administers (ADR-0054, decision 7), and it is never interchangeable with it — a
+platform token is refused at an environment's gateway. ADR-0029.
 
 ### IdP binding record
 How an environment says which IdP is its own, and how each consumer reaches it:
 ConfigMap `idp-binding-<org>-<env>` (selected by
-`aep.wso2.com/kind=thunder-binding` + `/org` + `/env`), the credential mirrored
-as a Secret into `thunder-app-operator-system` for `thunder-app` and stored
+`aep.wso2.com/kind=idp-binding` + `/org` + `/env`), the credential mirrored
+as a Secret into `idp-app-operator-system` for `idp-app-operator` and stored
 through OpenChoreo's Secret API as `idp-binding-<org>-<env>` for `aep-api`,
 and the non-secret half projected onto the OpenChoreo `Environment` as
 `aep.wso2.com/idp-*` annotations (with `aep.wso2.com/thunder-system-resource-identifier`,
@@ -236,16 +242,16 @@ The `api-configuration` trait stamps `restapi-target: api-platform-<org>-<env>`
 on every RestApi; `aep-api` derives the same host in
 `internal/projects/gateway_address.go`.
 
-### Thunder application
+### IdP application
 A `platform-resource` dependency (`resourceType: idp-app`) representing a
 per-project OAuth (PKCE) client registered on the **environment's** Thunder.
 Declared under the *same* dependency name by both the SPA performing sign-in and
 the service whose API it protects. Provisioned like any other platform resource
-— via a `ThunderApplication` CR reconciled by the in-repo `thunder-app-operator`
+— via an `IDPApplication` CR reconciled by the in-repo `idp-app-operator`
 against Thunder's admin REST API — never by an application-plane component
 calling Thunder directly. The operator resolves its target per CR from the
 binding record for the CR's `(org, environment)`; a CR with no binding registers
-nowhere and says so.
+nowhere and says so. Formerly called a *Thunder application*.
 
 ### `callerIdentity` — retired
 The implicit per-component field this dependency replaces. Design agents no

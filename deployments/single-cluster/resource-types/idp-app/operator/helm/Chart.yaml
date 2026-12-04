@@ -1,0 +1,11 @@
+apiVersion: v2
+name: idp-app-operator
+description: >
+  Kubernetes operator that reconciles aep.wso2.com/v1alpha1 IDPApplication
+  custom resources into OAuth2 clients on the Thunder that serves each CR's
+  (organization, environment), publishing the assigned client_id and that
+  instance's issuer back into the cluster as a ConfigMap. Single-replica,
+  leader election off.
+type: application
+version: 0.0.0-dev
+appVersion: 0.0.0-dev

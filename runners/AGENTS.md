@@ -625,7 +625,7 @@ build context), which is what the playground mirrors from.
   freeing down to 80%), so an idle runner tag goes early and its size means one
   eviction covers much of the target. That leaves the next dispatch in
   `ImagePullBackOff` with nothing to recover from. The same helper
-  covers the other local-only imports (`thunder-app-operator:local`, the patched
+  covers the other local-only imports (`idp-app-operator:local`, the patched
   RCA image). It doubles as import verification: an image in no node's containerd
   means the import silently did not land. Verify a pin from the host with
   `docker exec k3d-openchoreo-server-0 crictl inspecti aep-runner:dev` →

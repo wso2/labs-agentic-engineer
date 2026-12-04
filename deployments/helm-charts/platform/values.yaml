@@ -16,7 +16,7 @@ aepApi:
       memory: "512Mi"
   serviceAuth:
     clientId: "aep-api-client"
-  # Kubernetes API used to LIST ThunderApplication CRs after OpenChoreo Ready.
+  # Kubernetes API used to LIST IDPApplication CRs after OpenChoreo Ready.
   # Empty baseURL uses the in-cluster apiserver (single-cluster). On a split
   # control-plane / data-plane install the CRD lives on the dataplane; set
   # baseURL to that apiserver and tokenSecret to a Secret in this namespace

@@ -113,10 +113,10 @@ type Config struct {
 	// Anything but `binding` reads as `issuer`.
 	ThunderEnvAdminRoute string
 
-	// KubeAPI is the Kubernetes API the Thunder Application CR LIST uses.
+	// KubeAPI is the Kubernetes API the IDPApplication CR LIST uses.
 	// Set KUBE_API_BASE_URL to the dataplane apiserver on a split-plane
 	// install; otherwise the in-cluster host is used. BaseURL empty ⇒
-	// thunder wait stays unwired (local compose has no kube API).
+	// sign-in wait stays unwired (local compose has no kube API).
 	KubeAPI KubeAPIConfig
 
 	// APIGatewayHost is an OVERRIDE for host:port of the API Platform gateway
@@ -279,7 +279,7 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// KubeAPIConfig is the Kubernetes API endpoint used to LIST ThunderApplication
+// KubeAPIConfig is the Kubernetes API endpoint used to LIST IDPApplication
 // CRs (plain net/http — not controller-runtime). Resolved at Load:
 //
 //	BaseURL — KUBE_API_BASE_URL when set (dataplane apiserver on a split

@@ -16,7 +16,7 @@
 
 // Package thunder provides a minimal Thunder admin API client for use by
 // aectl platform install. It registers OAuth applications directly via HTTP
-// rather than through the thunder-app-operator CRD.
+// rather than through the idp-app-operator CRD.
 //
 // Wire format: camelCase JSON keys throughout, matching ThunderID 1.0.0's
 // admin REST API (oci://ghcr.io/thunder-id/helm-charts/thunderid). Notable

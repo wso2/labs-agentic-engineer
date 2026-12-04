@@ -805,12 +805,12 @@ func runAddonInstall(ctx context.Context, platformVersion string, deps addonDeps
 				preSp.Success(fmt.Sprintf("%s prerequisites applied", op.DisplayName))
 			}
 
-			// thunder-app-operator's precondition Secret is named from the
+			// idp-app-operator's precondition Secret is named from the
 			// org/env pair (see addons.Available's comment on this addon),
 			// which addons.go cannot know statically — fill in the real name
 			// here rather than duplicating envidp's naming format.
 			waitForSecrets := op.WaitForSecrets
-			if op.ReleaseName == "thunder-app-operator" {
+			if op.ReleaseName == addons.IDPAppOperatorRelease {
 				waitForSecrets = []string{envidp.BindingName(ocOrgNamespace(), ocPipelineSourceEnvironment())}
 			}
 

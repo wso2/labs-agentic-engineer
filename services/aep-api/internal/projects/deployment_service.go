@@ -95,7 +95,7 @@ type DeploymentService struct {
 	// OC-only DeploymentState tests stay green without new wiring.
 	catalog        resourceMarkerCatalog
 	resourceClient bindingEnvironmentPatcher
-	thunder        ThunderApplicationReader
+	idpApps        IDPApplicationReader
 	// endpoint gates a Ready binding on its public URL actually answering. Nil
 	// skips the gate, and the SAME gate is held by the status reader so the two
 	// cannot answer differently — see endpoint_wait.go.
@@ -623,8 +623,8 @@ func (s *DeploymentService) envVarsWithModelAccess(ctx context.Context, orgID, p
 // to be able to sit in.
 //
 // After folding OpenChoreo Ready, a web-application whose platform-resource
-// CRT carries ConsumerURLEnvConfig is not Ready until the ThunderApplication
-// CR has the SPA callback (see applyThunderWait). Registering those callbacks
+// CRT carries ConsumerURLEnvConfig is not Ready until the IDPApplication
+// CR has the SPA callback (see applyIDPAppWait). Registering those callbacks
 // is a PROJECT-wide write that happens once per read, ahead of the loop, because
 // web apps sharing one dependency share one callback field. Nil wait ports keep
 // today's OC-only verdict.
@@ -661,8 +661,8 @@ func (s *DeploymentService) DeploymentState(ctx context.Context, orgID, projectI
 	// The consumer-URL wiring is resolved and written ONCE for the project,
 	// before any component's verdict is folded. A dependency several web apps
 	// share holds one callback field, so a per-component write would have each
-	// component replace the last (see thunderPass).
-	pass, err := s.newThunderPass(ctx, orgID, projectID, env, withdrawing)
+	// component replace the last (see idpAppPass).
+	pass, err := s.newIDPAppPass(ctx, orgID, projectID, env, withdrawing)
 	if err != nil {
 		return nil, err
 	}
@@ -673,7 +673,7 @@ func (s *DeploymentService) DeploymentState(ctx context.Context, orgID, projectI
 	out := make([]delivery.ComponentDeploy, 0, len(components))
 	for i, name := range components {
 		st := componentDeployFrom(name, env, summaries[i])
-		if err := s.applyThunderWait(ctx, orgID, projectID, name, pass, summaries[i], &st); err != nil {
+		if err := s.applyIDPAppWait(ctx, orgID, projectID, name, pass, summaries[i], &st); err != nil {
 			return nil, err
 		}
 		s.applyEndpointWait(ctx, orgID, projectID, name, summaries[i], &st)

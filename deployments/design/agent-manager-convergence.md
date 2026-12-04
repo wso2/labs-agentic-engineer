@@ -261,13 +261,13 @@ enumerated set of namespaces AEP owns outright, and the per-environment tiers
 are appended to it at run time: both are platform infrastructure now, so the
 namespaces holding them are DISCOVERED — one
 `<org>-<env>` for every OpenChoreo `Environment` (its gateway), plus every
-namespace holding a `thunder-binding` ConfigMap (an environment Thunder AEP has
+namespace holding an `idp-binding` ConfigMap (an environment Thunder AEP has
 bound to). What is left over is an environment Agent Manager created for
 itself, which has no meaning without it.
 
 The environment Thunders have the same problem from the other direction. Their
 releases are `thunder-<org>-<env>` — a prefix the platform IdP and AEP's
-`thunder-app` operator also start with, and deleting either would be worse than
+`idp-app` operator also start with, and deleting either would be worse than
 deleting a gateway. So the prefix alone does not select: the release must also
 be a `thunderid-*` chart, which is the thing that actually distinguishes the
 tier. The legacy `amp-thunder-<org>-<env>` prefix is still matched, so a cluster

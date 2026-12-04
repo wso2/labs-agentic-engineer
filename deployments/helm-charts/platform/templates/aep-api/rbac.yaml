@@ -28,7 +28,7 @@ rules:
     resources: [jobs]
     verbs: [get, create, delete]
   - apiGroups: ["aep.wso2.com"]
-    resources: ["thunderapplications"]
+    resources: ["idpapplications"]
     verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

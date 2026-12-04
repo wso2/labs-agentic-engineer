@@ -96,9 +96,9 @@ jobs:
           - name: tryit
             dockerfile: apps/tryit/Dockerfile
             context: .
-          - name: thunder-app-operator
-            dockerfile: deployments/single-cluster/resource-types/thunder-app/operator/Dockerfile
-            context: deployments/single-cluster/resource-types/thunder-app/operator
+          - name: idp-app-operator
+            dockerfile: deployments/single-cluster/resource-types/idp-app/operator/Dockerfile
+            context: deployments/single-cluster/resource-types/idp-app/operator
 
     steps:
       - uses: actions/checkout@v4
@@ -218,20 +218,20 @@ jobs:
 
           helm package /tmp/platform --destination /tmp/charts
 
-      - name: Package thunder-app-operator chart
+      - name: Package idp-app-operator chart
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          cp -r deployments/single-cluster/resource-types/thunder-app/operator/helm /tmp/thunder-app-operator
-          yq -i '.version = strenv(VERSION)' /tmp/thunder-app-operator/Chart.yaml
-          yq -i '.appVersion = strenv(VERSION)' /tmp/thunder-app-operator/Chart.yaml
-          yq -i '.image.tag = strenv(VERSION)' /tmp/thunder-app-operator/values.yaml
-          helm package /tmp/thunder-app-operator --destination /tmp/charts
+          cp -r deployments/single-cluster/resource-types/idp-app/operator/helm /tmp/idp-app-operator
+          yq -i '.version = strenv(VERSION)' /tmp/idp-app-operator/Chart.yaml
+          yq -i '.appVersion = strenv(VERSION)' /tmp/idp-app-operator/Chart.yaml
+          yq -i '.image.tag = strenv(VERSION)' /tmp/idp-app-operator/values.yaml
+          helm package /tmp/idp-app-operator --destination /tmp/charts
 
       - name: Push charts to GHCR
         run: |
           helm push /tmp/charts/aep-platform-*.tgz oci://${{ env.REGISTRY }}/wso2/aep/charts
-          helm push /tmp/charts/thunder-app-operator-*.tgz oci://${{ env.REGISTRY }}/wso2
+          helm push /tmp/charts/idp-app-operator-*.tgz oci://${{ env.REGISTRY }}/wso2
 
       - name: Create release
         env:
@@ -258,7 +258,7 @@ jobs:
           - \`ghcr.io/wso2/aep/remote-worker-opencode:${{ inputs.version }}\`
           - \`ghcr.io/wso2/aep/console:${{ inputs.version }}\`
           - \`ghcr.io/wso2/aep/tryit:${{ inputs.version }}\`
-          - \`ghcr.io/wso2/aep/thunder-app-operator:${{ inputs.version }}\`"
+          - \`ghcr.io/wso2/aep/idp-app-operator:${{ inputs.version }}\`"
 
   # ─── CTL: build every binary, then cut the release ──────────────────────────
   # ONE job for all five targets. aectl is pure Go with CGO_ENABLED=0, so every

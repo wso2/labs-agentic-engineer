@@ -197,7 +197,7 @@ plausible enough that they get written:
 **not** the dependency's `name`; the platform delivers it in
 `window._env_.<DEP>_CLIENT_ID`. Same for the client secret and the registered
 redirect URIs. Never add Thunder client-provisioning code anywhere — the
-platform's Thunder Application operator does it when the dependency provisions —
+platform's sign-in operator does it when the dependency provisions —
 and never write a `/login` form that POSTs credentials to your own API.
 
 **Compute the redirect URI; there is no key for it.** The platform registers the

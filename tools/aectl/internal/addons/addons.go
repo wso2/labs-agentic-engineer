@@ -24,7 +24,7 @@ package addons
 // the addon's manifests can be applied. A zero-value OperatorSpec (ReleaseName == "")
 // means the addon has no operator dependency and the pre-install phase is skipped.
 type OperatorSpec struct {
-	// ReleaseName is the Helm release name (e.g. "cnpg", "thunder-app-operator").
+	// ReleaseName is the Helm release name (e.g. "cnpg", "idp-app-operator").
 	ReleaseName string
 	// Chart is the OCI or local chart reference.
 	Chart string
@@ -77,15 +77,20 @@ type VerifySpec struct {
 
 // Available is the ordered list of optional addons shown to the operator after
 // platform install. Add new entries here to surface them in the interactive
+// IDPAppOperatorRelease is the Helm release of the sign-in operator. The
+// install matches it to name that operator's precondition Secret, which is
+// known only at install time (see runAddonInstall).
+const IDPAppOperatorRelease = "idp-app-operator"
+
 // selector.
 var Available = []Addon{
 	{
 		ID:          "idp-app",
 		Label:       "idp-app",
-		Description: "ThunderApplication ClusterResourceType + RBAC",
+		Description: "IDPApplication ClusterResourceType + RBAC",
 		Operator: OperatorSpec{
-			ReleaseName: "thunder-app-operator",
-			Chart:       "oci://ghcr.io/wso2/thunder-app-operator",
+			ReleaseName: IDPAppOperatorRelease,
+			Chart:       "oci://ghcr.io/wso2/idp-app-operator",
 			// Set for two reasons, either of which alone breaks the install.
 			//
 			// The chart publishes only prereleases (0.6.0-rc.N; no stable tag
@@ -104,8 +109,8 @@ var Available = []Addon{
 			// ("FetchReference ... not found"). This operator is on its own
 			// release line, so it opts out of that inheritance deliberately.
 			Version:     ">0.0.0-0",
-			Namespace:   "thunder-app-operator-system",
-			DisplayName: "thunder-app-operator",
+			Namespace:   "idp-app-operator-system",
+			DisplayName: "idp-app-operator",
 			// The operator carries no fixed credentials of its own (the
 			// two-tier Thunder change removed the old
 			// thunder-app-operator-credentials Secret this used to name —
@@ -151,7 +156,7 @@ var Available = []Addon{
 
 // idpAppResourceType is the ClusterResourceType that makes the idp-app
 // OAuth provisioning available as a platform-resource dependency type in AEP.
-// Source: deployments/single-cluster/resource-types/thunder-app/resourcetype.yaml
+// Source: deployments/single-cluster/resource-types/idp-app/resourcetype.yaml
 // — a mirror, not a verbatim copy: aectl's own module can't reach across the
 // repo with go:embed, so this string literal has to be kept manually in sync.
 //
@@ -159,7 +164,7 @@ var Available = []Addon{
 // are stripped (they are for whoever edits the type; this literal is shipped
 // to a cluster). `issuer`/`jwks_url` must otherwise match exactly:
 // `${applied.app.status.issuer}`/`${applied.app.status.jwksUrl}`, read from
-// the rendered ThunderApplication's live status, not a literal Thunder URL. A
+// the rendered IDPApplication's live status, not a literal Thunder URL. A
 // literal here once pointed at the single, pre-two-tier-Thunder platform
 // instance; with a per-environment Thunder (internal/envidp), a project's
 // idp-app dependency registers on THAT environment's Thunder, so a
@@ -168,7 +173,7 @@ var Available = []Addon{
 // there with a generic "invalid request".
 //
 // Everything else — parameters (names, types, defaults), the rendered
-// ThunderApplication template, and the remaining outputs — must also stay in
+// IDPApplication template, and the remaining outputs — must also stay in
 // step with the source. addons_test.go compares the two field by field, so
 // adding a parameter or an output on one side and not the other fails the
 // build.
@@ -217,7 +222,7 @@ spec:
       readyWhen: '${true}'
       template:
         apiVersion: aep.wso2.com/v1alpha1
-        kind: ThunderApplication
+        kind: IDPApplication
         metadata:
           name: ${metadata.name}
           namespace: ${metadata.namespace}
@@ -241,8 +246,8 @@ spec:
 `
 
 // idpAppRBAC grants the OpenChoreo data-plane agent permission to manage
-// ThunderApplication objects in project namespaces.
-// Source: deployments/single-cluster/resource-types/thunder-app/rbac.yaml
+// IDPApplication objects in project namespaces.
+// Source: deployments/single-cluster/resource-types/idp-app/rbac.yaml
 const idpAppRBAC = `
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -252,7 +257,7 @@ metadata:
     app.kubernetes.io/part-of: wso2-agentic-engineer
 rules:
   - apiGroups: ["aep.wso2.com"]
-    resources: ["thunderapplications"]
+    resources: ["idpapplications"]
     verbs: ["create", "get", "list", "watch", "update", "patch", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

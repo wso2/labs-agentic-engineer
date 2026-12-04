@@ -31,7 +31,7 @@ func TestBindingName(t *testing.T) {
 func TestBindingLabels(t *testing.T) {
 	labels := bindingLabels("acme", "prod")
 	want := map[string]string{
-		"aep.wso2.com/kind": "thunder-binding",
+		"aep.wso2.com/kind": "idp-binding",
 		"aep.wso2.com/org":  "acme",
 		"aep.wso2.com/env":  "prod",
 	}
