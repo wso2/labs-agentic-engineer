@@ -38,10 +38,40 @@ func Install(ctx context.Context, k8sClient kubernetes.Interface, cfg Config) er
 	if cfg.Org == "" || cfg.Env == "" {
 		return fmt.Errorf("envidp: Org and Env must both be set")
 	}
+	c := clients{k8s: k8sClient, kubeconfig: cfg.Kubeconfig}
+	switch cfg.objects() {
+	case ObjectsThunder:
+		return installWithThunder(ctx, c, cfg)
+	case ObjectsImported:
+		return installWithImportedIDP(ctx, c, cfg)
+	default:
+		return fmt.Errorf("envidp: Objects must be %q or %q, got %q", ObjectsThunder, ObjectsImported, cfg.Objects)
+	}
+}
+
+// installWithImportedIDP installs the environment for an IdP its admin runs:
+// no ThunderID (there is nothing for AE to administer), a binding record that
+// says where the IdP is, and the gateway trusting it. The IdP's endpoints come
+// from its discovery document, which the caller read before anything changed.
+func installWithImportedIDP(ctx context.Context, c clients, cfg Config) error {
+	if !cfg.ImportedIDP.Configured() {
+		return fmt.Errorf("envidp: the imported IdP's endpoints are not known: read its discovery document first")
+	}
+	if err := writeImportedBindingRecord(ctx, c, cfg); err != nil {
+		return fmt.Errorf("write IdP binding record: %w", err)
+	}
+	if err := installGateway(ctx, c, cfg, importedKeyManager(cfg.ImportedIDP)); err != nil {
+		return fmt.Errorf("install environment gateway: %w", err)
+	}
+	return nil
+}
+
+// installWithThunder installs a ThunderID for the environment, then its
+// binding record, then the gateway trusting it.
+func installWithThunder(ctx context.Context, c clients, cfg Config) error {
 	if err := validReleaseName(releaseName(cfg.Org, cfg.Env)); err != nil {
 		return fmt.Errorf("envidp: %w", err)
 	}
-	c := clients{k8s: k8sClient, kubeconfig: cfg.Kubeconfig}
 
 	inst, err := installThunder(ctx, c, cfg)
 	if err != nil {
@@ -52,7 +82,7 @@ func Install(ctx context.Context, k8sClient kubernetes.Interface, cfg Config) er
 		return fmt.Errorf("write IdP binding record: %w", err)
 	}
 
-	if err := installGateway(ctx, c, cfg, inst); err != nil {
+	if err := installGateway(ctx, c, cfg, thunderKeyManager(cfg, inst)); err != nil {
 		return fmt.Errorf("install environment gateway: %w", err)
 	}
 
