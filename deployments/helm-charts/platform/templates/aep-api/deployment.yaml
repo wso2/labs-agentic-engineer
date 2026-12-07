@@ -198,9 +198,13 @@ spec:
                   name: aep-org-client-secrets
                   key: PLATFORM_IDP_ORG_STUDIO_SECRET
                   optional: true
-            # The IdP of generated apps: what it puts in a signed-in user's
-            # `aud`, which decides the audience aep-api pins on an API behind
-            # sign-in (values.yaml environmentIdp.audienceRule).
+            # The IdP of generated apps: who creates its objects
+            # (values.yaml environmentIdp.objects).
+            - name: ENVIRONMENT_IDP_OBJECTS
+              value: {{ .Values.environmentIdp.objects | quote }}
+            # What it puts in a signed-in user's `aud`, which decides the
+            # audience aep-api pins on an API behind sign-in
+            # (values.yaml environmentIdp.audienceRule).
             - name: ENVIRONMENT_IDP_AUDIENCE_RULE
               value: {{ .Values.environmentIdp.audienceRule | quote }}
             # What that IdP has before each permission scope of a project

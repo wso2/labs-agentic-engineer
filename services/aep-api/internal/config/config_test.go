@@ -34,7 +34,7 @@ func validConfig() Config {
 	return Config{
 		CredentialEncryptionKey: validKey,
 		JWKSURL:                 "https://thunder.example/oauth2/jwks",
-		EnvironmentIDP:          EnvironmentIDPConfig{AudienceRule: AudienceRuleResource},
+		EnvironmentIDP:          EnvironmentIDPConfig{Objects: EnvironmentObjectsThunder, AudienceRule: AudienceRuleResource},
 		PlatformIDP: PlatformIDPDefaults{
 			Claims:             dialect.AsgardeoClaimsForTest(),
 			OrgHandle:          "acmecorp",
@@ -412,6 +412,8 @@ func TestLoad_EnvironmentIDPAudienceRule(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			setMinimalEnv(t)
+			// imported: the client-id rule is refused on a ThunderID.
+			t.Setenv("ENVIRONMENT_IDP_OBJECTS", "imported")
 			t.Setenv("ENVIRONMENT_IDP_AUDIENCE_RULE", tc.env)
 			cfg, err := Load()
 			if err != nil {
@@ -441,6 +443,64 @@ func TestLoad_EnvironmentIDPAudienceRule(t *testing.T) {
 	})
 }
 
+// Who creates the objects on the IdP of generated apps. A ThunderID that AE
+// administers is the default, so an install that sets nothing keeps what it
+// had; a value this build does not know stops the boot and names the
+// variable, because AE would otherwise guess whether it may write to the IdP.
+func TestLoad_EnvironmentIDPObjects(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env  string
+		want EnvironmentObjects
+	}{
+		"unset is thunder":  {"", EnvironmentObjectsThunder},
+		"blank is thunder":  {"   ", EnvironmentObjectsThunder},
+		"thunder":           {"thunder", EnvironmentObjectsThunder},
+		"imported":          {"imported", EnvironmentObjectsImported},
+		"imported, trimmed": {" imported ", EnvironmentObjectsImported},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setMinimalEnv(t)
+			t.Setenv("ENVIRONMENT_IDP_OBJECTS", tc.env)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.EnvironmentIDP.Objects != tc.want {
+				t.Fatalf("Objects = %q, want %q", cfg.EnvironmentIDP.Objects, tc.want)
+			}
+		})
+	}
+	t.Run("an unknown value is refused by name", func(t *testing.T) {
+		setMinimalEnv(t)
+		t.Setenv("ENVIRONMENT_IDP_OBJECTS", "asgardeo")
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_OBJECTS") {
+			t.Fatalf("Load error = %v, want one naming ENVIRONMENT_IDP_OBJECTS", err)
+		}
+	})
+	// A ThunderID cannot put the client id in `aud` or issue a prefixed scope,
+	// so either setting beside thunder is refused by name.
+	t.Run("thunder refuses the client-id rule and a scope prefix", func(t *testing.T) {
+		for name, set := range map[string]func(*Config){
+			"client-id rule": func(c *Config) { c.EnvironmentIDP.AudienceRule = AudienceRuleClientID },
+			"scope prefix":   func(c *Config) { c.EnvironmentIDP.ScopePrefix = "{project}:" },
+		} {
+			c := validConfig()
+			set(&c)
+			if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_OBJECTS is thunder") {
+				t.Errorf("%s: Validate() = %v, want an error naming ENVIRONMENT_IDP_OBJECTS", name, err)
+			}
+		}
+	})
+	t.Run("a config with no value is refused", func(t *testing.T) {
+		c := validConfig()
+		c.EnvironmentIDP.Objects = ""
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_OBJECTS") {
+			t.Fatalf("Validate() = %v, want an error naming ENVIRONMENT_IDP_OBJECTS", err)
+		}
+	})
+}
+
 // The scope prefix is what an IdP that needs unique scope names has before
 // each permission scope. An install that sets nothing has none, which is a
 // ThunderID's case. A set value names the project, because a prefix two
@@ -463,6 +523,8 @@ func TestLoad_EnvironmentIDPScopePrefix(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			setMinimalEnv(t)
+			// imported: a prefix is refused on a ThunderID.
+			t.Setenv("ENVIRONMENT_IDP_OBJECTS", "imported")
 			t.Setenv("ENVIRONMENT_IDP_SCOPE_PREFIX", tc.env)
 			cfg, err := Load()
 			if err != nil {
@@ -494,6 +556,9 @@ func TestLoad_EnvironmentIDPScopePrefix(t *testing.T) {
 	} {
 		t.Run(name+" is refused by name", func(t *testing.T) {
 			setMinimalEnv(t)
+			// imported, so the refusal is the prefix's own rule, not the
+			// ThunderID one that refuses every prefix.
+			t.Setenv("ENVIRONMENT_IDP_OBJECTS", "imported")
 			t.Setenv("ENVIRONMENT_IDP_SCOPE_PREFIX", env)
 			_, err := Load()
 			if err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_SCOPE_PREFIX") {

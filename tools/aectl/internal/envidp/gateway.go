@@ -128,7 +128,7 @@ type assertion struct {
 // Agent Manager (no amp-api call). A gateway installed that way serves
 // correctly, since Agent Manager registration is an addition to the release,
 // not a precondition of it.
-func installGateway(ctx context.Context, c clients, cfg Config, inst *ThunderInstance) error {
+func installGateway(ctx context.Context, c clients, cfg Config, keyManager keyManagerSource) error {
 	namespace := gatewayNamespace(cfg.Org, cfg.Env)
 	release := gatewayRelease(cfg.Org, cfg.Env)
 
@@ -155,11 +155,11 @@ func installGateway(ctx context.Context, c clients, cfg Config, inst *ThunderIns
 	}
 
 	if !deployed {
-		idp, err := discoverIDPEndpoints(ctx, cfg, inst)
+		km, err := keyManager(ctx)
 		if err != nil {
 			return fmt.Errorf("read the environment IdP's discovery document: %w", err)
 		}
-		values, err := renderGatewayValues(cfg, namespace, inst, idp, assert, signingKeyPEM)
+		values, err := renderGatewayValues(cfg, namespace, km, assert, signingKeyPEM)
 		if err != nil {
 			return fmt.Errorf("render gateway values: %w", err)
 		}
@@ -197,6 +197,50 @@ func gatewayAnnotations(cfg Config, assert assertion) []string {
 		"aep.wso2.com/gateway-assertion-header=" + assert.header,
 		"aep.wso2.com/gateway-assertion-certificate=" + assert.certificate,
 		"aep.wso2.com/otel-endpoint=" + gatewayOTelEndpoint(cfg.Org, cfg.Env),
+	}
+}
+
+// gatewayKeyManager is what the gateway's key manager for the environment's
+// IdP is told: whose tokens it accepts, where it fetches the signing keys,
+// and whether it checks the certificate of that address.
+type gatewayKeyManager struct {
+	Issuer  string
+	JWKSURL string
+	// SkipTLSVerify is true only for a ThunderID AE installs, reached at its
+	// in-cluster address. An IdP outside the cluster is checked.
+	SkipTLSVerify bool
+}
+
+// keyManagerSource gives the key manager when the gateway is first rendered,
+// so a gateway that is already deployed reads no discovery document.
+type keyManagerSource func(ctx context.Context) (gatewayKeyManager, error)
+
+// thunderKeyManager is the key manager for a ThunderID AE installed: its
+// discovery document read through a port-forward, and the JWKS address put on
+// the instance's in-cluster address, where the gateway's pods reach it.
+func thunderKeyManager(cfg Config, inst *ThunderInstance) keyManagerSource {
+	return func(ctx context.Context) (gatewayKeyManager, error) {
+		idp, err := discoverIDPEndpoints(ctx, cfg, inst)
+		if err != nil {
+			return gatewayKeyManager{}, err
+		}
+		return thunderGatewayKeyManager(inst, idp), nil
+	}
+}
+
+// thunderGatewayKeyManager maps a ThunderID's discovery document onto its key
+// manager: the document's issuer, and its JWKS path on the instance's
+// in-cluster address. The certificate of that plain in-cluster address is not
+// checked.
+func thunderGatewayKeyManager(inst *ThunderInstance, idp oidc.Endpoints) gatewayKeyManager {
+	return gatewayKeyManager{Issuer: idp.Issuer, JWKSURL: idp.OnBase(inst.AdminURL).JWKSURL, SkipTLSVerify: true}
+}
+
+// importedKeyManager is the key manager for an IdP its admin runs: the issuer
+// and JWKS address its discovery document names, with the certificate checked.
+func importedKeyManager(idp oidc.Endpoints) keyManagerSource {
+	return func(context.Context) (gatewayKeyManager, error) {
+		return gatewayKeyManager{Issuer: idp.Issuer, JWKSURL: idp.JWKSURL}, nil
 	}
 }
 
@@ -372,7 +416,7 @@ apiGateway:
             jwks:
               remote:
                 uri: {{ .IDPJWKSURL }}
-                skipTlsVerify: true
+                skipTlsVerify: {{ .IDPSkipTLSVerify }}
       backendjwt_v1:
         algorithm: SHA256withRSA
         issuer: {{ .AssertionIssuer }}
@@ -389,6 +433,7 @@ type gatewayValuesData struct {
 	Org, Env, Namespace                  string
 	Vhost, RouteHostname                 string
 	IDPKeyManager, IDPIssuer, IDPJWKSURL string
+	IDPSkipTLSVerify                     bool
 	AssertionIssuer                      string
 	SigningKeyIndented                   string
 }
@@ -397,13 +442,18 @@ type gatewayValuesData struct {
 // no-Agent-Manager shape (bootstrap.enabled: false, no identityProviders
 // block).
 //
-// idp is the environment IdP's discovery document. The key manager's issuer
-// is the document's, and its JWKS address is the document's path on the
-// IdP's in-cluster address, which is where the gateway's pods reach it. No
-// path of an IdP is written here.
-func renderGatewayValues(cfg Config, namespace string, inst *ThunderInstance, idp oidc.Endpoints, assert assertion, signingKeyPEM string) (string, error) {
-	if !idp.Configured() {
+// km is the key manager for the environment's IdP, from its discovery
+// document (see thunderKeyManager, importedKeyManager). No path of an IdP is
+// written here. A key manager that checks certificates must fetch its keys
+// over https: a plain-http JWKS address would let anyone on the path hand the
+// gateway signing keys of their own.
+func renderGatewayValues(cfg Config, namespace string, km gatewayKeyManager, assert assertion, signingKeyPEM string) (string, error) {
+	if km.Issuer == "" || km.JWKSURL == "" {
 		return "", fmt.Errorf("the IdP's endpoints are not known: the gateway's key manager needs its issuer and its JWKS address")
+	}
+	if !km.SkipTLSVerify && !strings.HasPrefix(km.JWKSURL, "https://") {
+		return "", fmt.Errorf("the IdP's JWKS address must be https, and the discovery document of "+
+			"environment.idp.issuer names %q", km.JWKSURL)
 	}
 	tmpl, err := template.New("gateway-values").Parse(gatewayValuesTemplate)
 	if err != nil {
@@ -418,8 +468,9 @@ func renderGatewayValues(cfg Config, namespace string, inst *ThunderInstance, id
 		Vhost:              gatewayVhost(cfg.Org, cfg.Env, cfg.gatewayBaseDomain(), cfg.scheme(), cfg.gatewayPort()),
 		RouteHostname:      gatewayHostname(cfg.Org, cfg.Env, cfg.gatewayBaseDomain()),
 		IDPKeyManager:      idpKeyManagerName,
-		IDPIssuer:          idp.Issuer,
-		IDPJWKSURL:         idp.OnBase(inst.AdminURL).JWKSURL,
+		IDPIssuer:          km.Issuer,
+		IDPJWKSURL:         km.JWKSURL,
+		IDPSkipTLSVerify:   km.SkipTLSVerify,
 		AssertionIssuer:    assert.issuer,
 		SigningKeyIndented: indented,
 	}); err != nil {

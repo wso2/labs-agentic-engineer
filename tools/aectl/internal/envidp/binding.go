@@ -23,6 +23,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+
+	"github.com/wso2/aep/aectl/internal/oidc"
 )
 
 // Binding-record label/key names. These MUST match
@@ -48,6 +51,12 @@ const (
 	keySystemResource  = "systemResourceIdentifier"
 	keySecretName      = "secretName"
 	keySecretNamespace = "secretNamespace"
+	// keyJWKSURL is the IdP's JWKS address, written for an imported IdP, where
+	// the operator has no ThunderID path to derive it from.
+	keyJWKSURL = "jwksURL"
+	// keyObjects is who creates the IdP's objects (Config.Objects). The
+	// operator refuses a record written for another value than its own.
+	keyObjects = "objects"
 
 	keyClientID     = "client-id"
 	keyClientSecret = "client-secret"
@@ -77,6 +86,7 @@ func bindingLabels(org, env string) map[string]string {
 // so its exact field set is unit-testable without executing any apply call.
 func bindingConfigMapData(name string, inst *ThunderInstance) map[string]string {
 	return map[string]string{
+		keyObjects:         ObjectsThunder,
 		keyIssuer:          inst.PublicURL,
 		keyAdminURL:        inst.AdminURL,
 		keySystemResource:  inst.SystemResourceIdentifier,
@@ -105,6 +115,10 @@ func bindingSecretData(inst *ThunderInstance) map[string][]byte {
 func writeBindingRecord(ctx context.Context, c clients, cfg Config, inst *ThunderInstance) error {
 	name := BindingName(cfg.Org, cfg.Env)
 	labels := bindingLabels(cfg.Org, cfg.Env)
+
+	if err := removeOtherBindingConfigMaps(ctx, c, cfg, inst.Namespace); err != nil {
+		return err
+	}
 
 	if _, err := c.k8s.CoreV1().ConfigMaps(inst.Namespace).Apply(ctx,
 		applyConfigMap(inst.Namespace, name, bindingConfigMapData(name, inst), labels), metav1.ApplyOptions{FieldManager: "aectl", Force: true},
@@ -139,6 +153,88 @@ func writeBindingRecord(ctx context.Context, c clients, cfg Config, inst *Thunde
 	args := append([]string{"annotate", "environment", cfg.Env, "-n", cfg.Org, "--overwrite"}, bindingAnnotations(cfg, inst)...)
 	if _, err := c.applyKubectl(ctx, args...); err != nil {
 		return fmt.Errorf("annotate Environment %s/%s: %w", cfg.Org, cfg.Env, err)
+	}
+	return nil
+}
+
+// importedBindingConfigMapData is the binding record of an IdP its admin
+// runs: where it is, and nothing to administer it with.
+func importedBindingConfigMapData(idp oidc.Endpoints) map[string]string {
+	return map[string]string{
+		keyObjects: ObjectsImported,
+		keyIssuer:  idp.Issuer,
+		keyJWKSURL: idp.JWKSURL,
+	}
+}
+
+// importedBindingAnnotations is what aep-api reads of an imported IdP's
+// binding: its name and the issuer. There is no admin address and no
+// credential reference.
+func importedBindingAnnotations(cfg Config, idp oidc.Endpoints) []string {
+	return []string{
+		"aep.wso2.com/idp-binding=" + BindingName(cfg.Org, cfg.Env),
+		"aep.wso2.com/idp-issuer=" + idp.Issuer,
+	}
+}
+
+// writeImportedBindingRecord writes the binding record of an IdP its admin
+// runs: a ConfigMap and the Environment's annotations. There is no Secret and
+// no OpenChoreo secret, because AE holds no credential for the IdP. The
+// ConfigMap goes to the operator's namespace: there is no ThunderID namespace
+// for it to live and go with, and the operator reads binding ConfigMaps in
+// every namespace.
+//
+// The admin-address and credential annotations a ThunderID record wrote are
+// left as they are on a changed install: aep-api reads none of them when its
+// objects setting is imported.
+func writeImportedBindingRecord(ctx context.Context, c clients, cfg Config) error {
+	name := BindingName(cfg.Org, cfg.Env)
+	if err := removeOtherBindingConfigMaps(ctx, c, cfg, operatorNamespace); err != nil {
+		return err
+	}
+	if _, err := c.k8s.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{Name: operatorNamespace},
+	}, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("create namespace %s: %w", operatorNamespace, err)
+	}
+	if _, err := c.k8s.CoreV1().ConfigMaps(operatorNamespace).Apply(ctx,
+		applyConfigMap(operatorNamespace, name, importedBindingConfigMapData(cfg.ImportedIDP), bindingLabels(cfg.Org, cfg.Env)),
+		metav1.ApplyOptions{FieldManager: "aectl", Force: true},
+	); err != nil {
+		return fmt.Errorf("apply binding ConfigMap %s/%s: %w", operatorNamespace, name, err)
+	}
+	args := append([]string{"annotate", "environment", cfg.Env, "-n", cfg.Org, "--overwrite"},
+		importedBindingAnnotations(cfg, cfg.ImportedIDP)...)
+	if _, err := c.applyKubectl(ctx, args...); err != nil {
+		return fmt.Errorf("annotate Environment %s/%s: %w", cfg.Org, cfg.Env, err)
+	}
+	return nil
+}
+
+// removeOtherBindingConfigMaps deletes every binding ConfigMap of (org, env)
+// outside keepNamespace. The operator selects a record by its labels and
+// refuses two, so a record left where an earlier install wrote it — a ThunderID
+// namespace, or the operator's namespace — would leave the environment's apps
+// unable to sign in.
+//
+// This does not make a change of environment.idp.objects on an installed
+// cluster work: the gateway is rendered only when its release is first
+// installed, so its key manager stays the one of the first install. A change
+// of objects is made on a new cluster.
+func removeOtherBindingConfigMaps(ctx context.Context, c clients, cfg Config, keepNamespace string) error {
+	list, err := c.k8s.CoreV1().ConfigMaps("").List(ctx, metav1.ListOptions{
+		LabelSelector: labels.SelectorFromSet(bindingLabels(cfg.Org, cfg.Env)).String(),
+	})
+	if err != nil {
+		return fmt.Errorf("list binding ConfigMaps of %s/%s: %w", cfg.Org, cfg.Env, err)
+	}
+	for _, cm := range list.Items {
+		if cm.Namespace == keepNamespace {
+			continue
+		}
+		if err := c.k8s.CoreV1().ConfigMaps(cm.Namespace).Delete(ctx, cm.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("remove the old binding ConfigMap %s/%s: %w", cm.Namespace, cm.Name, err)
+		}
 	}
 	return nil
 }

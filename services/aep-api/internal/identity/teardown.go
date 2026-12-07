@@ -189,11 +189,19 @@ func (s *TeardownService) Teardown(ctx context.Context, orgID, projectID string)
 	}
 	report.Scope = scope
 
-	if target, err := s.targets.Resolve(ctx, scope); err != nil {
+	target, err := s.targets.Resolve(ctx, scope)
+	switch {
+	case errors.Is(err, ErrObjectsImported):
+		// The IdP's admin created the project's objects and removes them; AE
+		// has nothing there to delete, which is not a failure. The rows below
+		// still go.
+		slog.InfoContext(ctx, "identity teardown: the environment's IdP objects are its admin's to remove",
+			"scope", scope.String(), "project", projectID)
+	case err != nil:
 		// No directory: the objects stand, and the report says so. The rows
 		// below still go.
 		report.fail(ctx, "resolve the environment's identity provider", err)
-	} else {
+	default:
 		s.teardownDirectory(ctx, target, projectID, &report)
 	}
 

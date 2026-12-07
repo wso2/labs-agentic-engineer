@@ -14,21 +14,29 @@ image:
 # OFF (see main.go), so more than one replica would double-reconcile.
 replicaCount: 1
 
-# The operator has no Thunder of its own — nothing to configure here.
-#
-# Each IDPApplication is registered on the Thunder that serves its (org,
-# environment), resolved per CR at reconcile time from the BINDING RECORD that
-# deployments/scripts/setup-environment-thunder.sh writes:
+# Who creates the objects on the environments' IdPs (ENVIRONMENT_IDP_OBJECTS),
+# the install's setting, which aectl sets from environment.idp.objects:
+#   thunder   this operator registers each app's sign-in client on a ThunderID
+#             AE administers, with the admin credential the binding names.
+#   imported  the IdP's admin creates each client by hand. The operator calls
+#             nothing on the IdP: it takes the client id from the CR's
+#             spec.clientId and stays not ready until it is set.
+# Any other value stops the operator.
+objects: thunder
+
+# The operator has no IdP of its own. Each IDPApplication belongs to the IdP
+# that serves its (org, environment), resolved per CR at reconcile time from
+# the BINDING RECORD that aectl writes:
 #
 #   ConfigMap  labelled aep.wso2.com/kind=idp-binding,
-#              aep.wso2.com/org=<org>, aep.wso2.com/env=<env>, in that
-#              environment's Thunder namespace. Selected by label, never by
-#              name. Keys read here: issuer, adminURL,
-#              systemResourceIdentifier, secretName, secretNamespace.
-#   Secret     named by the ConfigMap's `secretName`, MIRRORED into this
-#              release's namespace (the operator watches Secrets only there —
-#              see the ClusterRole/Role in templates/rbac.yaml). Keys read
-#              here: client-id, client-secret.
+#              aep.wso2.com/org=<org>, aep.wso2.com/env=<env>. Selected by
+#              label, never by name. Keys read here: issuer, objects, and
+#              for thunder adminURL, systemResourceIdentifier, secretName,
+#              secretNamespace; for imported jwksURL.
+#   Secret     (thunder only) named by the ConfigMap's `secretName`, MIRRORED
+#              into this release's namespace (the operator watches Secrets only
+#              there — see the ClusterRole/Role in templates/rbac.yaml). Keys
+#              read here: client-id, client-secret.
 #
 # A CR whose (org, environment) has no such record reports Ready=false with a
 # message naming what is missing, and reconciles as soon as the record appears.

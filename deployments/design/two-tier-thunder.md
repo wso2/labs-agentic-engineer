@@ -112,6 +112,24 @@ namespace is derived by Agent Manager's naming library and can be truncated.
 The label value changed with the operator's names, because the operator
 selects by it and is released on its own line.
 
+The ConfigMap also carries `objects`: who creates the objects on the
+environment's IdP (`environment.idp.objects`). A ThunderID record says
+`thunder`. An IdP its admin runs (`imported`) has a smaller record: a ConfigMap
+in `idp-app-operator-system` with `objects`, the `issuer` and the `jwksURL`
+from the IdP's discovery document, and the `idp-binding` and `idp-issuer`
+annotations, with no Secret, no OpenChoreo secret and no admin address,
+because AE holds no credential for it. The operator refuses a record written
+for another `objects` than its setting; aep-api, set to `thunder`, refuses a
+record with no credential, and set to `imported` reads no directory at all.
+aectl removes any other ConfigMap labelled for the same environment before it
+writes one. That does not make a change of `objects` on an installed cluster
+work: the gateway is rendered only when its release is first installed, so it
+keeps its first key manager. A change of `objects` is made on a new cluster.
+
+aectl refuses `imported`: the admin flow it needs (the roles gate's form, and
+the console screen for the sign-in client id and the test logins) is not in
+this aectl.
+
 Consumers in the code: `idp-app-operator`'s target resolution in
 `single-cluster/resource-types/idp-app/operator/`; `aep-api`'s in
 `services/aep-api/internal/identity/` (the `TargetResolver` port) with the

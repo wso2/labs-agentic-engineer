@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -378,6 +379,17 @@ func runAEPInit(cmd *cobra.Command, args []string) error {
 	ui.Success(fmt.Sprintf("Platform IdP %s (claims from preset %s, then config)", idp.Public.Issuer, idp.Claims.Preset))
 	printPlatformIDPClaims(idp.Claims)
 
+	// The IdP of generated apps, when its admin runs it: its document is read
+	// now too, so an unreachable issuer stops the install with nothing changed.
+	envIDP := environmentIDPProfileFromConfig()
+	importedIDP, err := discoverImportedIDP(ctx, envIDP)
+	if err != nil {
+		return err
+	}
+	if envIDP.Objects == config.ObjectsImported {
+		ui.Success(fmt.Sprintf("Environment IdP %s (its admin creates the objects)", importedIDP.Issuer))
+	}
+
 	// Where aectl creates the clients in an Asgardeo organization, the admin
 	// credential is checked now, for the same reason: a wrong one stops the
 	// install with nothing changed.
@@ -522,6 +534,7 @@ func runAEPInit(cmd *cobra.Command, args []string) error {
 	helmArgs = append(helmArgs, tryItOverrides(tryItPublicURL(), viper.GetString("gateway.hostname"))...)
 	helmArgs = append(helmArgs, aeStudioOverrides(initPlatformNamespace)...)
 	helmArgs = append(helmArgs, platformIDPOverrides(idp)...)
+	helmArgs = append(helmArgs, environmentIDPOverrides(envIDP)...)
 	helmArgs = append(helmArgs, imageTagOverrides(initImageTag)...)
 	helmArgs = append(helmArgs, aeStudioImageOverrides(initAEStudioImageDesignAgent, initAEStudioImageCollab, initAEStudioImageStudioTools)...)
 	if u := viper.GetString("oc.observability_api_url"); u != "" {
@@ -622,8 +635,10 @@ func runAEPInit(cmd *cobra.Command, args []string) error {
 		// Moves the environment tier's scheme and both gateway ports together.
 		// Must match WITH_TLS in the cluster setup script — see tls.enabled in
 		// internal/config for why a disagreement is silent until first login.
-		TLS:        viper.GetBool("tls.enabled"),
-		Kubeconfig: kubeconfig,
+		TLS:         viper.GetBool("tls.enabled"),
+		Kubeconfig:  kubeconfig,
+		Objects:     envIDP.Objects,
+		ImportedIDP: importedIDP,
 		BindingSecrets: openChoreoBindingSecrets{
 			client:            k8sClient,
 			kubeconfig:        kubeconfig,
@@ -676,6 +691,10 @@ type addonDeps struct {
 	// operator-install confirmation. Accepted values: "none", "all", or a
 	// comma-separated list of addon IDs (e.g. "idp-app,postgres-cnpg").
 	addonsFlag string
+	// envIDPObjects is environment.idp.objects: the sign-in operator is
+	// installed with it, and with imported there is no binding Secret to
+	// wait for. Empty is thunder.
+	envIDPObjects string
 }
 
 var defaultAddonDeps = addonDeps{
@@ -694,6 +713,7 @@ var defaultAddonDeps = addonDeps{
 func installAddons(ctx context.Context, client *kubernetes.Clientset, platformVersion string) error {
 	deps := defaultAddonDeps
 	deps.addonsFlag = initAddons
+	deps.envIDPObjects = environmentIDPProfileFromConfig().Objects
 	deps.waitForSecrets = func(ctx context.Context, namespace string, names []string) error {
 		return waitForSecretsReady(ctx, client, namespace, names, 3*time.Minute)
 	}
@@ -811,7 +831,15 @@ func runAddonInstall(ctx context.Context, platformVersion string, deps addonDeps
 			// here rather than duplicating envidp's naming format.
 			waitForSecrets := op.WaitForSecrets
 			if op.ReleaseName == addons.IDPAppOperatorRelease {
-				waitForSecrets = []string{envidp.BindingName(ocOrgNamespace(), ocPipelineSourceEnvironment())}
+				// The operator reads the install's objects setting. Only a
+				// ThunderID AE administers has a binding Secret: an imported
+				// IdP's record carries no credential, so there is none to
+				// wait for.
+				op.Sets = append(slices.Clone(op.Sets), "objects="+envIDPObjectsOrThunder(deps.envIDPObjects))
+				waitForSecrets = nil
+				if envIDPObjectsOrThunder(deps.envIDPObjects) == config.ObjectsThunder {
+					waitForSecrets = []string{envidp.BindingName(ocOrgNamespace(), ocPipelineSourceEnvironment())}
+				}
 			}
 
 			if len(waitForSecrets) > 0 && deps.waitForSecrets != nil {

@@ -14,11 +14,11 @@
 #
 # Least privilege: only the IDPApplication lifecycle verbs the data-plane
 # applier needs (create/patch/update to apply, get/list/watch to copy the live
-# status into applied.<id>.status — which the ResourceType's `issuer` and
-# `jwks_url` outputs read, since which Thunder an app lives on is known only
-# once the operator has resolved the environment's binding — delete for
-# retainPolicy: Delete). client_id is emitted as a rendered literal, not read
-# from status; the operator's `<cr-name>-oauth` ConfigMap remains a k8s-native
+# status into applied.<id>.status — which the ResourceType's `client_id`,
+# `issuer` and `jwks_url` outputs read, since which client an app signs in
+# with, and on which IdP, is known only once the operator has resolved the
+# environment's binding — delete for retainPolicy: Delete). The operator's
+# `<cr-name>-oauth` ConfigMap remains a k8s-native
 # artifact readable via the agent's EXISTING core-group configmaps grant, so
 # configmaps are intentionally NOT re-granted here.
 apiVersion: rbac.authorization.k8s.io/v1

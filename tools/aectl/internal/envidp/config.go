@@ -174,6 +174,30 @@ type Config struct {
 	// the default (~/.kube/config or in-cluster).
 	Kubeconfig     string
 	BindingSecrets BindingSecrets
+
+	// Objects is who creates the objects on the environment's IdP:
+	// ObjectsThunder (the default when empty) installs a ThunderID AE
+	// administers; ObjectsImported installs none, because the IdP is one its
+	// admin runs. See Install.
+	Objects string
+	// ImportedIDP is the imported IdP as its discovery document names it, read
+	// by the caller before anything changes in the cluster. Read only for
+	// ObjectsImported.
+	ImportedIDP oidc.Endpoints
+}
+
+// The values of Config.Objects.
+const (
+	ObjectsThunder  = "thunder"
+	ObjectsImported = "imported"
+)
+
+// objects is Config.Objects with the empty value read as thunder.
+func (c Config) objects() string {
+	if c.Objects == "" {
+		return ObjectsThunder
+	}
+	return c.Objects
 }
 
 // BindingSecrets stores the binding's credential where aep-api reads it.

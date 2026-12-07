@@ -61,17 +61,28 @@ Helm installs everything under `crds/` before the templated resources and never
 deletes or upgrades it on `helm upgrade`; bumping the CRD schema requires a
 manual `kubectl apply` of the regenerated file.
 
-## Bindings — the operator's only configuration
+## Settings and bindings
 
-The chart configures no Thunder. There is no single instance to configure: an
-environment has its own Thunder, and the operator resolves the target per CR at
-reconcile time from that environment's **binding record**, written by
-`deployments/scripts/setup-environment-thunder.sh <org> <env>`:
+The chart has one setting, `objects` (`ENVIRONMENT_IDP_OBJECTS`): who creates
+the objects on the environments' IdPs. aectl sets it from
+`environment.idp.objects`.
+
+| `objects` | what the operator does |
+|---|---|
+| `thunder` (default) | registers each app's sign-in client on a ThunderID AE administers, with the admin credential the binding names |
+| `imported` | calls nothing on the IdP: the IdP's admin created the client, and its id is the CR's `spec.clientId` (from the type's `clientId` environment config). Until it is set the CR is not ready, with a message that says so |
+
+The chart configures no IdP. An environment has its own, and the operator
+resolves the target per CR at reconcile time from that environment's **binding
+record**, which aectl writes:
 
 | half | where | what the operator reads |
 |---|---|---|
-| ConfigMap labelled `aep.wso2.com/kind=idp-binding`, `aep.wso2.com/org=<org>`, `aep.wso2.com/env=<env>` | that environment's Thunder namespace | `issuer`, `adminURL`, `systemResourceIdentifier`, `secretName`, `secretNamespace` |
-| Secret named by the ConfigMap's `secretName` | **mirrored into this release's namespace** | `client-id`, `client-secret` |
+| ConfigMap labelled `aep.wso2.com/kind=idp-binding`, `aep.wso2.com/org=<org>`, `aep.wso2.com/env=<env>` | that environment's Thunder namespace (`thunder`), or this release's namespace (`imported`) | `issuer` and `objects`; for `thunder` also `adminURL`, `systemResourceIdentifier`, `secretName`, `secretNamespace`; for `imported` also `jwksURL` |
+| Secret named by the ConfigMap's `secretName` (`thunder` only) | **mirrored into this release's namespace** | `client-id`, `client-secret` |
+
+A record written for the other value of `objects` is refused, with both values
+in the message.
 
 The ConfigMap is selected by label, never by name. The Secret must be in this
 release's namespace: the operator's Secret informer and its RBAC are both

@@ -54,6 +54,7 @@ func TestBindingConfigMapData(t *testing.T) {
 	data := bindingConfigMapData("idp-binding-default-default", inst)
 
 	want := map[string]string{
+		"objects":                  ObjectsThunder,
 		"issuer":                   inst.PublicURL,
 		"adminURL":                 inst.AdminURL,
 		"systemResourceIdentifier": inst.SystemResourceIdentifier,

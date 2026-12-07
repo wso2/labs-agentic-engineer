@@ -298,7 +298,9 @@ func TestEnvironmentClient_GetIDPBinding_UnboundEnvironment(t *testing.T) {
 	if !errors.Is(err, ErrNoIDPBinding) {
 		t.Fatalf("want ErrNoIDPBinding, got %v", err)
 	}
-	for _, want := range []string{"acme/staging", annIDPSecretRef} {
+	// The issuer is the one field every binding has, so it is what an
+	// unbound environment is reported as missing.
+	for _, want := range []string{"acme/staging", annIDPIssuer} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("the error must name the environment and what it lacks (%q), got: %v", want, err)
 		}
@@ -330,6 +332,25 @@ func TestEnvironmentClient_GetIDPBinding_PartialBindingIsAbsent(t *testing.T) {
 				t.Fatalf("want ErrNoIDPBinding for a %s, got %v", name, err)
 			}
 		})
+	}
+}
+
+// An issuer alone is the record of an IdP AE holds no admin credential for
+// (objects imported): it parses, with no credential fields, and the caller's
+// setting decides whether that is acceptable.
+func TestEnvironmentClient_GetIDPBinding_AnIssuerAloneHasNoCredential(t *testing.T) {
+	got, err := idpBindingFromAnnotations("acme", "default", map[string]string{
+		"aep.wso2.com/idp-issuer":  "https://api.asgardeo.io/t/acme-dev/oauth2/token",
+		"aep.wso2.com/idp-binding": "idp-binding-acme-default",
+	})
+	if err != nil {
+		t.Fatalf("an issuer-only binding must parse: %v", err)
+	}
+	if got.SecretRef != "" || got.SystemResourceIdentifier != "" {
+		t.Fatalf("credential fields = %q / %q, want both empty", got.SecretRef, got.SystemResourceIdentifier)
+	}
+	if got.Issuer != "https://api.asgardeo.io/t/acme-dev/oauth2/token" || got.Name != "idp-binding-acme-default" {
+		t.Fatalf("binding = %#v", got)
 	}
 }
 

@@ -30,6 +30,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -351,6 +352,25 @@ func TestTeardown_AnUnreachableDirectoryStillForgetsTheRows(t *testing.T) {
 	}
 	if report.Scope != f.scope {
 		t.Errorf("report scope = %v, want %v", report.Scope, f.scope)
+	}
+	assertRowsForgotten(t, f)
+}
+
+// TestTeardown_ImportedObjectsAreNotAProblem: when the IdP's admin creates
+// the objects, AE has nothing on the IdP to delete. That is not a failure, so
+// the report carries none, and the rows still go.
+func TestTeardown_ImportedObjectsAreNotAProblem(t *testing.T) {
+	t.Parallel()
+	f := newTeardownFixture(t)
+	f.targets.err = fmt.Errorf("%s: %w", f.scope, ErrObjectsImported)
+
+	report := f.svc.Teardown(context.Background(), teardownOrg, teardownProject)
+
+	if err := report.Err(); err != nil {
+		t.Fatalf("report error = %v, want none: the objects are the IdP admin's to remove", err)
+	}
+	if got := len(f.dir.writes()); got != 0 {
+		t.Errorf("the directory was written to: %v", f.writeSteps())
 	}
 	assertRowsForgotten(t, f)
 }

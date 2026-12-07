@@ -305,11 +305,18 @@ func (s *PanelService) View(ctx context.Context, orgID, projectID string) (Panel
 	liveAccounts := map[string]string{}
 	var directory Directory
 	target, terr := s.targets.Resolve(ctx, scope)
-	if terr != nil {
+	switch {
+	case errors.Is(terr, ErrObjectsImported):
+		// Expected, not a fault: the IdP's admin owns its objects, and AE has
+		// no directory there to read.
+		slog.InfoContext(ctx, "roles panel: the environment's IdP objects are its admin's, so the read has no live half",
+			"scope", scope.String(), "project", projectID)
+		view.DirectoryAvailable = false
+	case terr != nil:
 		slog.WarnContext(ctx, "roles panel: no identity provider for this environment, degrading the read",
 			"scope", scope.String(), "project", projectID, "error", terr)
 		view.DirectoryAvailable = false
-	} else {
+	default:
 		roles, rerr := s.rolesFromDirectory(ctx, target)
 		if rerr != nil {
 			slog.WarnContext(ctx, "roles panel: identity provider unreachable, degrading the read",

@@ -19,10 +19,12 @@ package cmd
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/wso2/aep/aectl/internal/addons"
+	"github.com/wso2/aep/aectl/internal/config"
 	"github.com/wso2/aep/aectl/internal/ui"
 )
 
@@ -249,6 +251,54 @@ func TestRunAddonInstall_OperatorWaitsForSecrets(t *testing.T) {
 	}
 	if waitIdx != -1 && installIdx != -1 && waitIdx > installIdx {
 		t.Error("waitForSecrets must be called before installOperator")
+	}
+}
+
+// The sign-in operator is installed with the install's objects setting.
+// With thunder it waits for the binding's Secret; with imported there is no
+// Secret, so nothing waits.
+func TestRunAddonInstall_IDPAppOperatorTakesTheObjectsSetting(t *testing.T) {
+	for _, tc := range []struct {
+		objects  string
+		wantSet  string
+		wantWait bool
+	}{
+		{"", "objects=thunder", true},
+		{config.ObjectsThunder, "objects=thunder", true},
+		{config.ObjectsImported, "objects=imported", false},
+	} {
+		t.Run("objects="+tc.objects, func(t *testing.T) {
+			first := addonByID(t, "idp-app")
+			fa := &fakeApplier{existing: existingForAddon(first)}
+			waited := false
+			var installed addons.OperatorSpec
+			deps := addonDeps{
+				multiSelect: selectByID(t, "idp-app"),
+				confirm:     func(string) bool { return true },
+				waitForSecrets: func(context.Context, string, []string) error {
+					waited = true
+					return nil
+				},
+				installOperator: func(_ context.Context, _ string, op addons.OperatorSpec) error {
+					installed = op
+					return nil
+				},
+				newApplier:    func(string) (manifestApplier, error) { return fa, nil },
+				envIDPObjects: tc.objects,
+			}
+			if err := runAddonInstall(context.Background(), "", deps); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !slices.Contains(installed.Sets, tc.wantSet) {
+				t.Errorf("operator Sets = %v, want %q", installed.Sets, tc.wantSet)
+			}
+			if waited != tc.wantWait {
+				t.Errorf("waited for the binding Secret = %v, want %v", waited, tc.wantWait)
+			}
+			if spec := addonByID(t, "idp-app").Operator; slices.Contains(spec.Sets, tc.wantSet) {
+				t.Errorf("the addon's own spec was changed: %v", spec.Sets)
+			}
+		})
 	}
 }
 

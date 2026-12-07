@@ -213,6 +213,13 @@ point at enforcement, they don't restate it.
 - **One org per install.** A token that does not declare the install's org handle reads
   as no org, on the user edge and on every machine-token verifier; aep-api asks no IdP
   about an org → `platform/auth/dialect/dialect_test.go` (`TestOrg_OnlyTheInstallsOrg`)
+- **Who creates the objects on the IdP of generated apps.** One install-wide setting
+  (`ENVIRONMENT_IDP_OBJECTS`, `config.EnvironmentObjects`): `thunder`, AE on a ThunderID it
+  administers, or `imported`, the IdP's admin by hand. With `imported` aep-api holds no admin
+  credential and has no directory there (`identity.ErrObjectsImported`); the sign-in operator
+  reads the same setting. With `thunder`, the `client-id` audience rule and a scope prefix stop
+  aep-api at start: a ThunderID can honour neither. → `config/config_test.go`,
+  `app/identity_targets_test.go`
 - **One name for a scope on the IdP of generated apps.** A design names a permission scope by
   its handle (`claims:read`). Where the install's IdP puts a text before each scope of a project
   (`ENVIRONMENT_IDP_SCOPE_PREFIX`, `config.ScopePrefix`), every part that names or reads a scope

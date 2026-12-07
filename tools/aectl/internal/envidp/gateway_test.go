@@ -162,7 +162,7 @@ func TestRenderGatewayValues(t *testing.T) {
 	}
 	assert := assertion{issuer: "aep-gateway-default-default", header: "x-jwt-assertion"}
 	cfg := Config{Org: "default", Env: "default"}
-	values, err := renderGatewayValues(cfg, "default-default", inst, thunderEndpoints(inst.PublicURL), assert, "-----BEGIN RSA PRIVATE KEY-----\nABC\n-----END RSA PRIVATE KEY-----\n")
+	values, err := renderGatewayValues(cfg, "default-default", thunderGatewayKeyManager(inst, thunderEndpoints(inst.PublicURL)), assert, "-----BEGIN RSA PRIVATE KEY-----\nABC\n-----END RSA PRIVATE KEY-----\n")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestRenderGatewayValues_KeyManagerFollowsTheDiscoveryDocument(t *testing.T)
 		JWKSURL:  "https://idp.example/t/acme/oauth2/jwks",
 		TokenURL: "https://idp.example/t/acme/oauth2/token",
 	}
-	values, err := renderGatewayValues(Config{Org: "default", Env: "default"}, "default-default", inst, idp, assertion{}, "k")
+	values, err := renderGatewayValues(Config{Org: "default", Env: "default"}, "default-default", thunderGatewayKeyManager(inst, idp), assertion{}, "k")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -245,7 +245,7 @@ func TestRenderGatewayValues_RefusesUnknownEndpoints(t *testing.T) {
 		"no JWKS": {Issuer: inst.PublicURL, TokenURL: inst.PublicURL + "/oauth2/token"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := renderGatewayValues(Config{Org: "default", Env: "default"}, "default-default", inst, idp, assertion{}, "k"); err == nil {
+			if _, err := renderGatewayValues(Config{Org: "default", Env: "default"}, "default-default", thunderGatewayKeyManager(inst, idp), assertion{}, "k"); err == nil {
 				t.Fatal("want a refusal, got values")
 			}
 		})
@@ -259,7 +259,7 @@ func TestRenderGatewayValues_RefusesUnknownEndpoints(t *testing.T) {
 func TestGatewayAnnotations_NameTheKeyManagerTheGatewayHas(t *testing.T) {
 	inst := &ThunderInstance{PublicURL: "http://default-idp.openchoreo.localhost:8080", AdminURL: "http://thunder.svc:8090"}
 	cfg := Config{Org: "default", Env: "default"}
-	values, err := renderGatewayValues(cfg, "default-default", inst, thunderEndpoints(inst.PublicURL), assertion{}, "k")
+	values, err := renderGatewayValues(cfg, "default-default", thunderGatewayKeyManager(inst, thunderEndpoints(inst.PublicURL)), assertion{}, "k")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -301,7 +301,7 @@ func TestRenderGatewayValues_RouteHostnameFollowsDomain(t *testing.T) {
 		GatewayBaseDomain: "gateway.10.0.0.5.sslip.io",
 		TLS:               true,
 	}
-	values, err := renderGatewayValues(cfg, "default-development", inst, thunderEndpoints(inst.PublicURL),
+	values, err := renderGatewayValues(cfg, "default-development", thunderGatewayKeyManager(inst, thunderEndpoints(inst.PublicURL)),
 		assertion{issuer: "aep-gateway-default-development", header: "x-jwt-assertion"},
 		"-----BEGIN RSA PRIVATE KEY-----\nABC\n-----END RSA PRIVATE KEY-----\n")
 	if err != nil {
