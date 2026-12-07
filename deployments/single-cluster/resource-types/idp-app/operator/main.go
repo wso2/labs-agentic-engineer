@@ -75,6 +75,21 @@ func main() {
 		os.Exit(1)
 	}
 
+	// ENVIRONMENT_IDP_OBJECTS says who creates the objects on the
+	// environments' IdPs: this operator, on a ThunderID AE administers
+	// ("thunder", the default), or the IdP's admin by hand ("imported"). It is
+	// the install's setting, the same one aep-api reads. Any other value stops
+	// the operator rather than reconciling in a mode nobody chose.
+	objects := os.Getenv("ENVIRONMENT_IDP_OBJECTS")
+	switch objects {
+	case "":
+		objects = controller.ObjectsThunder
+	case controller.ObjectsThunder, controller.ObjectsImported:
+	default:
+		setupLog.Error(nil, "ENVIRONMENT_IDP_OBJECTS must be thunder or imported", "value", objects)
+		os.Exit(1)
+	}
+
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme: scheme,
 		// Single replica by design — leader election off keeps the pod from
@@ -116,6 +131,7 @@ func main() {
 		Client:       mgr.GetClient(),
 		Scheme:       mgr.GetScheme(),
 		PodNamespace: podNamespace,
+		Objects:      objects,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to set up controller", "controller", "IDPApplication")
 		os.Exit(1)
@@ -130,7 +146,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	setupLog.Info("starting idp-app-operator", "podNamespace", podNamespace)
+	setupLog.Info("starting idp-app-operator", "podNamespace", podNamespace, "objects", objects)
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		setupLog.Error(err, "manager exited with error")
 		os.Exit(1)

@@ -14,11 +14,13 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package controller reconciles IDPApplication custom resources into
-// OAuth clients on the Thunder instance that serves the CR's (org,
-// environment) — resolved per CR from the binding record, see binding.go —
-// publishing the assigned client_id and the instance's issuer back into the
-// cluster as a ConfigMap and gating readiness via the CR's status subresource.
+// Package controller reconciles IDPApplication custom resources into the
+// OAuth clients of the IdP that serves the CR's (org, environment) — resolved
+// per CR from the binding record, see binding.go — publishing the client_id and
+// the IdP's issuer back into the cluster as a ConfigMap and gating readiness
+// via the CR's status subresource. Who creates the client is the operator's
+// objects setting (see backing.go): the operator on a ThunderID AE
+// administers, or the IdP's admin by hand.
 package controller
 
 import (
@@ -94,6 +96,9 @@ type Reconciler struct {
 	// NewThunderClient builds an admin client for one resolved target. nil
 	// means thunder.New; tests substitute a recorder.
 	NewThunderClient func(thunder.Config) thunder.AdminClient
+	// Objects is the install's objects setting: ObjectsThunder (the default
+	// when empty) or ObjectsImported. See backing.go.
+	Objects string
 
 	cache clientCache
 }
@@ -143,17 +148,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return r.markError(ctx, &app, err)
 	}
 
-	desired, err := r.buildDesiredApp(ctx, &app)
+	b := r.backing()
+	clientID, waiting, err := b.ensure(ctx, &app, target)
 	if err != nil {
-		logger.Error(err, "buildDesiredApp failed", "thunderApp", clientIDForApp(&app))
-		return r.markError(ctx, &app, err)
-	}
-
-	clientID, err := r.clientFor(target).EnsureApplication(ctx, desired)
-	if err != nil {
-		logger.Error(err, "EnsureApplication failed",
+		logger.Error(err, "ensure the sign-in client failed",
 			"thunderApp", clientIDForApp(&app), "issuer", target.Issuer)
 		return r.markError(ctx, &app, err)
+	}
+	if waiting != "" {
+		return r.markWaiting(ctx, &app, waiting)
 	}
 
 	if err := r.ensureConfigMap(ctx, &app, clientID, target); err != nil {
@@ -166,7 +169,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	// browser's permission to CALL the IdP, so failing the CR here would take
 	// a whole deployment down for a transient IdP hiccup. The reason lands on
 	// status.Message and the CR requeues until it sticks.
-	originsErr := r.syncBrowserOrigins(ctx, target, org, env)
+	originsErr := b.syncOrigins(ctx, target, org, env)
 	if originsErr != nil {
 		logger.Error(originsErr, "sync browser origins failed — the app's SPA cannot call the IdP until this succeeds",
 			"thunderApp", clientIDForApp(&app), "issuer", target.Issuer)
@@ -200,7 +203,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 // any bookkeeping of its own (see thunder.SetBrowserOrigins). Apps under
 // deletion are excluded: their origin is on its way out, and the CR that is
 // finalizing calls this again after its app is gone.
-func (r *Reconciler) syncBrowserOrigins(ctx context.Context, target thunderTarget, org, env string) error {
+func (r *Reconciler) syncBrowserOrigins(ctx context.Context, target idpTarget, org, env string) error {
 	var apps v1alpha1.IDPApplicationList
 	if err := r.List(ctx, &apps, client.MatchingLabels{
 		labelCPNamespace: org,
@@ -310,6 +313,17 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, app *v1alpha1.IDPAppli
 	logger := log.FromContext(ctx)
 	name := clientIDForApp(app)
 
+	// An imported app's client is the IdP admin's: there is nothing for the
+	// operator to delete, and no credential it could delete with.
+	if r.objects() == ObjectsImported {
+		if app.Status.AdminURL != "" {
+			logger.Error(nil, "deleting an IDPApplication registered on a ThunderID before the install's "+
+				"objects setting became imported — the application is left behind on that instance",
+				"thunderApp", name, "registeredOn", app.Status.AdminURL)
+		}
+		return r.dropFinalizer(ctx, app)
+	}
+
 	org, env := orgEnvOf(app)
 	target, err := r.resolveTarget(ctx, org, env)
 	switch {
@@ -394,13 +408,30 @@ func (r *Reconciler) markError(ctx context.Context, app *v1alpha1.IDPApplication
 	return ctrl.Result{RequeueAfter: errBackoff}, nil
 }
 
+// markWaiting records an app that has no sign-in client yet. Its client id,
+// issuer and JWKS address are cleared, so the outputs that read them stay "not
+// resolved" rather than resolving to an old or empty value. No requeue: the
+// change that ends the wait (spec.clientId set) re-queues the CR itself.
+func (r *Reconciler) markWaiting(ctx context.Context, app *v1alpha1.IDPApplication, waiting string) (ctrl.Result, error) {
+	app.Status.Ready = false
+	app.Status.Message = waiting
+	app.Status.ClientID = ""
+	app.Status.Issuer = ""
+	app.Status.JWKSURL = ""
+	app.Status.ObservedGeneration = app.Generation
+	if err := r.Status().Update(ctx, app); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{}, nil
+}
+
 // ensureConfigMap creates or refreshes the <cr-name>-oauth ConfigMap carrying
 // the assigned client_id and the coordinates of the Thunder instance it lives
 // on, owned (controller ref) by the CR so it cascades on delete. The issuer is
 // here as well as on status because a workload consuming this resource reads
 // the ConfigMap, not the CR.
 func (r *Reconciler) ensureConfigMap(
-	ctx context.Context, app *v1alpha1.IDPApplication, clientID string, target thunderTarget,
+	ctx context.Context, app *v1alpha1.IDPApplication, clientID string, target idpTarget,
 ) error {
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{

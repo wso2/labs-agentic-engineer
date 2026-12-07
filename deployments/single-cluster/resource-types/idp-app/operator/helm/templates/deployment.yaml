@@ -23,14 +23,17 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
-            # POD_NAMESPACE is the operator's whole configuration: it scopes the
-            # Secret informer and names where binding Secrets are mirrored.
-            # Thunder coordinates and credentials are per (org, environment) and
-            # come from the binding records — see values.yaml.
+            # POD_NAMESPACE scopes the Secret informer and names where binding
+            # Secrets are mirrored. The IdP's coordinates and credentials are
+            # per (org, environment) and come from the binding records — see
+            # values.yaml.
             - name: POD_NAMESPACE
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # Who creates the objects on the environments' IdPs (values.yaml).
+            - name: ENVIRONMENT_IDP_OBJECTS
+              value: {{ .Values.objects | quote }}
           livenessProbe:
             httpGet:
               path: /healthz

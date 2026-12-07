@@ -1,12 +1,13 @@
 # idp-app-operator — final shape
 
 Reconciles the `IDPApplication` custom resource (`aep.wso2.com/v1alpha1`)
-into a real OAuth (PKCE) application on **the Thunder that serves the CR's
-(organization, environment)** — the environment identity tier, one instance per
-(org, env), not the cluster-wide platform IdP. Deployed cluster-wide, single
-replica, leader election off, watching all namespaces — the same shape as the
-CNPG operator. It is the *only* component in the platform that calls Thunder's
-admin REST API for these applications; the BFF never does.
+into the OAuth (PKCE) client of **the IdP that serves the CR's (organization,
+environment)** — the environment identity tier, one per (org, env), not the
+platform IdP. Deployed cluster-wide, single replica, leader election off,
+watching all namespaces — the same shape as the CNPG operator. On a ThunderID
+AE administers it is the *only* component that calls Thunder's admin REST API
+for these applications; the BFF never does. See "Two backings" for an IdP
+whose admin creates the clients.
 
 The CR is rendered by the `idp-app` `ClusterResourceType`
 (`deployments/single-cluster/resource-types/idp-app/resourcetype.yaml`),
@@ -31,9 +32,11 @@ every environment that has a Thunder (`internal/controller/binding.go`):
    ClusterResourceType template does not have to carry them.
 2. Those coordinates select **one ConfigMap** cluster-wide, by the labels
    `aep.wso2.com/kind=idp-binding`, `aep.wso2.com/org`, `aep.wso2.com/env`
-   — never by name. It carries `issuer`, `adminURL`,
-   `systemResourceIdentifier`, and the name/namespace of the Secret half.
-3. That Secret (`client-id`, `client-secret`) is read from the operator's OWN
+   — never by name. It carries `issuer`, the `objects` it was written for, and
+   for a ThunderID `adminURL`, `systemResourceIdentifier` and the
+   name/namespace of the Secret half; for an imported IdP `jwksURL`, and no
+   Secret (see "Two backings").
+3. For a ThunderID, that Secret (`client-id`, `client-secret`) is read from the operator's OWN
    namespace. The Secret informer and the SA's Role are namespace-scoped by
    design, which is exactly why the environment script MIRRORS the credential
    there. A binding that names any other namespace is refused with that reason,
@@ -209,8 +212,28 @@ opinion, while a scope going missing is a silent misregistration.
 There is deliberately no `instanceRef` (or equivalent) field. The target is not
 a property of the application — it is a property of the (org, environment) the
 application is rendered into, and the environment's binding record is the one
-place that says which instance that is. Bring-your-own Thunder is out of scope;
-the CRD leaves room to add such a field additively later.
+place that says which IdP that is.
+
+## Two backings
+
+Who creates an app's client is the install's `objects` setting
+(`ENVIRONMENT_IDP_OBJECTS`, `internal/controller/backing.go`), not the CR or
+the resource type:
+
+- **`thunder`** — the loop above: the operator registers the client with the
+  admin credential the binding names, and keeps the IdP's CORS layer in step.
+- **`imported`** — the IdP's admin created the client by hand. The operator
+  calls nothing on the IdP: the client id is the CR's `spec.clientId`, which the
+  resource type fills from its `clientId` environment config, and the issuer and
+  JWKS address are the binding record's. Until `spec.clientId` is set the CR is
+  `Ready=false` with the message "waiting for the sign-in client id", and its
+  `clientId`, `issuer` and `jwksUrl` stay unset, so the resource type's outputs
+  stay unresolved instead of resolving to an empty value. A delete releases the
+  CR without a call. Redirect addresses and browser origins are the admin's to
+  set on the client.
+
+A binding record carries the `objects` it was written for; a record written for
+the other value is refused, with both values in the message.
 
 ## Nudging the RenderedRelease
 
