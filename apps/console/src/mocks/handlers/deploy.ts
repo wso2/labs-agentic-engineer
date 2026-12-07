@@ -94,7 +94,6 @@ function enteredRoles(projectName: string): ProjectRolesView {
     testUsers: Object.entries(h.logins).map(([role, login]) => ({
       username: login.username,
       owned: login.passwordStored,
-      entered: true,
       exists: false,
       supplied: false,
       roles: [role],

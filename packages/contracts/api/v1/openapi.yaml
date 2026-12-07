@@ -6219,7 +6219,10 @@ components:
         owned:
           description: True when the platform holds a sealed password for this account and may
             therefore reveal, rotate or delete it. False means the username belongs to somebody
-            else and every mutation is refused.
+            else and every mutation is refused. When the environment's IdP is the admin's
+            (`environment.idp.objects` is `imported`), the password is one a person entered on
+            Sign-in setup and the platform holds no account, so rotating means entering the new
+            password there and deleting removes the platform's record only.
           type: boolean
         referencingCount:
           description: How many projects reference this account IN TOTAL, across every org. A bare
@@ -6259,12 +6262,6 @@ components:
         supplied:
           description: True when the design named no test user for the role and the platform
             generated the username.
-          type: boolean
-        entered:
-          description: True when a person entered this login because the environment's IdP is
-            the admin's (`environment.idp.objects` is `imported`). The platform holds its password
-            (`owned`) but not the account, so rotating means entering the new password and
-            deleting removes the platform's record only.
           type: boolean
         username:
           type: string

@@ -24,7 +24,8 @@ no PRD entry for it in this repo.
   waits on. Opened from there, the card closes back to that Build card
   (`?from=<version>`).
 - **Try it** offers the logins a person entered, the same way it offers the
-  ones AE creates (`owned`); the roles view marks them `entered`.
+  ones AE creates: the roles view marks both `owned`, since AE holds their
+  passwords.
 
 ## The two sections
 
