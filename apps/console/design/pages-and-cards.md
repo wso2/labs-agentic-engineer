@@ -39,7 +39,9 @@ routes/projects/$projectName/
   the page as the base layer (`BasePage`) and an `<Outlet />` for its Cards.
   The page stays mounted under an open card, covered by its scrim and inert.
 - **A Card is a child route of its Page**. Closing it (X, Escape, the scrim)
-  navigates to the Page it is over.
+  navigates to the Page it is over. A card that ends a build's wait (Configure,
+  Sign-in setup) and was opened from that build's notice closes back to its
+  Build card instead (`?from=<version>`, ADR-0006).
 - **The org's Pages** are the Dashboard (pathless, below), Projects, Skills
   and Resources; Skills and Resources are layout routes like a project's
   Pages, each its own address with no leaf.

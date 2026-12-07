@@ -51,7 +51,16 @@ function Details({ details }: { details: FailureDetails }) {
  * where the platform knows where the fix lives (a dependency's values, the
  * design, the Deploy page), and a failure's details for a bug report.
  */
-export function ExplanationNotice({ projectName, explanation }: { projectName: string; explanation: Explanation }) {
+export function ExplanationNotice({
+  projectName,
+  explanation,
+  version,
+}: {
+  projectName: string;
+  explanation: Explanation;
+  /** The Build card's version: a card that ends its wait closes back to it (ADR-0006). */
+  version?: string;
+}) {
   const [open, setOpen] = useState(false);
   const { next, details } = explanation;
   return (
@@ -64,7 +73,7 @@ export function ExplanationNotice({ projectName, explanation }: { projectName: s
             <LinkButton
               to={next.to}
               params={{ projectName, env: next.env }}
-              search={next.section ? { section: next.section } : {}}
+              search={{ ...(next.section ? { section: next.section } : {}), ...(version ? { from: version } : {}) }}
               size="small"
               variant="outlined"
               color="inherit"
@@ -76,6 +85,7 @@ export function ExplanationNotice({ projectName, explanation }: { projectName: s
             <LinkButton
               to={next.to}
               params={{ projectName, env: next.env }}
+              search={version ? { from: version } : {}}
               size="small"
               variant="outlined"
               color="inherit"

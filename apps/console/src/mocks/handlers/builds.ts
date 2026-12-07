@@ -132,11 +132,17 @@ function startRepair(projectName: string, repair: { of: string }): Response {
   return HttpResponse.json<BuildResponse>({ tag: version });
 }
 
-/** The run row now; while an IdP wait holds the run, it says so (`waiting`, with its reason). */
+/** The run row now; while a wait holds the run, it says so (`waiting`, with its reason). */
 function waitingRun(script: ReturnType<typeof scriptOf>, build: MockBuild) {
   const { t, wait } = clock(build);
   const run = runAt(script, t);
-  return wait ? { ...run, state: "waiting" as const, waitingReason: wait } : run;
+  if (!wait) return run;
+  return {
+    ...run,
+    state: "waiting" as const,
+    waitingReason: wait,
+    ...(wait === "external-values" ? { blockingDependencies: ["Xero"] } : {}),
+  };
 }
 
 /** The build whose run this is, and the build asked for by tag. */

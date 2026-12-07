@@ -248,7 +248,7 @@ function BuildBody({ projectName, version, data }: { projectName: string; versio
     <Box sx={{ maxWidth: 860, display: "flex", flexDirection: "column", gap: 2 }}>
       <Summary data={data} version={version} outcome={result.outcome} />
       <PhaseStrip steps={data.steps} loading={data.replaying} />
-      {data.explanation && <ExplanationNotice projectName={projectName} explanation={data.explanation} />}
+      {data.explanation && <ExplanationNotice projectName={projectName} explanation={data.explanation} version={version} />}
       <StartupWaitNotice cycle={data.current?.cycles.at(-1)} />
       <TasksSection projectName={projectName} data={data} />
       <CardSection title="Coding agent's log" meta={agentMeta} defaultOpen={streaming}>

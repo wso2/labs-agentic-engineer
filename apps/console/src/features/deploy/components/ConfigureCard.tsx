@@ -20,6 +20,7 @@ import { useState } from "react";
 import { Alert, Box, Button, Chip, Skeleton, TextField, Typography } from "@wso2/oxygen-ui";
 import { EmptyState } from "../../../components/EmptyState";
 import { CardOverlay } from "../../projects/components/CardOverlay";
+import { backToBuild } from "../model/fromBuild";
 import { projectLabel, useProject } from "../../projects/api/queries";
 import { useDesignDependencies, useEnvironments, useReadiness, useSaveDependencyValues } from "../api/deploy";
 import {
@@ -183,12 +184,12 @@ function ConfigureBody({ projectName, environment }: { projectName: string; envi
 }
 
 /** The Configure card of one environment, as its route draws it. */
-export function ConfigureCard({ projectName, env }: { projectName: string; env: string }) {
+export function ConfigureCard({ projectName, env, from }: { projectName: string; env: string; from?: string | undefined }) {
   const environments = useEnvironments();
   const found = environments.data?.find((e) => e.name === env);
   const environment = found ? { name: found.name, label: found.displayName || found.name } : null;
   return (
-    <CardOverlay card="configure" title={`Configure ${environment?.label ?? env}`}>
+    <CardOverlay card="configure" title={`Configure ${environment?.label ?? env}`} {...backToBuild(projectName, from)}>
       {environments.isError ? (
         <Alert severity="error">{environments.error.message}</Alert>
       ) : environments.isPending ? (

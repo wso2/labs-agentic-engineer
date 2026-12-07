@@ -21,7 +21,8 @@ no PRD entry for it in this repo.
   warning icon, with the tooltip "A build waits for this".
 - **The Build card** names each wait in its status and its notice, and the
   notice's **Open Sign-in setup** goes to the card at the section the build
-  waits on.
+  waits on. Opened from there, the card closes back to that Build card
+  (`?from=<version>`).
 - **Try it** offers the logins a person entered, the same way it offers the
   ones AE creates (`owned`); the roles view marks them `entered`.
 
@@ -58,7 +59,10 @@ the list.
 `localStorage.setItem("aep:mock:idp-setup", scenario)`, where scenario is
 `imported` (nothing handed over: a build waits for the objects, then the
 addresses), `confirmed`, `changed` (a version added, changed and removed a
-role), `read-error` or `submit-error`; unset is an IdP AE runs. Only
+role), `read-error` or `submit-error`; unset is an IdP AE runs. With
+`aep:mock:build-park` set to `values`, a build also waits at the deploy gate
+until Xero has its values on Development's Configure card
+(`mocks/deployGateState.ts`). Only
 Development, where builds deploy, has anything to set up. The mock
 run holds at each wait and goes on from there once the card is submitted
 (`mocks/buildsState.ts`, `clock`).

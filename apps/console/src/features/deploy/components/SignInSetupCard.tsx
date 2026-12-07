@@ -26,6 +26,7 @@ import { SecretField } from "../../settings/components/CredentialField";
 import { useEnvironments } from "../api/deploy";
 import { useConfirmIdpAddresses, useIdpSetup, useSubmitIdpObjects, type IdpSetupView } from "../api/idpSetup";
 import { useDeployBoard } from "../useDeployBoard";
+import { backToBuild } from "../model/fromBuild";
 import { changeMark, draftFrom, missingFrom, submissionOf, type IdpObjectsDraft } from "../model/idpSetup";
 import { TryItPanel } from "./TryItPanel";
 
@@ -419,12 +420,22 @@ function SignInSetupBody({
 }
 
 /** The Sign-in setup card of one environment, as its route draws it. */
-export function SignInSetupCard({ projectName, env, section }: { projectName: string; env: string; section: "objects" | "addresses" }) {
+export function SignInSetupCard({
+  projectName,
+  env,
+  section,
+  from,
+}: {
+  projectName: string;
+  env: string;
+  section: "objects" | "addresses";
+  from?: string | undefined;
+}) {
   const environments = useEnvironments();
   const found = environments.data?.find((e) => e.name === env);
   const environment = found ? { name: found.name, label: found.displayName || found.name } : null;
   return (
-    <CardOverlay card="sign-in-setup" title={`Sign-in setup · ${environment?.label ?? env}`}>
+    <CardOverlay card="sign-in-setup" title={`Sign-in setup · ${environment?.label ?? env}`} {...backToBuild(projectName, from)}>
       {environments.isError ? (
         <Alert severity="error">{environments.error.message}</Alert>
       ) : environments.isPending ? (

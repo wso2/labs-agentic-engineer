@@ -18,6 +18,7 @@
 
 import type { ProjectBuild } from "../features/builds/api/builds";
 import { runScript, type RunInput, type RunScript } from "./fixtures/buildRun";
+import { valuesSavedAt } from "./deployGateState";
 import { handedOver, idpScenario, objectsConfirmed } from "./idpSetupState";
 
 // Each project's builds, as the mock server keeps them: the version, the
@@ -69,30 +70,36 @@ export function scriptOf(build: MockBuild): RunScript {
 }
 
 /** Why a run waits for a person in mock mode, if it does. */
-export type IdpWait = "idp-objects" | "idp-addresses";
+/** Why a run waits for a person in mock mode, if it does. */
+export type MockWait = "idp-objects" | "external-values" | "idp-addresses";
 
 /**
- * How far into its run a build is, in ms, and the wait holding it. On an
- * install whose environment IdP is the admin's (`aep:mock:idp-setup`), the
- * run holds before coding until the objects list is confirmed, and before
- * validation until the web app's addresses are; once confirmed it goes on
- * from where it held.
+ * How far into its run a build is, in ms, and the wait holding it. The run
+ * holds before coding until an admin's IdP has its objects confirmed
+ * (`aep:mock:idp-setup`), at the deploy gate until Xero has its values
+ * (`aep:mock:build-park`), and after the deploy until the web app's
+ * addresses are confirmed; each time it goes on from where it held.
  */
-export function clock(build: MockBuild, now = Date.now()): { t: number; wait: IdpWait | null } {
+export function clock(build: MockBuild, now = Date.now()): { t: number; wait: MockWait | null } {
   const raw = now - build.run.startedAt;
-  if (!idpScenario()) return { t: raw, wait: null };
   const script = scriptOf(build);
+  const idp = idpScenario() !== null;
   const h = handedOver(build.projectName);
-  const objectsHold = script.coding.created - 1;
-  if (raw < objectsHold) return { t: raw, wait: null };
-  if (!objectsConfirmed(h) || h.objectsConfirmedAt === undefined) return { t: objectsHold, wait: "idp-objects" };
-  const objectsShift = Math.max(0, h.objectsConfirmedAt - (build.run.startedAt + objectsHold));
-  const t = raw - objectsShift;
-  const addressesHold = script.validation.created - 1;
-  if (t < addressesHold) return { t, wait: null };
-  if (h.addressesConfirmedAt === undefined) return { t: addressesHold, wait: "idp-addresses" };
-  const addressesShift = Math.max(0, h.addressesConfirmedAt - (build.run.startedAt + objectsShift + addressesHold));
-  return { t: Math.max(addressesHold, t - addressesShift), wait: null };
+  const deploy = script.validation.created - 1;
+  const holds: { at: number; wait: MockWait; doneAt: number | undefined }[] = [
+    ...(idp
+      ? [{ at: script.coding.created - 1, wait: "idp-objects" as const, doneAt: objectsConfirmed(h) ? h.objectsConfirmedAt : undefined }]
+      : []),
+    { at: deploy, wait: "external-values" as const, doneAt: valuesSavedAt("development") },
+    ...(idp ? [{ at: deploy, wait: "idp-addresses" as const, doneAt: h.addressesConfirmedAt }] : []),
+  ];
+  let shift = 0;
+  for (const hold of holds) {
+    if (raw - shift < hold.at) return { t: raw - shift, wait: null };
+    if (hold.doneAt === undefined) return { t: hold.at, wait: hold.wait };
+    shift += Math.max(0, hold.doneAt - (build.run.startedAt + shift + hold.at));
+  }
+  return { t: raw - shift, wait: null };
 }
 
 /** How far into its run a build is, in ms. */

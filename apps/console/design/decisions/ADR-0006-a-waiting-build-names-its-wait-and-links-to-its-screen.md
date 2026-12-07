@@ -34,10 +34,15 @@ continue.
    separate "resume". The platform sees what was given and resumes the run by
    itself, and the notice says so. A run that is cancelled while it waits
    loses nothing the person entered: it stays for the next build.
-4. **The screen is reachable without the wait when its values can change
+4. **The screen closes back to the build that linked it.** The notice's
+   link carries the version (`?from=<version>`), and closing the screen goes
+   back to that Build card, so the person returns to the build they were
+   following. Opened from anywhere else, the screen closes to the Page it is
+   over, as every card does.
+5. **The screen is reachable without the wait when its values can change
    later** (a password, a client id), from the place in the console those
    values belong to. The wait links to the same screen, not to a copy.
-5. **A new reason comes with all four parts at once:** the enum value in the
+6. **A new reason comes with all four parts at once:** the enum value in the
    contract, the notice's words, the screen, and a mock scenario for the
    wait.
 
@@ -58,3 +63,6 @@ continue.
   details for people who work outside the console, but the console must not
   leave a waiting build unexplained.
 - **A notice with no link,** which leaves the person to find the screen.
+- **Closing to the Page the screen is over, always.** It is the rule for
+  every card, and it left a person who followed a build's wait on the Deploy
+  Page, away from the build they were watching.

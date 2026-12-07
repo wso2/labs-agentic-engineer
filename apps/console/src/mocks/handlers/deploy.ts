@@ -19,6 +19,7 @@
 import { http, HttpResponse } from "msw";
 import type { components } from "../../generated/aep-api";
 import { deployedVersion } from "../buildsState";
+import { markValuesSaved, valuesSavedAt } from "../deployGateState";
 import { handedOver, idpScenario } from "../idpSetupState";
 
 // The Deploy Page's reads in mock mode: a three-environment pipeline where a
@@ -112,8 +113,8 @@ paths:
     post: { summary: Approve an expense, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "204": { description: Approved } } }
 `;
 
-// Development has Xero's values from the build; the rest wait for a Configure card.
-const configured = new Set(["development"]);
+// Development has Xero's values from the build, unless aep:mock:build-park says
+// it waits for them; the rest wait for a Configure card (../deployGateState.ts).
 
 export const deployHandlers = [
   http.get("*/api/v1/dependencies/environments", () => HttpResponse.json(environments)),
@@ -163,7 +164,7 @@ export const deployHandlers = [
 
   http.get("*/api/v1/projects/:projectName/dependencies/readiness", ({ request }) => {
     const environment = new URL(request.url).searchParams.get("environment") ?? "development";
-    const ready = configured.has(environment);
+    const ready = valuesSavedAt(environment) !== undefined;
     return HttpResponse.json<DependencyReadiness>({
       configured: ready,
       dependencies: [
@@ -178,7 +179,7 @@ export const deployHandlers = [
 
   http.post("*/api/v1/projects/:projectName/dependencies/external-resources/:name/values", async ({ request }) => {
     const body = (await request.json()) as components["schemas"]["SaveValuesBody"];
-    for (const environment of Object.keys(body.environments)) configured.add(environment);
+    for (const environment of Object.keys(body.environments)) markValuesSaved(environment);
     return HttpResponse.json({ status: "ok" });
   }),
 

@@ -18,13 +18,17 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { ConfigureCard } from "../../../../../features/deploy/components/ConfigureCard";
+import { fromSearch } from "../../../../../features/deploy/model/fromBuild";
 
-// An environment's Configure card, drawn over the Deploy Page.
+// An environment's Configure card, drawn over the Deploy Page. `?from=<version>`
+// closes it back to that version's Build card, whose wait linked here (ADR-0006).
 export const Route = createFileRoute("/projects/$projectName/deploy/$env/configure")({
+  validateSearch: fromSearch,
   component: ConfigureRoute,
 });
 
 function ConfigureRoute() {
   const { projectName, env } = Route.useParams();
-  return <ConfigureCard projectName={projectName} env={env} />;
+  const { from } = Route.useSearch();
+  return <ConfigureCard projectName={projectName} env={env} from={from} />;
 }
