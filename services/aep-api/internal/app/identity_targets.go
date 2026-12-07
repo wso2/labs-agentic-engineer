@@ -45,6 +45,7 @@ import (
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
 	"github.com/wso2/aep/aep-api/internal/clients/secretmanagersvc"
 	"github.com/wso2/aep/aep-api/internal/clients/thundersvc"
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/identity"
 )
 
@@ -103,6 +104,9 @@ type identityTargetResolver struct {
 	// adminRoute picks the address admin calls go to — the binding's in-cluster
 	// Service, or the public issuer. See adminBaseURL.
 	adminRoute string
+	// objects is the install's setting: with imported, AE holds no admin
+	// credential for any environment's IdP, so no directory resolves.
+	objects config.EnvironmentObjects
 
 	mu     sync.Mutex
 	cached map[identity.Scope]*resolvedTarget
@@ -123,6 +127,7 @@ func newIdentityTargetResolver(
 	credentials bindingCredentialReader,
 	targets writeTargetReader,
 	adminRoute string,
+	objects config.EnvironmentObjects,
 ) *identityTargetResolver {
 	if adminRoute != adminRouteBinding {
 		adminRoute = adminRouteIssuer
@@ -132,6 +137,7 @@ func newIdentityTargetResolver(
 		credentials:  credentials,
 		targets:      targets,
 		adminRoute:   adminRoute,
+		objects:      objects,
 		cached:       map[identity.Scope]*resolvedTarget{},
 		now:          time.Now,
 	}
@@ -167,6 +173,9 @@ func (r *identityTargetResolver) Resolve(ctx context.Context, scope identity.Sco
 	if strings.TrimSpace(scope.Environment) == "" {
 		return identity.Target{}, fmt.Errorf("identity target: no environment to resolve an identity provider for in %q", scope.OrgID)
 	}
+	if r.objects == config.EnvironmentObjectsImported {
+		return identity.Target{}, fmt.Errorf("%s: %w", scope, identity.ErrObjectsImported)
+	}
 	if hit, ok := r.cachedTarget(scope); ok {
 		return hit, nil
 	}
@@ -179,6 +188,13 @@ func (r *identityTargetResolver) Resolve(ctx context.Context, scope identity.Sco
 				scope.Environment, scope.OrgID, bindingRecovery, err)
 		}
 		return identity.Target{}, fmt.Errorf("read the IdP binding of %s: %w", scope, err)
+	}
+	if binding.SecretRef == "" {
+		// A record with no admin credential is written for an IdP whose admin
+		// creates the objects, while this install says AE creates them.
+		return identity.Target{}, fmt.Errorf(
+			"environment %q of %q has an IdP binding with no admin credential, but ENVIRONMENT_IDP_OBJECTS is %q (%s): %w",
+			scope.Environment, scope.OrgID, r.objects, bindingRecovery, openchoreo.ErrNoIDPBinding)
 	}
 
 	fields, err := r.credentials.ReadBindingCredential(ctx, scope.OrgID, binding.SecretRef)

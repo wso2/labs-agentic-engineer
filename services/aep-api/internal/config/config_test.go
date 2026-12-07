@@ -34,7 +34,7 @@ func validConfig() Config {
 	return Config{
 		CredentialEncryptionKey: validKey,
 		JWKSURL:                 "https://thunder.example/oauth2/jwks",
-		EnvironmentIDP:          EnvironmentIDPConfig{AudienceRule: AudienceRuleResource},
+		EnvironmentIDP:          EnvironmentIDPConfig{Objects: EnvironmentObjectsThunder, AudienceRule: AudienceRuleResource},
 		PlatformIDP: PlatformIDPDefaults{
 			Claims:             dialect.AsgardeoClaimsForTest(),
 			OrgHandle:          "acmecorp",
@@ -437,6 +437,50 @@ func TestLoad_EnvironmentIDPAudienceRule(t *testing.T) {
 		c.EnvironmentIDP.AudienceRule = ""
 		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_AUDIENCE_RULE") {
 			t.Fatalf("Validate() = %v, want an error naming ENVIRONMENT_IDP_AUDIENCE_RULE", err)
+		}
+	})
+}
+
+// Who creates the objects on the IdP of generated apps. A ThunderID that AE
+// administers is the default, so an install that sets nothing keeps what it
+// had; a value this build does not know stops the boot and names the
+// variable, because AE would otherwise guess whether it may write to the IdP.
+func TestLoad_EnvironmentIDPObjects(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env  string
+		want EnvironmentObjects
+	}{
+		"unset is thunder":  {"", EnvironmentObjectsThunder},
+		"blank is thunder":  {"   ", EnvironmentObjectsThunder},
+		"thunder":           {"thunder", EnvironmentObjectsThunder},
+		"imported":          {"imported", EnvironmentObjectsImported},
+		"imported, trimmed": {" imported ", EnvironmentObjectsImported},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setMinimalEnv(t)
+			t.Setenv("ENVIRONMENT_IDP_OBJECTS", tc.env)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.EnvironmentIDP.Objects != tc.want {
+				t.Fatalf("Objects = %q, want %q", cfg.EnvironmentIDP.Objects, tc.want)
+			}
+		})
+	}
+	t.Run("an unknown value is refused by name", func(t *testing.T) {
+		setMinimalEnv(t)
+		t.Setenv("ENVIRONMENT_IDP_OBJECTS", "asgardeo")
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_OBJECTS") {
+			t.Fatalf("Load error = %v, want one naming ENVIRONMENT_IDP_OBJECTS", err)
+		}
+	})
+	t.Run("a config with no value is refused", func(t *testing.T) {
+		c := validConfig()
+		c.EnvironmentIDP.Objects = ""
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_OBJECTS") {
+			t.Fatalf("Validate() = %v, want an error naming ENVIRONMENT_IDP_OBJECTS", err)
 		}
 	})
 }

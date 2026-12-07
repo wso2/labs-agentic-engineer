@@ -75,6 +75,9 @@ func Load() (Config, error) {
 		KubeAPI:                  r.kubeAPI(),
 		APIGatewayHost:           r.readOptionalString("API_GATEWAY_HOST", ""),
 		EnvironmentIDP: EnvironmentIDPConfig{
+			// Trimmed, and an empty value is the default: a chart value left
+			// blank must not read as a third value.
+			Objects: environmentObjectsOrDefault(r.readOptionalString("ENVIRONMENT_IDP_OBJECTS", "")),
 			// Trimmed, and an empty value is the default too: a chart value
 			// left blank must not read as a third rule.
 			AudienceRule: audienceRuleOrDefault(r.readOptionalString("ENVIRONMENT_IDP_AUDIENCE_RULE", "")),
@@ -516,6 +519,13 @@ func loadEnvFile(path string) error {
 // audienceRuleOrDefault is the audience rule as configured, or
 // AudienceRuleResource when none is. It is the only place the default is
 // decided; Validate refuses any value that is not a rule.
+func environmentObjectsOrDefault(raw string) EnvironmentObjects {
+	if objects := strings.TrimSpace(raw); objects != "" {
+		return EnvironmentObjects(objects)
+	}
+	return EnvironmentObjectsThunder
+}
+
 func audienceRuleOrDefault(raw string) AudienceRule {
 	if rule := strings.TrimSpace(raw); rule != "" {
 		return AudienceRule(rule)

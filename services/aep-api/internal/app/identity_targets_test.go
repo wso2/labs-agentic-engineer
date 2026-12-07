@@ -25,6 +25,7 @@ import (
 
 	"github.com/wso2/aep/aep-api/internal/clients/openchoreo"
 	"github.com/wso2/aep/aep-api/internal/clients/secretmanagersvc"
+	"github.com/wso2/aep/aep-api/internal/config"
 	"github.com/wso2/aep/aep-api/internal/identity"
 )
 
@@ -98,7 +99,49 @@ func newTestResolver(t *testing.T, route string) (*identityTargetResolver, *fake
 	credentials := &fakeCredentials{fields: map[string]string{
 		"clientId": "aep-system-client", "clientSecret": "s3cret",
 	}}
-	return newIdentityTargetResolver(bindings, credentials, &fakeScopeTargets{}, route), bindings, credentials
+	return newIdentityTargetResolver(bindings, credentials, &fakeScopeTargets{}, route, config.EnvironmentObjectsThunder), bindings, credentials
+}
+
+// With imported objects AE holds no admin credential for any environment's
+// IdP: no directory resolves, the error says why in a form a caller can test,
+// and nothing is read on the way.
+func TestIdentityTargetResolver_ImportedObjectsHaveNoDirectory(t *testing.T) {
+	bindings := &fakeBindings{binding: openchoreo.IDPBinding{Issuer: "https://api.asgardeo.io/t/acme-dev/oauth2/token"}}
+	credentials := &fakeCredentials{}
+	resolver := newIdentityTargetResolver(bindings, credentials, &fakeScopeTargets{}, adminRouteIssuer,
+		config.EnvironmentObjectsImported)
+
+	_, err := resolver.Resolve(context.Background(), acmeDefault)
+	if !errors.Is(err, identity.ErrObjectsImported) {
+		t.Fatalf("Resolve error = %v, want identity.ErrObjectsImported", err)
+	}
+	if !strings.Contains(err.Error(), acmeDefault.String()) {
+		t.Errorf("error = %q, want it to name %s", err, acmeDefault)
+	}
+	if bindings.calls != 0 || credentials.calls != 0 {
+		t.Errorf("binding reads = %d, credential reads = %d; want none", bindings.calls, credentials.calls)
+	}
+}
+
+// A binding with no admin credential, under an install that says AE creates
+// the objects, is reported as no usable binding and names the setting: the
+// record and the install disagree, and a mint without a credential cannot work.
+func TestIdentityTargetResolver_AThunderInstallRefusesABindingWithNoCredential(t *testing.T) {
+	bindings := &fakeBindings{binding: openchoreo.IDPBinding{Issuer: "https://api.asgardeo.io/t/acme-dev/oauth2/token"}}
+	credentials := &fakeCredentials{}
+	resolver := newIdentityTargetResolver(bindings, credentials, &fakeScopeTargets{}, adminRouteIssuer,
+		config.EnvironmentObjectsThunder)
+
+	_, err := resolver.Resolve(context.Background(), acmeDefault)
+	if !errors.Is(err, openchoreo.ErrNoIDPBinding) {
+		t.Fatalf("Resolve error = %v, want openchoreo.ErrNoIDPBinding", err)
+	}
+	if !strings.Contains(err.Error(), "ENVIRONMENT_IDP_OBJECTS") {
+		t.Errorf("error = %q, want it to name ENVIRONMENT_IDP_OBJECTS", err)
+	}
+	if credentials.calls != 0 {
+		t.Errorf("credential reads = %d, want none", credentials.calls)
+	}
 }
 
 // The whole resolution, end to end: the binding names the instance, the secret
@@ -282,7 +325,7 @@ func TestIdentityTargetResolver_MissingCredentialIsNotAUsableTarget(t *testing.T
 				Issuer: targetIssuer, SystemResourceIdentifier: targetIssuer + "/mcp",
 				SecretRef: "idp-binding-acme-default",
 			}}
-			resolver := newIdentityTargetResolver(bindings, credentials, &fakeScopeTargets{}, adminRouteIssuer)
+			resolver := newIdentityTargetResolver(bindings, credentials, &fakeScopeTargets{}, adminRouteIssuer, config.EnvironmentObjectsThunder)
 			if _, err := resolver.Resolve(context.Background(), acmeDefault); err == nil {
 				t.Fatal("Resolve returned a target with no usable admin credential")
 			}
@@ -296,7 +339,7 @@ func TestIdentityTargetResolver_ScopeFollowsTheProjectsWriteTarget(t *testing.T)
 	bindings := &fakeBindings{}
 	credentials := &fakeCredentials{}
 	targets := &fakeScopeTargets{project: "development", root: "org-root"}
-	resolver := newIdentityTargetResolver(bindings, credentials, targets, adminRouteIssuer)
+	resolver := newIdentityTargetResolver(bindings, credentials, targets, adminRouteIssuer, config.EnvironmentObjectsThunder)
 
 	got, err := resolver.Scope(context.Background(), "acme", "shop")
 	if err != nil {
@@ -317,7 +360,7 @@ func TestIdentityTargetResolver_ScopeFollowsTheProjectsWriteTarget(t *testing.T)
 // default pipeline's root.
 func TestIdentityTargetResolver_ScopeWithoutAProjectIsTheOrgDefault(t *testing.T) {
 	targets := &fakeScopeTargets{project: "development", root: "org-root"}
-	resolver := newIdentityTargetResolver(&fakeBindings{}, &fakeCredentials{}, targets, adminRouteIssuer)
+	resolver := newIdentityTargetResolver(&fakeBindings{}, &fakeCredentials{}, targets, adminRouteIssuer, config.EnvironmentObjectsThunder)
 
 	got, err := resolver.Scope(context.Background(), "acme", "")
 	if err != nil {
@@ -336,7 +379,7 @@ func TestIdentityTargetResolver_ScopeWithoutAProjectIsTheOrgDefault(t *testing.T
 func TestIdentityTargetResolver_ScopePropagatesTheWriteTargetError(t *testing.T) {
 	boom := &openchoreo.ErrNoWriteTarget{}
 	targets := &fakeScopeTargets{err: boom}
-	resolver := newIdentityTargetResolver(&fakeBindings{}, &fakeCredentials{}, targets, adminRouteIssuer)
+	resolver := newIdentityTargetResolver(&fakeBindings{}, &fakeCredentials{}, targets, adminRouteIssuer, config.EnvironmentObjectsThunder)
 
 	for _, project := range []string{"shop", ""} {
 		if _, err := resolver.Scope(context.Background(), "acme", project); !errors.Is(err, boom) {

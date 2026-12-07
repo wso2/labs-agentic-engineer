@@ -543,7 +543,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 		// A build's roles belong to the identity provider of the environment its
 		// project writes into, resolved per project from its write target.
 		resolver := newIdentityTargetResolver(environmentClient, openChoreoBindingCredentials{secrets: smClient},
-			writeTargets, cfg.ThunderEnvAdminRoute)
+			writeTargets, cfg.ThunderEnvAdminRoute, cfg.EnvironmentIDP.Objects)
 		identityTargets = resolver
 		rolesEnsure = identity.NewEnsureService(resolver, identityStore, artifactSvcGit)
 		groupCatalogSvc = identity.NewCatalogService(resolver, identityStore)

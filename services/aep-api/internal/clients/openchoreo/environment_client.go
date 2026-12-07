@@ -127,7 +127,8 @@ type IDPBinding struct {
 	// mint against this instance must carry.
 	SystemResourceIdentifier string
 	// SecretRef names the OpenChoreo secret, in the org's namespace, holding the
-	// admin client's credential.
+	// admin client's credential. Empty, with SystemResourceIdentifier, for an
+	// IdP AE holds no admin credential for.
 	SecretRef string
 	// Name is the binding record's own name, for logs and diagnostics.
 	Name string
@@ -353,11 +354,14 @@ func gatewayAssertionFromAnnotations(orgID, environment string, annotations map[
 // idpBindingFromAnnotations is the parse, split out so it can be tested
 // without a server.
 //
-// Every field the caller needs to MINT a token is required: an issuer with no
-// credential path, or a credential with no resource indicator, produces the
+// The issuer is always required. The two fields a caller needs to MINT an
+// admin token — the credential reference and the resource indicator — come
+// together or not at all: a credential with no resource indicator produces the
 // silent scope-drop this platform has already been bitten by (a 200 from the
-// token endpoint, a scope-less token, and a 403 four requests later). A
-// half-written binding is therefore reported as absent rather than used.
+// token endpoint, a scope-less token, and a 403 four requests later), so a
+// half-written pair is reported as absent rather than used. A binding with
+// neither is the record of an IdP AE holds no admin credential for (objects
+// imported); whether that is acceptable is the caller's setting to decide.
 func idpBindingFromAnnotations(orgID, environment string, annotations map[string]string) (IDPBinding, error) {
 	binding := IDPBinding{
 		OrgID:                    orgID,
@@ -369,15 +373,19 @@ func idpBindingFromAnnotations(orgID, environment string, annotations map[string
 		Name:                     strings.TrimSpace(annotations[annIDPBinding]),
 	}
 	var missing []string
-	for _, required := range []struct {
-		key, value string
-	}{
-		{annIDPIssuer, binding.Issuer},
-		{annThunderSystemResourceIdentifier, binding.SystemResourceIdentifier},
-		{annIDPSecretRef, binding.SecretRef},
-	} {
-		if required.value == "" {
-			missing = append(missing, required.key)
+	if binding.Issuer == "" {
+		missing = append(missing, annIDPIssuer)
+	}
+	if binding.SystemResourceIdentifier != "" || binding.SecretRef != "" {
+		for _, pair := range []struct {
+			key, value string
+		}{
+			{annThunderSystemResourceIdentifier, binding.SystemResourceIdentifier},
+			{annIDPSecretRef, binding.SecretRef},
+		} {
+			if pair.value == "" {
+				missing = append(missing, pair.key)
+			}
 		}
 	}
 	if len(missing) > 0 {

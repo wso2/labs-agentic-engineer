@@ -78,6 +78,14 @@ since there is no scope to key them by; the project delete logs it and
 continues. The teardown runs before the OC Project delete, so the project's
 pipeline is still readable.
 
+When the IdP's admin creates its objects (`ENVIRONMENT_IDP_OBJECTS=imported`),
+AE holds no admin credential, and `Resolve` answers `ErrObjectsImported`
+without reading anything. The panel's read has no live half then, as for an
+unreachable directory; the group catalog, the ensure and the panel's writes
+return the error; the teardown takes it as nothing to delete, not a failure,
+and still deletes the rows. With `thunder`, a binding that carries no admin
+credential is refused as no usable binding.
+
 The adapter caches one client per `(org, environment)` and drops the entry when
 the identity provider **rejects** its credential — a rotated admin secret — with
 a ten-minute TTL as the backstop for a stale secret that fails at the token mint

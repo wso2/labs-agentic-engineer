@@ -404,9 +404,27 @@ func (p ScopePrefix) errors() []string {
 	return nil
 }
 
+// EnvironmentObjects says who creates the objects on the IdP of generated
+// apps: the sign-in clients, scopes, roles and test users. It is the install's
+// setting, the same one the sign-in operator reads.
+type EnvironmentObjects string
+
+const (
+	// EnvironmentObjectsThunder: AE creates them on a ThunderID it
+	// administers, with the admin credential the environment's binding names.
+	EnvironmentObjectsThunder EnvironmentObjects = "thunder"
+	// EnvironmentObjectsImported: the IdP's admin creates them by hand. AE
+	// holds no admin credential for the IdP, so it has no directory to read or
+	// write there.
+	EnvironmentObjectsImported EnvironmentObjects = "imported"
+)
+
 // EnvironmentIDPConfig says how the IdP of generated apps behaves, where IdPs
 // differ and no standard decides.
 type EnvironmentIDPConfig struct {
+	// Objects is read from ENVIRONMENT_IDP_OBJECTS. Unset is
+	// EnvironmentObjectsThunder.
+	Objects EnvironmentObjects
 	// AudienceRule is read from ENVIRONMENT_IDP_AUDIENCE_RULE. Unset is
 	// AudienceRuleResource, and Load is the one place that says so: Validate
 	// and the deployer both refuse a value that is not one of the two.
@@ -416,12 +434,18 @@ type EnvironmentIDPConfig struct {
 	ScopePrefix ScopePrefix
 }
 
-// errors refuses a scope prefix that is not well formed (ScopePrefix.errors)
-// and an audience rule this build does not know. A rule taken for another
+// errors refuses a scope prefix that is not well formed (ScopePrefix.errors),
+// and an objects value or an audience rule this build does not know. A rule taken for another
 // would pin every API behind sign-in to an audience its tokens never carry,
 // and every call would be refused with nothing in the config to say why.
 func (e EnvironmentIDPConfig) errors() []string {
 	errs := e.ScopePrefix.errors()
+	switch e.Objects {
+	case EnvironmentObjectsThunder, EnvironmentObjectsImported:
+	default:
+		errs = append(errs, fmt.Sprintf("ENVIRONMENT_IDP_OBJECTS must be %q or %q, got %q",
+			EnvironmentObjectsThunder, EnvironmentObjectsImported, e.Objects))
+	}
 	switch e.AudienceRule {
 	case AudienceRuleResource, AudienceRuleClientID:
 		return errs

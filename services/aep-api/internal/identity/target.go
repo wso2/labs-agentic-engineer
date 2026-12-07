@@ -29,7 +29,18 @@ package identity
 // environment's Thunder was recorded under, fetches its admin credential, and
 // hands back a Directory already bound to it.
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrObjectsImported is the answer for an environment whose IdP objects are
+// created by the IdP's admin (ENVIRONMENT_IDP_OBJECTS=imported): AE holds no
+// admin credential there, so there is no directory to read or write. It is
+// its own error so a caller can tell "nothing of AE's to manage" from "could
+// not reach it". Wrapped with %w; test with errors.Is.
+var ErrObjectsImported = errors.New(
+	"identity: no directory: the environment's IdP objects are created by its admin; AE holds no admin rights there")
 
 // Scope is the (org, environment) pair that names one identity provider, and
 // with it the rows this domain keeps about that provider's objects.

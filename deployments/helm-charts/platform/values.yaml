@@ -295,6 +295,15 @@ idp:
 # environment's own ThunderID). These values say how that IdP behaves where
 # IdPs differ. The defaults are ThunderID's.
 environmentIdp:
+  # Who creates the objects on that IdP — the web apps' sign-in clients,
+  # scopes, roles and test users (ENVIRONMENT_IDP_OBJECTS):
+  #   thunder   AE creates them on a ThunderID it administers.
+  #   imported  the IdP's admin creates them by hand, and AE holds no admin
+  #             credential for the IdP: aep-api has no directory there, and
+  #             the sign-in operator takes each client id the admin gives.
+  # aectl sets it from environment.idp.objects, at install. Any other value
+  # stops aep-api at start.
+  objects: "thunder"
   # What the IdP puts in the `aud` of a signed-in user's token, and so what
   # the gateway pins on an API behind sign-in (ENVIRONMENT_IDP_AUDIENCE_RULE):
   #   resource   the IdP honours the RFC 8707 `resource` parameter, and `aud`
