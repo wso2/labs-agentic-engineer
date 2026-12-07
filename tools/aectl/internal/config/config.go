@@ -86,6 +86,10 @@ var ConfigMapKeys = []string{
 	"gateway.hostname",
 	"environment.idp_base_domain",
 	"environment.gateway_base_domain",
+	"environment.idp.objects",
+	"environment.idp.issuer",
+	"environment.idp.audience_rule",
+	"environment.idp.scope_prefix",
 	"tls.enabled",
 }
 
@@ -245,6 +249,22 @@ var keyRegistry = map[string]configKeyMeta{
 	// nothing failing at install time.
 	"environment.idp_base_domain":     {required: false, kind: kindString},
 	"environment.gateway_base_domain": {required: false, kind: kindString},
+	// The IdP of the apps AE builds — one profile for every environment of
+	// the install. Who creates its objects (sign-in clients, scopes, roles,
+	// test users): thunder (AE, on a ThunderID it installs per environment;
+	// the default) or imported (the IdP's admin, by hand; aectl installs no
+	// ThunderID and holds no admin credential). See environmentIDPRules.
+	"environment.idp.objects": {required: false, kind: kindEnum, enumValues: []string{ObjectsImported, ObjectsThunder}},
+	// The issuer of that IdP for the environment aectl configures
+	// (oc.pipeline_source_environment). Read only for imported: a ThunderID's
+	// issuer is the one aectl installs.
+	"environment.idp.issuer": {required: false, kind: kindURL},
+	// What the IdP puts in a signed-in user's `aud` (resource, the default, or
+	// client-id) and before each permission scope (scope_prefix, with
+	// `{project}` where the project's name goes). aep-api reads both; it
+	// refuses a malformed prefix at start.
+	"environment.idp.audience_rule": {required: false, kind: kindEnum, enumValues: []string{AudienceRuleClientID, AudienceRuleResource}},
+	"environment.idp.scope_prefix":  {required: false, kind: kindString},
 	// Whether this cluster's public endpoints are served over HTTPS. One
 	// toggle, because the scheme and both gateway ports move together — a
 	// cluster does not serve https on 8080.
@@ -355,6 +375,78 @@ func ClaimsOverride(v *viper.Viper) idpclaims.Override {
 	}
 }
 
+// Who creates the objects on the IdP of generated apps (environment.idp.objects).
+const (
+	ObjectsThunder  = "thunder"
+	ObjectsImported = "imported"
+)
+
+// What the IdP of generated apps puts in a signed-in user's `aud`
+// (environment.idp.audience_rule).
+const (
+	AudienceRuleResource = "resource"
+	AudienceRuleClientID = "client-id"
+)
+
+// EnvironmentObjectsOf is who creates the objects on the IdP of generated apps
+// in v: environment.idp.objects, thunder when unset.
+func EnvironmentObjectsOf(v *viper.Viper) string {
+	if o := strings.TrimSpace(v.GetString("environment.idp.objects")); o != "" {
+		return o
+	}
+	return ObjectsThunder
+}
+
+// refuseImportedUntilAdminFlow refuses objects imported until AE has the admin
+// flow it needs: with imported, a build waits for the IdP's admin to create the
+// project's objects and to give AE the sign-in client id and the test logins,
+// and neither the roles gate's form nor the console screen for it is built yet.
+// An install with imported would come up and never let an app sign in.
+func refuseImportedUntilAdminFlow(v *viper.Viper) []string {
+	if EnvironmentObjectsOf(v) != ObjectsImported {
+		return nil
+	}
+	return []string{"environment.idp.objects: imported is not available in this aectl yet: its admin flow " +
+		"(the roles gate's form, and the console screen for the sign-in client id and test logins) is not built; " +
+		"leave it unset or set thunder"}
+}
+
+// environmentIDPRules checks the IdP of generated apps against who creates its
+// objects. A ThunderID honours the `resource` parameter and names a scope by
+// its resource and action, so it can neither put the client id in `aud` nor
+// issue a prefixed scope: either setting there would refuse every call to an
+// API behind sign-in with nothing saying why. Its issuer is the one aectl
+// installs, so one in the config would be ignored. An imported IdP is reached
+// over the public internet by the gateway and every app, so its issuer is
+// required and https.
+func environmentIDPRules(v *viper.Viper) []string {
+	var errs []string
+	issuer := strings.TrimSpace(v.GetString("environment.idp.issuer"))
+	switch EnvironmentObjectsOf(v) {
+	case ObjectsThunder:
+		if rule := v.GetString("environment.idp.audience_rule"); rule == AudienceRuleClientID {
+			errs = append(errs, "environment.idp.audience_rule: client-id is not possible when environment.idp.objects "+
+				"is thunder: a ThunderID puts the project's identifier in `aud`; unset it or set resource")
+		}
+		if v.GetString("environment.idp.scope_prefix") != "" {
+			errs = append(errs, "environment.idp.scope_prefix: not possible when environment.idp.objects is thunder: "+
+				"a ThunderID cannot issue a prefixed scope; unset it")
+		}
+		if issuer != "" {
+			errs = append(errs, "environment.idp.issuer: read only when environment.idp.objects is imported; unset it")
+		}
+	case ObjectsImported:
+		switch {
+		case issuer == "":
+			errs = append(errs, "environment.idp.issuer: required when environment.idp.objects is imported but not set")
+		case !strings.HasPrefix(issuer, "https://"):
+			errs = append(errs, fmt.Sprintf(
+				"environment.idp.issuer: must be an https:// URL when environment.idp.objects is imported: %q", issuer))
+		}
+	}
+	return errs
+}
+
 // clientsOf is who creates the IdP's clients in v: platform.idp.clients, thunder when
 // unset. An unknown value is returned as it is; the enum check reports it,
 // and the keys tied to a value are then all "another value's".
@@ -374,6 +466,8 @@ func validateViper(v *viper.Viper) []string {
 	if _, err := ResolveClaims(v); err != nil && !errors.Is(err, idpclaims.ErrUnknownPreset) {
 		errs = append(errs, err.Error())
 	}
+	errs = append(errs, refuseImportedUntilAdminFlow(v)...)
+	errs = append(errs, environmentIDPRules(v)...)
 	// An IdP aectl does not run is reached over the public internet, by the
 	// operator's machine and by every pod: its issuer has to be https. So has
 	// the management API, which is sent the admin credential's token.

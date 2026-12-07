@@ -219,6 +219,7 @@ func helmUpgradeArgs(cfg platformUpdateConfig) ([]string, error) {
 	// upgrade. Before --set so an explicit override still wins.
 	helmArgs = append(helmArgs, aeStudioOverrides(cfg.Namespace)...)
 	helmArgs = append(helmArgs, platformIDPOverrides(cfg.IDP)...)
+	helmArgs = append(helmArgs, environmentIDPOverrides(environmentIDPProfileFromConfig())...)
 	secretsValues, err := platformSecretsOverrides(cfg.SecretStore)
 	if err != nil {
 		return nil, err

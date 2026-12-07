@@ -20,7 +20,7 @@ go build -o aectl .  # build CLI
 | `internal/config/` | Viper config defaults and init |
 | `internal/idpclaims/` | Resolves the `platform.idp.claims` block: a preset (data files in `presets/`), then the values that the caller lays over it. `platformIDPClaims` (`cmd/platform_idp.go`) supplies the config keys of the loaded config |
 | `internal/oidc/` | Reads an IdP's endpoints from its OIDC discovery document: the platform IdP's at its public URL (`Discover`), an environment IdP's through a port-forward (`DiscoverVia`). `Endpoints.OnBase` puts the same paths on another address: an IdP's in-cluster Service, or the HTTPS gateway through which the environment Thunders fetch the platform IdP's keys |
-| `internal/envidp/` | Installs the environment-tier Thunder + its binding record + the environment's API Platform gateway — see deployments/design/two-tier-thunder.md. The gateway's install publishes the name of its key manager for the IdP on the Environment (`idpKeyManagerAnnotation`, `gateway.go`). aep-api pins each API behind sign-in to that name, and refuses the deploy if the Environment has none. Org/env come from oc.default_org_namespace/oc.pipeline_source_environment (cmd.ocOrgNamespace/ocPipelineSourceEnvironment); no runtime dependency on Agent Manager |
+| `internal/envidp/` | Installs the environment's IdP tier — a ThunderID AE administers (`environment.idp.objects: thunder`) or, for an IdP its admin runs (`imported`), only the record of it — then its binding record and the environment's API Platform gateway — see deployments/design/two-tier-thunder.md. The gateway's install publishes the name of its key manager for the IdP on the Environment (`idpKeyManagerAnnotation`, `gateway.go`). aep-api pins each API behind sign-in to that name, and refuses the deploy if the Environment has none. Org/env come from oc.default_org_namespace/oc.pipeline_source_environment (cmd.ocOrgNamespace/ocPipelineSourceEnvironment); no runtime dependency on Agent Manager |
 
 ## Config
 
@@ -60,6 +60,22 @@ from the environment: each command that validates a config stops if an
 value and its layer. With `none`, a required value that is not set stops the
 command. `aectl` passes the values to the chart. Every reader of the IdP's
 tokens reads by them.
+
+The `environment.idp.*` block is the IdP of the apps AE builds, one profile
+for the install (`environmentIDPProfileFromConfig`, `cmd/environment_idp.go`):
+`objects` (`thunder`, the default, or `imported`), `issuer`, `audience_rule`
+(`resource`, the default, or `client-id`) and `scope_prefix`.
+`environmentIDPRules` (`internal/config/config.go`) refuses on `thunder` the
+`client-id` rule, a scope prefix and an issuer, and requires an https issuer
+on `imported`. `refuseImportedUntilAdminFlow` refuses `imported` until its
+admin flow is built. `environmentIDPOverrides` writes the chart's
+`environmentIdp.*` values on `platform install` and `platform update`, with
+the prefix's braces escaped for `--set-string`. With `imported`,
+`platform install` reads the issuer's discovery document before it changes
+the cluster (`discoverImportedIDP`), `envidp.Install` installs no ThunderID
+and writes the binding record from that document
+(`writeImportedBindingRecord`), and the sign-in operator gets
+`objects=imported` and no wait for a binding Secret (`runAddonInstall`).
 
 ## Thunder clients and seeds
 
