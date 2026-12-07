@@ -413,9 +413,18 @@ func (r *Reconciler) markError(ctx context.Context, app *v1alpha1.IDPApplication
 
 // markWaiting records an app that has no sign-in client yet. Its client id,
 // issuer and JWKS address are cleared, so the outputs that read them stay "not
-// resolved" rather than resolving to an old or empty value. No requeue: the
-// change that ends the wait (spec.clientId set) re-queues the CR itself.
+// resolved" rather than resolving to an old or empty value. An app that was
+// ready before (its admin cleared the id) also loses its published ConfigMap,
+// and OpenChoreo is nudged so its snapshot drops the old outputs now. No
+// requeue: the change that ends the wait (spec.clientId set) re-queues the CR
+// itself.
 func (r *Reconciler) markWaiting(ctx context.Context, app *v1alpha1.IDPApplication, waiting string) (ctrl.Result, error) {
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Name: app.Name + oauthConfigMapSuffix, Namespace: app.Namespace,
+	}}
+	if err := client.IgnoreNotFound(r.Delete(ctx, cm)); err != nil {
+		return ctrl.Result{}, fmt.Errorf("remove the published ConfigMap of a client that is gone: %w", err)
+	}
 	app.Status.Ready = false
 	app.Status.Message = waiting
 	app.Status.ClientID = ""
@@ -425,6 +434,7 @@ func (r *Reconciler) markWaiting(ctx context.Context, app *v1alpha1.IDPApplicati
 	if err := r.Status().Update(ctx, app); err != nil {
 		return ctrl.Result{}, err
 	}
+	r.nudgeRenderedRelease(ctx, app)
 	return ctrl.Result{}, nil
 }
 

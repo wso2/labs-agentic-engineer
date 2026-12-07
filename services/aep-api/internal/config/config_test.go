@@ -556,6 +556,9 @@ func TestLoad_EnvironmentIDPScopePrefix(t *testing.T) {
 	} {
 		t.Run(name+" is refused by name", func(t *testing.T) {
 			setMinimalEnv(t)
+			// imported, so the refusal is the prefix's own rule, not the
+			// ThunderID one that refuses every prefix.
+			t.Setenv("ENVIRONMENT_IDP_OBJECTS", "imported")
 			t.Setenv("ENVIRONMENT_IDP_SCOPE_PREFIX", env)
 			_, err := Load()
 			if err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_SCOPE_PREFIX") {

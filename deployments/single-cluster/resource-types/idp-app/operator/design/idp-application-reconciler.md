@@ -228,7 +228,10 @@ the resource type:
   JWKS address are the binding record's. Until `spec.clientId` is set the CR is
   `Ready=false` with the message "waiting for the sign-in client id", and its
   `clientId`, `issuer` and `jwksUrl` stay unset, so the resource type's outputs
-  stay unresolved instead of resolving to an empty value. A delete releases the
+  stay unresolved instead of resolving to an empty value. If the admin clears
+  the id of a ready app, the operator also deletes its `<cr-name>-oauth`
+  ConfigMap and nudges the RenderedRelease, so no consumer keeps the old
+  client. A delete releases the
   CR without a call. Redirect addresses and browser origins are the admin's to
   set on the client.
 

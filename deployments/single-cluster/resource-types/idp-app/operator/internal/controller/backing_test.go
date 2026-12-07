@@ -180,6 +180,11 @@ func TestImported_AClearedClientIDWaitsAgain(t *testing.T) {
 	if got.Status.Ready || got.Status.ClientID != "" {
 		t.Errorf("Status = ready %v, clientId %q; want waiting with no id", got.Status.Ready, got.Status.ClientID)
 	}
+	var cm corev1.ConfigMap
+	err := cl.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: "web" + oauthConfigMapSuffix}, &cm)
+	if !apierrors.IsNotFound(err) {
+		t.Errorf("the ConfigMap of the cleared client is still published (get err = %v): %v", err, cm.Data)
+	}
 }
 
 // Deleting an imported app releases it without a call: its client is the
