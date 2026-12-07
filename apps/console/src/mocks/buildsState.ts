@@ -17,9 +17,10 @@
  */
 
 import type { ProjectBuild } from "../features/builds/api/builds";
+import type { WaitingReason } from "../features/builds/model/run";
 import { runScript, type RunInput, type RunScript } from "./fixtures/buildRun";
 import { valuesSavedAt } from "./deployGateState";
-import { handedOver, idpScenario, objectsConfirmed } from "./idpSetupState";
+import { addressesConfirmed, handedOver, idpScenario, objectsConfirmed } from "./idpSetupState";
 
 // Each project's builds, as the mock server keeps them: the version, the
 // features it built and the spec each was built from (the provisional list,
@@ -69,10 +70,6 @@ export function scriptOf(build: MockBuild): RunScript {
   return script;
 }
 
-/** Why a run waits for a person in mock mode, if it does. */
-/** Why a run waits for a person in mock mode, if it does. */
-export type MockWait = "idp-objects" | "external-values" | "idp-addresses";
-
 /**
  * How far into its run a build is, in ms, and the wait holding it. The run
  * holds before coding until an admin's IdP has its objects confirmed
@@ -80,18 +77,18 @@ export type MockWait = "idp-objects" | "external-values" | "idp-addresses";
  * (`aep:mock:build-park`), and after the deploy until the web app's
  * addresses are confirmed; each time it goes on from where it held.
  */
-export function clock(build: MockBuild, now = Date.now()): { t: number; wait: MockWait | null } {
+export function clock(build: MockBuild, now = Date.now()): { t: number; wait: WaitingReason | null } {
   const raw = now - build.run.startedAt;
   const script = scriptOf(build);
   const idp = idpScenario() !== null;
   const h = handedOver(build.projectName);
   const deploy = script.validation.created - 1;
-  const holds: { at: number; wait: MockWait; doneAt: number | undefined }[] = [
+  const holds: { at: number; wait: WaitingReason; doneAt: number | undefined }[] = [
     ...(idp
       ? [{ at: script.coding.created - 1, wait: "idp-objects" as const, doneAt: objectsConfirmed(h) ? h.objectsConfirmedAt : undefined }]
       : []),
     { at: deploy, wait: "external-values" as const, doneAt: valuesSavedAt("development") },
-    ...(idp ? [{ at: deploy, wait: "idp-addresses" as const, doneAt: h.addressesConfirmedAt }] : []),
+    ...(idp ? [{ at: deploy, wait: "idp-addresses" as const, doneAt: addressesConfirmed(h) ? h.addressesConfirmedAt : undefined }] : []),
   ];
   let shift = 0;
   for (const hold of holds) {

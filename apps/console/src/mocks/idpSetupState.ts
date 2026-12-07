@@ -25,7 +25,8 @@
 //                  for the objects, then for the web app's addresses
 //   "confirmed"    the admin's IdP, everything handed over: no waits
 //   "changed"      handed over for an earlier list; this version adds and
-//                  removes a role, so a build waits for the objects again
+//                  removes a role and adds a web app, so a build waits for
+//                  the objects again, then for the new web app's addresses
 //   "read-error"   the setup read fails
 //   "submit-error" a submit fails, and nothing is stored
 // What a person submits is kept for the tab's session, per project.
@@ -49,8 +50,10 @@ export function objectsRevision(): string {
   return idpScenario() === "changed" ? "rev-2" : "rev-1";
 }
 
-/** The revision of the web app's addresses: one web app, one origin, never moved in mock mode. */
-export const ADDRESSES_REVISION = "addr-1";
+/** The revision of the web apps' addresses; "changed" adds a web app, so it moves. */
+export function addressesRevision(): string {
+  return idpScenario() === "changed" ? "addr-2" : "addr-1";
+}
 
 /** What a person handed over for one project. */
 export interface IdpHandedOver {
@@ -60,6 +63,8 @@ export interface IdpHandedOver {
   objectsRevision?: string;
   /** When the addresses were confirmed; absent when never. */
   addressesConfirmedAt?: number;
+  /** The addresses' revision then. */
+  addressesRevision?: string;
   clientIds: Record<string, string>;
   /** Per role: the username entered, and whether a password is stored. */
   logins: Record<string, { username: string; passwordStored: boolean }>;
@@ -90,6 +95,7 @@ export function handedOver(projectName: string): IdpHandedOver {
       objectsConfirmedAt: 1,
       objectsRevision: "rev-1", // "changed" now needs rev-2, so it waits
       addressesConfirmedAt: 1,
+      addressesRevision: "addr-1", // "changed" now needs addr-2, so it waits again
       clientIds: { "company-sso": "8f2c1a0e-expenses-web" },
       logins: {
         Employee: { username: "jane@acme.example", passwordStored: true },
@@ -105,6 +111,10 @@ export function handedOver(projectName: string): IdpHandedOver {
 /** Whether the objects list, as it stands now, was confirmed. */
 export function objectsConfirmed(h: IdpHandedOver): boolean {
   return h.objectsConfirmedAt !== undefined && h.objectsRevision === objectsRevision();
+}
+
+export function addressesConfirmed(h: IdpHandedOver): boolean {
+  return h.addressesConfirmedAt !== undefined && h.addressesRevision === addressesRevision();
 }
 
 export function saveHandedOver(projectName: string, value: IdpHandedOver): void {

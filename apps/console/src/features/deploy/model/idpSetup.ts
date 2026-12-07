@@ -22,6 +22,7 @@ import type { components } from "../../../generated/aep-api";
 // sent in one submit. Passwords are write-only, so a draft starts with none;
 // a blank one keeps the stored password.
 
+type IdpSetupView = components["schemas"]["IdpSetupView"];
 type IdpObjects = components["schemas"]["IdpObjects"];
 type IdpChange = components["schemas"]["IdpChange"];
 type Submission = components["schemas"]["IdpObjectsSubmission"];
@@ -33,11 +34,17 @@ export interface IdpObjectsDraft {
 
 const live = <T extends { change?: IdpChange }>(items: readonly T[]): T[] => items.filter((i) => i.change !== "removed");
 
-/** The draft a list opens with: what was entered before, and no password. */
-export function draftFrom(objects: IdpObjects): IdpObjectsDraft {
+/**
+ * The draft a list opens with: what was entered before, and no password.
+ * Given the draft being typed, it keeps what was typed for each item still
+ * on the list, so a list read again does not lose it.
+ */
+export function draftFrom(objects: IdpObjects, typing?: IdpObjectsDraft): IdpObjectsDraft {
   return {
-    clientIds: Object.fromEntries(live(objects.clients).map((c) => [c.dependency, c.clientId ?? ""])),
-    logins: Object.fromEntries(live(objects.testUsers).map((u) => [u.role, { username: u.username ?? "", password: "" }])),
+    clientIds: Object.fromEntries(live(objects.clients).map((c) => [c.dependency, typing?.clientIds[c.dependency] ?? c.clientId ?? ""])),
+    logins: Object.fromEntries(
+      live(objects.testUsers).map((u) => [u.role, typing?.logins[u.role] ?? { username: u.username ?? "", password: "" }]),
+    ),
   };
 }
 
@@ -79,4 +86,17 @@ export function changeMark(change: IdpChange | undefined): { label: string; tone
     default:
       return null;
   }
+}
+
+/**
+ * The environment card's Sign-in setup link: shown only where the IdP is the
+ * admin's and holds something to set up, and marked while a build waits on it.
+ */
+export function signInSetupLink(view: IdpSetupView | undefined): { shown: boolean; awaited: boolean } {
+  if (view?.applies !== true) return { shown: false, awaited: false };
+  const { objects, addresses } = view;
+  return {
+    shown: objects !== undefined || (addresses !== undefined && addresses.state !== "not-deployed"),
+    awaited: objects?.state === "unconfirmed" || addresses?.state === "unconfirmed",
+  };
 }

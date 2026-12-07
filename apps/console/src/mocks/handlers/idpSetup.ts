@@ -20,7 +20,8 @@ import { http, HttpResponse } from "msw";
 import type { components } from "../../generated/aep-api";
 import { mockBuilds, webAppDeployed } from "../buildsState";
 import {
-  ADDRESSES_REVISION,
+  addressesConfirmed,
+  addressesRevision,
   handedOver,
   idpScenario,
   objectsConfirmed,
@@ -36,6 +37,7 @@ import {
 
 type IdpSetupView = components["schemas"]["IdpSetupView"];
 type IdpObjects = components["schemas"]["IdpObjects"];
+type IdpAddresses = components["schemas"]["IdpAddresses"];
 type IdpChange = components["schemas"]["IdpChange"];
 type ApiError = components["schemas"]["Error"];
 
@@ -131,24 +133,34 @@ function objectsOf(projectName: string, h: IdpHandedOver): IdpObjects | undefine
   };
 }
 
+// The web apps' addresses. "changed" adds an approvals web app, marked new
+// until the addresses are confirmed again.
+function webAppsOf(confirmed: boolean): IdpAddresses["webApps"] {
+  const apps: IdpAddresses["webApps"] = [{ component: "expense-webapp", dependency: "company-sso", callback: `${ORIGIN}/callback`, signOut: ORIGIN }];
+  if (idpScenario() === "changed") {
+    const origin = ORIGIN.replace("expense-webapp", "approvals-webapp");
+    apps.push({ component: "approvals-webapp", dependency: "company-sso", callback: `${origin}/callback`, signOut: origin, ...(confirmed ? {} : { change: "new" as const }) });
+  }
+  return apps;
+}
+
 function viewOf(projectName: string, environment: string): IdpSetupView {
   if (!idpScenario()) return { applies: false, environment };
   if (environment !== WRITE_TARGET) {
-    return { applies: true, environment, addresses: { revision: ADDRESSES_REVISION, state: "not-deployed", webApps: [], tryItCallback: TRY_IT_CALLBACK } };
+    return { applies: true, environment, addresses: { revision: addressesRevision(), state: "not-deployed", webApps: [], tryItCallback: TRY_IT_CALLBACK } };
   }
   const h = handedOver(projectName);
   const deployed = webAppDeployed(projectName);
+  const confirmed = addressesConfirmed(h);
   const objects = objectsOf(projectName, h);
   return {
     applies: true,
     environment,
     ...(objects ? { objects } : {}),
     addresses: {
-      revision: ADDRESSES_REVISION,
-      state: !deployed ? "not-deployed" : h.addressesConfirmedAt === undefined ? "unconfirmed" : "confirmed",
-      webApps: deployed
-        ? [{ component: "expense-webapp", dependency: "company-sso", callback: `${ORIGIN}/callback`, signOut: ORIGIN }]
-        : [],
+      revision: addressesRevision(),
+      state: !deployed ? "not-deployed" : confirmed ? "confirmed" : "unconfirmed",
+      webApps: deployed ? webAppsOf(confirmed) : [],
       tryItCallback: TRY_IT_CALLBACK,
       confirmedAt: h.addressesConfirmedAt ? new Date(h.addressesConfirmedAt).toISOString() : null,
       confirmedBy: h.addressesConfirmedAt ? "Sam Lee" : "",
@@ -207,10 +219,10 @@ export const idpSetupHandlers = [
     if (idpScenario() === "submit-error") return refuse(500, { code: "internal", message: "Couldn't confirm the addresses. Nothing was stored." });
     const body = (await request.json()) as components["schemas"]["IdpAddressesConfirmation"];
     if (!webAppDeployed(projectName)) return refuse(409, { code: "conflict", message: "No web app is deployed yet, so there is no address to confirm." });
-    if (body.revision !== ADDRESSES_REVISION) {
+    if (body.revision !== addressesRevision()) {
       return refuse(409, { code: "conflict", message: "An address changed since you opened it. Read them again before you confirm." });
     }
-    saveHandedOver(projectName, { ...handedOver(projectName), addressesConfirmedAt: Date.now() });
+    saveHandedOver(projectName, { ...handedOver(projectName), addressesConfirmedAt: Date.now(), addressesRevision: body.revision });
     return HttpResponse.json<IdpSetupView>(viewOf(projectName, environmentOf(request)));
   }),
 ];

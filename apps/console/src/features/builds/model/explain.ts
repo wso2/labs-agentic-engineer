@@ -286,20 +286,27 @@ function signInSetup(environment: { name: string }, addresses: boolean): Explana
   };
 }
 
+/** Each person wait's title, on the Build card's status and its notice. */
+export const PERSON_WAIT_TITLE: Record<PersonWait, string> = {
+  "idp-objects": "Waiting for sign-in setup",
+  "idp-addresses": "Waiting for the sign-in addresses",
+  unknown: "Waiting",
+};
+
 /** A wait for a person other than the deploy gate's values (ADR-0006). */
 function personWaitExplanation(wait: PersonWait, environment: { name: string; label: string } | null): Explanation {
   const where = environment?.label ?? "the first environment";
   if (wait === "unknown") {
     return {
       tone: "warning",
-      title: "Waiting",
+      title: PERSON_WAIT_TITLE.unknown,
       body: "This build waits for something this console cannot show yet. It resumes on its own once that is given.",
     };
   }
   const addresses = wait === "idp-addresses";
   return {
     tone: "warning",
-    title: addresses ? "Waiting for the sign-in addresses" : "Waiting for sign-in setup",
+    title: PERSON_WAIT_TITLE[wait],
     body: addresses
       ? `Deployed. Before validation signs in, the admin of ${where}'s identity provider adds the web app's addresses to its sign-in client, and you confirm them on Sign-in setup; the run then resumes on its own.`
       : `Nothing is coded yet. ${where}'s identity provider is run by its own admin: they create what this version needs, and you enter it on Sign-in setup; the run then resumes on its own.`,

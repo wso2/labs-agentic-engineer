@@ -33,6 +33,7 @@ import { useBuildCard, type BuildCardData } from "../hooks/useBuildCard";
 import { useBuildOutcome, type BuildOutcome } from "../hooks/useBuildOutcome";
 import { useNextInterview } from "../hooks/useNextInterview";
 import { fixedBy, isBuilding } from "../model/ledger";
+import { PERSON_WAIT_TITLE } from "../model/explain";
 import { buildCardSteps, nextSteps, startedNote } from "../model/nextSteps";
 import { runStatus } from "../model/phases";
 import { isAgentStreaming, mergedCycle, settledLabel } from "../model/run";
@@ -99,18 +100,12 @@ function BuildActions({
   );
 }
 
-const WAIT_STATUS: Record<NonNullable<BuildCardData["wait"]>, string> = {
-  "idp-objects": "Waiting for sign-in setup",
-  "idp-addresses": "Waiting for the sign-in addresses",
-  unknown: "Waiting",
-};
-
 function Summary({ data, version, outcome }: { data: BuildCardData; version: string; outcome: BuildOutcome["outcome"] }) {
   const { build, summary, steps } = data;
   const status = data.park
     ? { text: "Waiting for configuration", tone: "warning" as const }
     : data.wait
-      ? { text: WAIT_STATUS[data.wait], tone: "warning" as const }
+      ? { text: PERSON_WAIT_TITLE[data.wait], tone: "warning" as const }
       : runStatus(data.runState, steps, outcome);
   const tally = taskTally(data.tasks.data ?? [], data.claims);
   const facts = [

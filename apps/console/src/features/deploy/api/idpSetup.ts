@@ -18,22 +18,20 @@
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { client } from "../../../api/client";
-import { apiErrorMessage } from "../../../api/errors";
+import { apiErrorMessage, ApiRequestError } from "../../../api/errors";
 import type { components } from "../../../generated/aep-api";
 import { runKeys } from "../../builds/api/runs";
+import { deployKeys } from "./deploy";
 
 // The Sign-in setup card's reads and writes (#1007): what an environment's IdP
 // must hold when its objects are the admin's, and what a person hands AE.
 
 export type IdpSetupView = components["schemas"]["IdpSetupView"];
 
-const idpSetupKey = (projectName: string, environment: string) =>
-  ["projects", projectName, "idp-setup", environment] as const;
-
 /** What the environment's IdP must hold for the project; `applies` is false when AE runs that IdP. */
 export function useIdpSetup(projectName: string, environment: string) {
   return useQuery({
-    queryKey: idpSetupKey(projectName, environment),
+    queryKey: deployKeys.idpSetup(projectName, environment),
     queryFn: async () => {
       const { data, error } = await client.GET("/projects/{projectName}/idp-setup", {
         params: { path: { projectName }, query: { environment } },
@@ -47,9 +45,19 @@ export function useIdpSetup(projectName: string, environment: string) {
 
 // A submit can release a waiting build and changes the logins Try it offers.
 function afterSubmit(queryClient: QueryClient, projectName: string, environment: string, view: IdpSetupView) {
-  queryClient.setQueryData(idpSetupKey(projectName, environment), view);
+  queryClient.setQueryData(deployKeys.idpSetup(projectName, environment), view);
   void queryClient.invalidateQueries({ queryKey: runKeys.all(projectName) });
-  void queryClient.invalidateQueries({ queryKey: ["projects", projectName, "roles"] });
+  void queryClient.invalidateQueries({ queryKey: deployKeys.roles(projectName) });
+}
+
+/** A submit refused because the list or the addresses changed since they were read (409). */
+export function isStaleSubmit(error: Error | null): boolean {
+  return error instanceof ApiRequestError && error.code === "conflict";
+}
+
+// A stale submit reads the setup again, so the card shows what changed.
+function afterError(queryClient: QueryClient, projectName: string, environment: string, error: Error) {
+  if (isStaleSubmit(error)) void queryClient.invalidateQueries({ queryKey: deployKeys.idpSetup(projectName, environment) });
 }
 
 /** Hand AE the admin's client ids and test logins, and confirm the list. */
@@ -61,10 +69,11 @@ export function useSubmitIdpObjects(projectName: string, environment: string) {
         params: { path: { projectName }, query: { environment } },
         body,
       });
-      if (error || data === undefined) throw new Error(apiErrorMessage(error, "Couldn't save the sign-in setup"));
+      if (error || data === undefined) throw new ApiRequestError(error, "Couldn't save the sign-in setup");
       return data;
     },
     onSuccess: (view) => afterSubmit(queryClient, projectName, environment, view),
+    onError: (error) => afterError(queryClient, projectName, environment, error),
   });
 }
 
@@ -77,9 +86,10 @@ export function useConfirmIdpAddresses(projectName: string, environment: string)
         params: { path: { projectName }, query: { environment } },
         body: { revision },
       });
-      if (error || data === undefined) throw new Error(apiErrorMessage(error, "Couldn't confirm the addresses"));
+      if (error || data === undefined) throw new ApiRequestError(error, "Couldn't confirm the addresses");
       return data;
     },
     onSuccess: (view) => afterSubmit(queryClient, projectName, environment, view),
+    onError: (error) => afterError(queryClient, projectName, environment, error),
   });
 }

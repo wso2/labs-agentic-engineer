@@ -50,7 +50,8 @@ no PRD entry for it in this repo.
 `get-idp-setup`, `put-idp-setup-objects` and `confirm-idp-setup-addresses`
 under `/projects/{projectName}/idp-setup`, with `?environment=`. A submit
 carries the `revision` it read, so a list that changed meanwhile is refused
-(409). The contract says `idp`, the card says "sign-in": a machine client
+(409); the card then reads it again, keeps what the person typed for each
+item still listed, and says what happened. The contract says `idp`, the card says "sign-in": a machine client
 does not sign in, and the API names must stay true when machine clients join
 the list.
 
@@ -59,7 +60,8 @@ the list.
 `localStorage.setItem("aep:mock:idp-setup", scenario)`, where scenario is
 `imported` (nothing handed over: a build waits for the objects, then the
 addresses), `confirmed`, `changed` (a version added, changed and removed a
-role), `read-error` or `submit-error`; unset is an IdP AE runs. With
+role, and added a web app whose addresses wait again), `read-error` or
+`submit-error`; unset is an IdP AE runs. With
 `aep:mock:build-park` set to `values`, a build also waits at the deploy gate
 until Xero has its values on Development's Configure card
 (`mocks/deployGateState.ts`). Only

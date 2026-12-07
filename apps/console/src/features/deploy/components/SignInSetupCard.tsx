@@ -24,7 +24,7 @@ import { stamp } from "../../../lib/stamp";
 import { CardOverlay } from "../../projects/components/CardOverlay";
 import { SecretField } from "../../settings/components/CredentialField";
 import { useEnvironments } from "../api/deploy";
-import { useConfirmIdpAddresses, useIdpSetup, useSubmitIdpObjects, type IdpSetupView } from "../api/idpSetup";
+import { isStaleSubmit, useConfirmIdpAddresses, useIdpSetup, useSubmitIdpObjects, type IdpSetupView } from "../api/idpSetup";
 import { useDeployBoard } from "../useDeployBoard";
 import { backToBuild } from "../model/fromBuild";
 import { changeMark, draftFrom, missingFrom, submissionOf, type IdpObjectsDraft } from "../model/idpSetup";
@@ -110,8 +110,9 @@ function ObjectsSection({ projectName, environment, objects }: { projectName: st
   const submit = useSubmitIdpObjects(projectName, environment);
   const [draft, setDraft] = useState<IdpObjectsDraft>(() => draftFrom(objects));
   const [saved, setSaved] = useState(false);
-  // A new list (another version, or a change since the last submit) starts a new draft.
-  useEffect(() => setDraft(draftFrom(objects)), [objects.revision]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A new list (another version, or a change since the card read it) keeps
+  // what was typed for each item still on it.
+  useEffect(() => setDraft((typing) => draftFrom(objects, typing)), [objects.revision]); // eslint-disable-line react-hooks/exhaustive-deps
   const missing = missingFrom(objects, draft);
 
   return (
@@ -229,7 +230,13 @@ function ObjectsSection({ projectName, environment, objects }: { projectName: st
         })}
       </Rows>
 
-      {submit.isError && <Alert severity="error">{submit.error.message}</Alert>}
+      {submit.isError && (
+        <Alert severity={isStaleSubmit(submit.error) ? "warning" : "error"}>
+          {isStaleSubmit(submit.error)
+            ? "The list changed since you opened it. It is shown again, with what you entered; check it and submit."
+            : submit.error.message}
+        </Alert>
+      )}
       {saved && <Alert severity="success">Saved. The logins are posted on the build&apos;s issue, and a waiting build goes on.</Alert>}
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
         <Button
@@ -315,7 +322,13 @@ function AddressesSection({
           <Alert severity="info">
             Before you confirm, try signing in as a test user. If it works, the client knows these addresses.
           </Alert>
-          {confirm.isError && <Alert severity="error">{confirm.error.message}</Alert>}
+          {confirm.isError && (
+            <Alert severity={isStaleSubmit(confirm.error) ? "warning" : "error"}>
+              {isStaleSubmit(confirm.error)
+                ? "The addresses changed since you opened them. They are shown again; add any new one to the client, then confirm."
+                : confirm.error.message}
+            </Alert>
+          )}
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
             <Button variant="outlined" disabled={!onTry} onClick={() => onTry?.()}>
               Try signing in

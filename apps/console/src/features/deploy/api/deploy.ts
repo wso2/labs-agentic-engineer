@@ -37,7 +37,7 @@ type DependencyReadiness = components["schemas"]["ProjectDependencyReadiness"];
 const MOVING_POLL_MS = 5_000;
 const SETTLED_POLL_MS = 30_000;
 
-const deployKeys = {
+export const deployKeys = {
   environments: () => ["environments"] as const,
   status: (projectName: string) => ["projects", projectName, "status"] as const,
   components: (projectName: string) => ["projects", projectName, "components"] as const,
@@ -49,6 +49,7 @@ const deployKeys = {
     ["projects", projectName, "dependencies", "readiness", environment] as const,
   designDependencies: (projectName: string) => ["projects", projectName, "design", "dependencies"] as const,
   roles: (projectName: string) => ["projects", projectName, "roles"] as const,
+  idpSetup: (projectName: string, environment: string) => ["projects", projectName, "idp-setup", environment] as const,
 };
 
 /**
