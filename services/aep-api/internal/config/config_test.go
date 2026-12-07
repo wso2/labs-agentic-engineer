@@ -412,6 +412,8 @@ func TestLoad_EnvironmentIDPAudienceRule(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			setMinimalEnv(t)
+			// imported: the client-id rule is refused on a ThunderID.
+			t.Setenv("ENVIRONMENT_IDP_OBJECTS", "imported")
 			t.Setenv("ENVIRONMENT_IDP_AUDIENCE_RULE", tc.env)
 			cfg, err := Load()
 			if err != nil {
@@ -476,6 +478,20 @@ func TestLoad_EnvironmentIDPObjects(t *testing.T) {
 			t.Fatalf("Load error = %v, want one naming ENVIRONMENT_IDP_OBJECTS", err)
 		}
 	})
+	// A ThunderID cannot put the client id in `aud` or issue a prefixed scope,
+	// so either setting beside thunder is refused by name.
+	t.Run("thunder refuses the client-id rule and a scope prefix", func(t *testing.T) {
+		for name, set := range map[string]func(*Config){
+			"client-id rule": func(c *Config) { c.EnvironmentIDP.AudienceRule = AudienceRuleClientID },
+			"scope prefix":   func(c *Config) { c.EnvironmentIDP.ScopePrefix = "{project}:" },
+		} {
+			c := validConfig()
+			set(&c)
+			if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_OBJECTS is thunder") {
+				t.Errorf("%s: Validate() = %v, want an error naming ENVIRONMENT_IDP_OBJECTS", name, err)
+			}
+		}
+	})
 	t.Run("a config with no value is refused", func(t *testing.T) {
 		c := validConfig()
 		c.EnvironmentIDP.Objects = ""
@@ -507,6 +523,8 @@ func TestLoad_EnvironmentIDPScopePrefix(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			setMinimalEnv(t)
+			// imported: a prefix is refused on a ThunderID.
+			t.Setenv("ENVIRONMENT_IDP_OBJECTS", "imported")
 			t.Setenv("ENVIRONMENT_IDP_SCOPE_PREFIX", tc.env)
 			cfg, err := Load()
 			if err != nil {

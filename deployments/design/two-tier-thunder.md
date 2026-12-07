@@ -122,9 +122,13 @@ because AE holds no credential for it. The operator refuses a record written
 for another `objects` than its setting; aep-api, set to `thunder`, refuses a
 record with no credential, and set to `imported` reads no directory at all.
 aectl removes any other ConfigMap labelled for the same environment before it
-writes one.
-aectl refuses `imported` until its admin flow (the roles gate's form, and the
-console screen for the sign-in client id and the test logins) is built.
+writes one. That does not make a change of `objects` on an installed cluster
+work: the gateway is rendered only when its release is first installed, so it
+keeps its first key manager. A change of `objects` is made on a new cluster.
+
+aectl refuses `imported`: the admin flow it needs (the roles gate's form, and
+the console screen for the sign-in client id and the test logins) is not in
+this aectl.
 
 Consumers in the code: `idp-app-operator`'s target resolution in
 `single-cluster/resource-types/idp-app/operator/`; `aep-api`'s in

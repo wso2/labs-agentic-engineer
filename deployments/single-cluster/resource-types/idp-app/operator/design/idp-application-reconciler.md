@@ -22,9 +22,9 @@ implementation rather than part of the platform install).
 ## Resolving the target
 
 The operator holds no Thunder of its own — no address, no credential, no
-default. Each pass resolves the instance for the CR from the **binding record**
-that `deployments/scripts/setup-environment-thunder.sh <org> <env>` writes for
-every environment that has a Thunder (`internal/controller/binding.go`):
+default. Each pass resolves the IdP for the CR from the **binding record**
+that `aectl platform install` writes for the environment it configures
+(`internal/controller/binding.go`):
 
 1. The CR's `openchoreo.dev/namespace` (the organization) and
    `openchoreo.dev/environment` labels give the coordinates. OpenChoreo's
@@ -43,7 +43,7 @@ every environment that has a Thunder (`internal/controller/binding.go`):
    rather than reported as a Secret that does not exist.
 
 Zero matches is not an error condition of the operator: the CR reports
-`ready=false` with a message naming the labels it looked for and the script
+`ready=false` with a message naming the labels it looked for and the command
 that writes them, and requeues. Two matches is an ambiguity the operator
 refuses to guess at.
 

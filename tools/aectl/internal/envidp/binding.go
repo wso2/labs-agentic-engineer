@@ -213,9 +213,14 @@ func writeImportedBindingRecord(ctx context.Context, c clients, cfg Config) erro
 
 // removeOtherBindingConfigMaps deletes every binding ConfigMap of (org, env)
 // outside keepNamespace. The operator selects a record by its labels and
-// refuses two, so an install that changed where its record lives — a ThunderID
-// namespace before, the operator's namespace now, or the reverse — would
-// otherwise leave the environment's apps unable to sign in.
+// refuses two, so a record left where an earlier install wrote it — a ThunderID
+// namespace, or the operator's namespace — would leave the environment's apps
+// unable to sign in.
+//
+// This does not make a change of environment.idp.objects on an installed
+// cluster work: the gateway is rendered only when its release is first
+// installed, so its key manager stays the one of the first install. A change
+// of objects is made on a new cluster.
 func removeOtherBindingConfigMaps(ctx context.Context, c clients, cfg Config, keepNamespace string) error {
 	list, err := c.k8s.CoreV1().ConfigMaps("").List(ctx, metav1.ListOptions{
 		LabelSelector: labels.SelectorFromSet(bindingLabels(cfg.Org, cfg.Env)).String(),

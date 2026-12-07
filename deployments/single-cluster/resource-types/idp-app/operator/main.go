@@ -20,12 +20,12 @@
 // election off) watching IDPApplications in ALL namespaces and publishes
 // the assigned client_id and the instance's issuer back as a ConfigMap.
 //
-// The operator has NO Thunder of its own. Every target — its address, its
-// resource indicator and the credential to reach it — comes from the binding
-// record that deployments/scripts/setup-environment-thunder.sh writes per (org,
-// environment): a ConfigMap labelled aep.wso2.com/kind=idp-binding in that
-// environment's Thunder namespace, plus a mirror of its Secret in this
-// operator's own namespace. See internal/controller/binding.go.
+// The operator has NO IdP of its own. Every target — its address and, for a
+// ThunderID AE administers, its resource indicator and the credential to reach
+// it — comes from the binding record that aectl platform install writes per
+// (org, environment): a ConfigMap labelled aep.wso2.com/kind=idp-binding, plus,
+// for a ThunderID, a mirror of its Secret in this operator's own namespace.
+// See internal/controller/binding.go.
 package main
 
 import (

@@ -179,7 +179,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	app.Status.ClientID = clientID
 	app.Status.Issuer = target.Issuer
 	app.Status.JWKSURL = target.jwksURL()
-	app.Status.AdminURL = target.AdminURL
+	// Only a ThunderID record has an admin address. An imported app keeps
+	// what was recorded before, so a client left on a ThunderID by an earlier
+	// setting is still reported when the app is deleted.
+	if target.AdminURL != "" {
+		app.Status.AdminURL = target.AdminURL
+	}
 	app.Status.Message = ""
 	if originsErr != nil {
 		app.Status.Message = "browser origins not registered: " + originsErr.Error()
@@ -284,8 +289,11 @@ func (r *Reconciler) nudgeRenderedRelease(ctx context.Context, app *v1alpha1.IDP
 	}
 }
 
-// reconcileDelete removes the backing Thunder app and drops the finalizer.
-// The published ConfigMap is garbage-collected via its owner reference.
+// reconcileDelete hands a CR under deletion to its backing, which removes what
+// the operator created for it and drops the finalizer. The published ConfigMap
+// is garbage-collected via its owner reference. An imported app's client is the
+// IdP admin's, so its backing only releases the CR; the rest of this comment is
+// the ThunderID backing's delete (removeFromThunder).
 //
 // The app has to be removed from the SAME instance it was created on, and the
 // credential for any instance lives only in that instance's binding Secret. So
@@ -298,7 +306,7 @@ func (r *Reconciler) nudgeRenderedRelease(ctx context.Context, app *v1alpha1.IDP
 // "Unusable" splits in two, and the split is the whole point. A binding
 // ConfigMap that exists but whose Secret is missing or incomplete is
 // REPAIRABLE: the instance is still there, the credential can be re-mirrored by
-// re-running setup-environment-thunder.sh, so the delete keeps the finalizer
+// re-running aectl platform install, so the delete keeps the finalizer
 // and retries. A binding ConfigMap that is ABSENT (or now names a different
 // instance) means the (org, env) no longer has the Thunder this app was
 // registered on — remove-environment-thunder.sh deletes the record together
@@ -310,19 +318,14 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, app *v1alpha1.IDPAppli
 	if !controllerutil.ContainsFinalizer(app, idpAppFinalizer) {
 		return ctrl.Result{}, nil
 	}
+	return r.backing().remove(ctx, app)
+}
+
+// removeFromThunder is the ThunderID backing's delete: the paths described on
+// reconcileDelete.
+func (r *Reconciler) removeFromThunder(ctx context.Context, app *v1alpha1.IDPApplication) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	name := clientIDForApp(app)
-
-	// An imported app's client is the IdP admin's: there is nothing for the
-	// operator to delete, and no credential it could delete with.
-	if r.objects() == ObjectsImported {
-		if app.Status.AdminURL != "" {
-			logger.Error(nil, "deleting an IDPApplication registered on a ThunderID before the install's "+
-				"objects setting became imported — the application is left behind on that instance",
-				"thunderApp", name, "registeredOn", app.Status.AdminURL)
-		}
-		return r.dropFinalizer(ctx, app)
-	}
 
 	org, env := orgEnvOf(app)
 	target, err := r.resolveTarget(ctx, org, env)

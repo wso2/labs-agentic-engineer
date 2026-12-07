@@ -19,6 +19,9 @@ package controller
 import (
 	"context"
 
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
 	v1alpha1 "github.com/wso2/aep/idp-app-operator/api/v1alpha1"
 )
 
@@ -48,12 +51,15 @@ type backing interface {
 	// syncOrigins lets the browser origins of every app in (org, env) call the
 	// IdP, where the operator owns that setting.
 	syncOrigins(ctx context.Context, target idpTarget, org, env string) error
+	// remove takes a CR under deletion that still holds the finalizer, removes
+	// what the operator created for it, and releases it.
+	remove(ctx context.Context, app *v1alpha1.IDPApplication) (ctrl.Result, error)
 }
 
 // backing returns the backing for the operator's objects setting.
 func (r *Reconciler) backing() backing {
 	if r.objects() == ObjectsImported {
-		return importedBacking{}
+		return importedBacking{r: r}
 	}
 	return thunderBacking{r: r}
 }
@@ -82,10 +88,14 @@ func (b thunderBacking) syncOrigins(ctx context.Context, target idpTarget, org, 
 	return b.r.syncBrowserOrigins(ctx, target, org, env)
 }
 
+func (b thunderBacking) remove(ctx context.Context, app *v1alpha1.IDPApplication) (ctrl.Result, error) {
+	return b.r.removeFromThunder(ctx, app)
+}
+
 // importedBacking takes the client the IdP's admin created: its id is the
 // app's spec.clientId. It calls nothing on the IdP. The redirect addresses
 // and browser origins are the admin's to set on the client.
-type importedBacking struct{}
+type importedBacking struct{ r *Reconciler }
 
 func (importedBacking) ensure(_ context.Context, app *v1alpha1.IDPApplication, _ idpTarget) (string, string, error) {
 	if app.Spec.ClientID == "" {
@@ -95,3 +105,15 @@ func (importedBacking) ensure(_ context.Context, app *v1alpha1.IDPApplication, _
 }
 
 func (importedBacking) syncOrigins(context.Context, idpTarget, string, string) error { return nil }
+
+// remove releases the CR: its client is the IdP admin's, and there is no
+// credential to delete with. An app registered on a ThunderID before the
+// install's setting became imported is reported, since its client stays there.
+func (b importedBacking) remove(ctx context.Context, app *v1alpha1.IDPApplication) (ctrl.Result, error) {
+	if app.Status.AdminURL != "" {
+		log.FromContext(ctx).Error(nil, "deleting an IDPApplication registered on a ThunderID before the install's "+
+			"objects setting became imported — the application is left behind on that instance",
+			"thunderApp", clientIDForApp(app), "registeredOn", app.Status.AdminURL)
+	}
+	return b.r.dropFinalizer(ctx, app)
+}

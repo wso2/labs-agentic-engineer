@@ -441,7 +441,20 @@ type EnvironmentIDPConfig struct {
 func (e EnvironmentIDPConfig) errors() []string {
 	errs := e.ScopePrefix.errors()
 	switch e.Objects {
-	case EnvironmentObjectsThunder, EnvironmentObjectsImported:
+	case EnvironmentObjectsThunder:
+		// A ThunderID honours `resource` and names a scope by its resource
+		// and action: it neither puts the client id in `aud` nor issues a
+		// prefixed scope, so either setting would refuse every call to an API
+		// behind sign-in with nothing saying why.
+		if e.AudienceRule == AudienceRuleClientID {
+			errs = append(errs, fmt.Sprintf("ENVIRONMENT_IDP_AUDIENCE_RULE=%s is not possible when ENVIRONMENT_IDP_OBJECTS is %s: "+
+				"a ThunderID puts the project's identifier in `aud`", AudienceRuleClientID, EnvironmentObjectsThunder))
+		}
+		if e.ScopePrefix != "" {
+			errs = append(errs, fmt.Sprintf("ENVIRONMENT_IDP_SCOPE_PREFIX is not possible when ENVIRONMENT_IDP_OBJECTS is %s: "+
+				"a ThunderID cannot issue a prefixed scope", EnvironmentObjectsThunder))
+		}
+	case EnvironmentObjectsImported:
 	default:
 		errs = append(errs, fmt.Sprintf("ENVIRONMENT_IDP_OBJECTS must be %q or %q, got %q",
 			EnvironmentObjectsThunder, EnvironmentObjectsImported, e.Objects))

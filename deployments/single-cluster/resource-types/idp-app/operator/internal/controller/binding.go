@@ -162,9 +162,9 @@ func (r *Reconciler) resolveTarget(ctx context.Context, org, env string) (idpTar
 	case 0:
 		return idpTarget{}, fmt.Errorf(
 			"%w for org=%s env=%s: expected a ConfigMap labelled %s=%s,%s=%s,%s=%s — "+
-				"run deployments/scripts/setup-environment-thunder.sh %s %s",
+				"aectl platform install writes it for the environment it configures",
 			errNoBinding, org, env,
-			labelBindingKind, bindingKind, labelBindingOrg, org, labelBindingEnv, env, org, env)
+			labelBindingKind, bindingKind, labelBindingOrg, org, labelBindingEnv, env)
 	case 1:
 		// the one good case
 	default:
@@ -184,8 +184,8 @@ func (r *Reconciler) resolveTarget(ctx context.Context, org, env string) (idpTar
 	}
 	if recorded != r.objects() {
 		return idpTarget{}, fmt.Errorf(
-			"IdP binding %s was written for %s=%q, but this operator's setting is %q — "+
-				"the install and the operator disagree on who creates the IdP's objects",
+			"IdP binding %s was written for %s=%q, but this operator's ENVIRONMENT_IDP_OBJECTS is %q — "+
+				"the install and the operator disagree on who creates the IdP's objects (environment.idp.objects)",
 			from, keyObjects, recorded, r.objects())
 	}
 	tgt := idpTarget{
@@ -231,8 +231,8 @@ func (r *Reconciler) resolveTarget(ctx context.Context, org, env string) (idpTar
 		if apierrors.IsNotFound(err) {
 			return idpTarget{}, fmt.Errorf(
 				"IdP binding %s names Secret %s/%s, which does not exist — "+
-					"re-run deployments/scripts/setup-environment-thunder.sh %s %s to mirror it",
-				from, r.PodNamespace, secretName, org, env)
+					"re-run aectl platform install to mirror it",
+				from, r.PodNamespace, secretName)
 		}
 		return idpTarget{}, fmt.Errorf("read IdP binding Secret %s/%s: %w", r.PodNamespace, secretName, err)
 	}

@@ -139,6 +139,26 @@ func TestImported_TheAdminsClientIDMakesTheAppReady(t *testing.T) {
 	}
 }
 
+// An app registered on a ThunderID before the install's setting became
+// imported keeps that record when it becomes ready, so its delete can still
+// report the client left behind there.
+func TestImported_ReadyKeepsAnEarlierThunderIDRecord(t *testing.T) {
+	app := newApp("ns", "web", v1alpha1.IDPApplicationSpec{Scopes: "openid", ClientID: "AbC123xyz"})
+	app.Status.AdminURL = testAdminURL
+	r, cl, _ := newImportedReconciler(t, importedBindingFor(testOrg, testEnv, importedIssuer, importedJWKS), app)
+
+	if _, err := r.Reconcile(context.Background(), reqFor(app)); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	got := getApp(t, cl, app)
+	if !got.Status.Ready {
+		t.Fatal("Status.Ready = false, want true")
+	}
+	if got.Status.AdminURL != testAdminURL {
+		t.Errorf("Status.AdminURL = %q, want the earlier %q kept", got.Status.AdminURL, testAdminURL)
+	}
+}
+
 // A client id taken away again returns the app to waiting and clears the
 // outputs, rather than leaving the old id published.
 func TestImported_AClearedClientIDWaitsAgain(t *testing.T) {

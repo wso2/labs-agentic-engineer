@@ -516,9 +516,9 @@ func loadEnvFile(path string) error {
 	return scanner.Err()
 }
 
-// audienceRuleOrDefault is the audience rule as configured, or
-// AudienceRuleResource when none is. It is the only place the default is
-// decided; Validate refuses any value that is not a rule.
+// environmentObjectsOrDefault is the objects setting as configured, or
+// EnvironmentObjectsThunder when none is. It is the only place the default is
+// decided; Validate refuses any value that is not one of the two.
 func environmentObjectsOrDefault(raw string) EnvironmentObjects {
 	if objects := strings.TrimSpace(raw); objects != "" {
 		return EnvironmentObjects(objects)
@@ -526,6 +526,9 @@ func environmentObjectsOrDefault(raw string) EnvironmentObjects {
 	return EnvironmentObjectsThunder
 }
 
+// audienceRuleOrDefault is the audience rule as configured, or
+// AudienceRuleResource when none is. It is the only place the default is
+// decided; Validate refuses any value that is not a rule.
 func audienceRuleOrDefault(raw string) AudienceRule {
 	if rule := strings.TrimSpace(raw); rule != "" {
 		return AudienceRule(rule)

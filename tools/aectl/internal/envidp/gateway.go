@@ -452,7 +452,8 @@ func renderGatewayValues(cfg Config, namespace string, km gatewayKeyManager, ass
 		return "", fmt.Errorf("the IdP's endpoints are not known: the gateway's key manager needs its issuer and its JWKS address")
 	}
 	if !km.SkipTLSVerify && !strings.HasPrefix(km.JWKSURL, "https://") {
-		return "", fmt.Errorf("the IdP's JWKS address must be https: %q", km.JWKSURL)
+		return "", fmt.Errorf("the IdP's JWKS address must be https, and the discovery document of "+
+			"environment.idp.issuer names %q", km.JWKSURL)
 	}
 	tmpl, err := template.New("gateway-values").Parse(gatewayValuesTemplate)
 	if err != nil {

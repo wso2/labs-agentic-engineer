@@ -534,7 +534,7 @@ func runAEPInit(cmd *cobra.Command, args []string) error {
 	helmArgs = append(helmArgs, tryItOverrides(tryItPublicURL(), viper.GetString("gateway.hostname"))...)
 	helmArgs = append(helmArgs, aeStudioOverrides(initPlatformNamespace)...)
 	helmArgs = append(helmArgs, platformIDPOverrides(idp)...)
-	helmArgs = append(helmArgs, environmentIDPOverrides(environmentIDPProfileFromConfig())...)
+	helmArgs = append(helmArgs, environmentIDPOverrides(envIDP)...)
 	helmArgs = append(helmArgs, imageTagOverrides(initImageTag)...)
 	helmArgs = append(helmArgs, aeStudioImageOverrides(initAEStudioImageDesignAgent, initAEStudioImageCollab, initAEStudioImageStudioTools)...)
 	if u := viper.GetString("oc.observability_api_url"); u != "" {
