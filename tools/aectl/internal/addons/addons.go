@@ -162,9 +162,10 @@ var Available = []Addon{
 //
 // The only intentional difference from the source is that its prose comments
 // are stripped (they are for whoever edits the type; this literal is shipped
-// to a cluster). `issuer`/`jwks_url` must otherwise match exactly:
-// `${applied.app.status.issuer}`/`${applied.app.status.jwksUrl}`, read from
-// the rendered IDPApplication's live status, not a literal Thunder URL. A
+// to a cluster). `client_id`/`issuer`/`jwks_url` must otherwise match exactly:
+// `${applied.app.status.clientId}`/`${applied.app.status.issuer}`/
+// `${applied.app.status.jwksUrl}`, read from the rendered IDPApplication's
+// live status, not a literal. A
 // literal here once pointed at the single, pre-two-tier-Thunder platform
 // instance; with a per-environment Thunder (internal/envidp), a project's
 // idp-app dependency registers on THAT environment's Thunder, so a
@@ -217,6 +218,9 @@ spec:
         redirectUris:
           type: string
           default: ""
+        clientId:
+          type: string
+          default: ""
   resources:
     - id: app
       readyWhen: '${true}'
@@ -232,9 +236,10 @@ spec:
           scopes: ${parameters.scopes}
           validityPeriod: ${parameters.validityPeriod}
           redirectUris: ${environmentConfigs.redirectUris}
+          clientId: ${environmentConfigs.clientId}
   outputs:
     - name: client_id
-      value: aep-${metadata.namespace}-${metadata.name}
+      value: ${applied.app.status.clientId}
     - name: issuer
       value: ${applied.app.status.issuer}
     - name: jwks_url
