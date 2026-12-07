@@ -18,6 +18,7 @@
 
 import type { ProjectBuild } from "../features/builds/api/builds";
 import { runScript, type RunInput, type RunScript } from "./fixtures/buildRun";
+import { handedOver, idpScenario, objectsConfirmed } from "./idpSetupState";
 
 // Each project's builds, as the mock server keeps them: the version, the
 // features it built and the spec each was built from (the provisional list,
@@ -67,9 +68,49 @@ export function scriptOf(build: MockBuild): RunScript {
   return script;
 }
 
+/** Why a run waits for a person in mock mode, if it does. */
+export type IdpWait = "idp-objects" | "idp-addresses";
+
+/**
+ * How far into its run a build is, in ms, and the wait holding it. On an
+ * install whose environment IdP is the admin's (`aep:mock:idp-setup`), the
+ * run holds before coding until the objects list is confirmed, and before
+ * validation until the web app's addresses are; once confirmed it goes on
+ * from where it held.
+ */
+export function clock(build: MockBuild, now = Date.now()): { t: number; wait: IdpWait | null } {
+  const raw = now - build.run.startedAt;
+  if (!idpScenario()) return { t: raw, wait: null };
+  const script = scriptOf(build);
+  const h = handedOver(build.projectName);
+  const objectsHold = script.coding.created - 1;
+  if (raw < objectsHold) return { t: raw, wait: null };
+  if (!objectsConfirmed(h) || h.objectsConfirmedAt === undefined) return { t: objectsHold, wait: "idp-objects" };
+  const objectsShift = Math.max(0, h.objectsConfirmedAt - (build.run.startedAt + objectsHold));
+  const t = raw - objectsShift;
+  const addressesHold = script.validation.created - 1;
+  if (t < addressesHold) return { t, wait: null };
+  if (h.addressesConfirmedAt === undefined) return { t: addressesHold, wait: "idp-addresses" };
+  const addressesShift = Math.max(0, h.addressesConfirmedAt - (build.run.startedAt + objectsShift + addressesHold));
+  return { t: Math.max(addressesHold, t - addressesShift), wait: null };
+}
+
 /** How far into its run a build is, in ms. */
 export function elapsed(build: MockBuild, now = Date.now()): number {
-  return now - build.run.startedAt;
+  return clock(build, now).t;
+}
+
+/** Whether the build's run got past its deploy by `now`: its version runs in Development from there. */
+function pastDeploy(build: MockBuild, now: number): boolean {
+  return clock(build, now).t >= scriptOf(build).validation.created - 1;
+}
+
+/**
+ * Whether a deployed web app's addresses are known: some run of the project
+ * got past its deploy, or the addresses were confirmed for an earlier one.
+ */
+export function webAppDeployed(projectName: string, now = Date.now()): boolean {
+  return handedOver(projectName).addressesConfirmedAt !== undefined || mockBuilds(projectName).some((b) => pastDeploy(b, now));
 }
 
 /** The project's builds as the mock keeps them, oldest first. */
@@ -94,9 +135,9 @@ export function addBuild(build: MockBuild): void {
   write([...read(), build]);
 }
 
-/** The newest version the mock has built, with its milestone: the deployed one, running in Development. */
+/** The newest version whose run got past its deploy, with its milestone: the one running in Development. */
 export function deployedVersion(projectName: string): { version: string; milestoneNumber: number } | null {
   const now = Date.now();
-  const deployed = mockBuilds(projectName).filter((b) => built(b, now)).at(-1);
+  const deployed = mockBuilds(projectName).filter((b) => pastDeploy(b, now)).at(-1);
   return deployed ? { version: deployed.build.version, milestoneNumber: deployed.run.milestoneNumber } : null;
 }

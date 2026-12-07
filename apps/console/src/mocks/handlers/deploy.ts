@@ -19,6 +19,7 @@
 import { http, HttpResponse } from "msw";
 import type { components } from "../../generated/aep-api";
 import { deployedVersion } from "../buildsState";
+import { handedOver, idpScenario } from "../idpSetupState";
 
 // The Deploy Page's reads in mock mode: a three-environment pipeline where a
 // built version runs in Development (the newest the mock built), Xero as the
@@ -76,6 +77,30 @@ const roles: ProjectRolesView = {
     { username: "finn", owned: true, exists: true, supplied: false, roles: ["Finance"], scopes: ["payroll:export"] },
   ],
 };
+
+/**
+ * On an environment IdP that is the admin's: the logins a person entered on
+ * the Sign-in setup card, and its client id. AE cannot read that IdP, so the
+ * directory is unavailable and nothing says whether an account exists.
+ */
+function enteredRoles(projectName: string): ProjectRolesView {
+  const h = handedOver(projectName);
+  const clientId = h.clientIds["company-sso"];
+  return {
+    directoryAvailable: false,
+    ...(clientId && roles.signIn ? { signIn: { ...roles.signIn, issuer: "https://idp.acme.example", clientId } } : {}),
+    ...(roles.resourceServer ? { resourceServer: roles.resourceServer } : {}),
+    testUsers: Object.entries(h.logins).map(([role, login]) => ({
+      username: login.username,
+      owned: login.passwordStored,
+      entered: true,
+      exists: false,
+      supplied: false,
+      roles: [role],
+      scopes: [],
+    })),
+  };
+}
 
 const OPENAPI = `openapi: 3.0.3
 info: { title: Expense API, version: "1" }
@@ -159,7 +184,9 @@ export const deployHandlers = [
 
   http.get("*/api/v1/projects/:projectName/design/dependencies", () => HttpResponse.json(design)),
 
-  http.get("*/api/v1/projects/:projectName/roles", () => HttpResponse.json(roles)),
+  http.get("*/api/v1/projects/:projectName/roles", ({ params }) =>
+    HttpResponse.json(idpScenario() ? enteredRoles(String(params.projectName)) : roles),
+  ),
 
   http.post("*/api/v1/projects/:projectName/roles/test-users/:username/reveal", ({ params }) =>
     HttpResponse.json({ username: String(params.username), password: "mock-Passw0rd!" }),
