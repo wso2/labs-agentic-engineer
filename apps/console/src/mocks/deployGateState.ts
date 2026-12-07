@@ -30,17 +30,34 @@ export function parkOnValues(): boolean {
   }
 }
 
-// When each environment's values were saved this page; kept in memory, as
-// the deploy mock kept them before.
-const savedAt = new Map<string, number>();
+// When each environment's values were first saved. Kept in sessionStorage,
+// as the mock builds are (buildsState.ts), so a reload does not hold a
+// finished build at the gate again; a later save changes no run's past.
+const KEY = "aep:mock:deploy-gate:saved-at";
+
+function readSaved(): Record<string, number> {
+  try {
+    const raw = sessionStorage.getItem(KEY);
+    if (raw) return JSON.parse(raw) as Record<string, number>;
+  } catch {
+    // unreadable: start over
+  }
+  return {};
+}
 
 export function markValuesSaved(environment: string, now = Date.now()): void {
-  savedAt.set(environment, now);
+  const saved = readSaved();
+  if (saved[environment] !== undefined) return;
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify({ ...saved, [environment]: now }));
+  } catch {
+    /* quota: non-fatal in mock mode */
+  }
 }
 
 /** When the environment's values were saved; 0 for Development's defaults; undefined when it has none. */
 export function valuesSavedAt(environment: string): number | undefined {
-  const saved = savedAt.get(environment);
+  const saved = readSaved()[environment];
   if (saved !== undefined) return saved;
   return environment === "development" && !parkOnValues() ? 0 : undefined;
 }

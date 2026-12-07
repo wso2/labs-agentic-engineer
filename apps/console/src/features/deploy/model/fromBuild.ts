@@ -22,7 +22,9 @@ import type { NavigateOptions } from "@tanstack/react-router";
 // it (ADR-0006): its link carries `?from=<version>`. Opened from anywhere
 // else, it closes to the Page it is over.
 
-const VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+// The server's version names (spec.ValidateVersionName): letters, digits,
+// dot, dash and underscore, not starting with a dot or a dash.
+const VERSION = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 
 /**
  * The `from` search param, kept only when it can name a version. A bad value

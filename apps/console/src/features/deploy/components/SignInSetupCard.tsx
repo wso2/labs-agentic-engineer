@@ -46,6 +46,7 @@ function Mark({ change }: { change: Change }) {
 
 function CopyText({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
+  useEffect(() => setCopied(false), [text]);
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0 }}>
       <Typography variant="body2" sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}>
@@ -148,6 +149,7 @@ function ObjectsSection({ projectName, environment, objects }: { projectName: st
                   setSaved(false);
                   setDraft((d) => ({ ...d, clientIds: { ...d.clientIds, [c.dependency]: e.target.value } }));
                 }}
+                disabled={submit.isPending}
                 autoComplete="off"
                 sx={{ maxWidth: 420, "& input": { fontFamily: "monospace" } }}
               />
@@ -210,6 +212,7 @@ function ObjectsSection({ projectName, environment, objects }: { projectName: st
                     helperText={`Suggested: ${u.suggestedUsername}`}
                     value={login.username}
                     onChange={(e) => setLogin({ username: e.target.value })}
+                    disabled={submit.isPending}
                     autoComplete="off"
                   />
                   <SecretField
@@ -356,7 +359,7 @@ function SignInSetupBody({
   environment: { name: string; label: string };
   section: "objects" | "addresses";
 }) {
-  const setup = useIdpSetup(projectName, environment.name);
+  const setup = useIdpSetup(projectName, environment.name, { watch: true });
   const board = useDeployBoard(projectName);
   const [trying, setTrying] = useState(false);
   const addressesRef = useRef<HTMLElement>(null);
@@ -365,20 +368,20 @@ function SignInSetupBody({
     if (loaded && section === "addresses") addressesRef.current?.scrollIntoView({ block: "start" });
   }, [loaded, section]);
 
-  if (setup.isError) {
-    return (
-      <Alert
-        severity="error"
-        action={
-          <Button color="inherit" size="small" onClick={() => void setup.refetch()}>
-            Try again
-          </Button>
-        }
-      >
-        {setup.error.message}
-      </Alert>
-    );
-  }
+  const failed = setup.isError ? (
+    <Alert
+      severity="error"
+      action={
+        <Button color="inherit" size="small" onClick={() => void setup.refetch()}>
+          Try again
+        </Button>
+      }
+    >
+      {setup.error.message}
+    </Alert>
+  ) : null;
+  // A failed read again keeps the form, and what was typed in it.
+  if (failed && !setup.data) return failed;
   if (!setup.data) {
     return (
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -404,6 +407,7 @@ function SignInSetupBody({
         {environment.label}&apos;s identity provider is run by its own admin, and AE has no rights there. What the
         project&apos;s apps need on it is listed here, in the order a build waits for it.
       </Typography>
+      {failed}
       {view.objects ? (
         <ObjectsSection projectName={projectName} environment={environment.name} objects={view.objects} />
       ) : (

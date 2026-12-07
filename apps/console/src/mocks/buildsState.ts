@@ -106,7 +106,8 @@ export function elapsed(build: MockBuild, now = Date.now()): number {
 
 /** Whether the build's run got past its deploy by `now`: its version runs in Development from there. */
 function pastDeploy(build: MockBuild, now: number): boolean {
-  return clock(build, now).t >= scriptOf(build).validation.created - 1;
+  const { t, wait } = clock(build, now);
+  return t >= scriptOf(build).validation.created - 1 && wait !== "external-values";
 }
 
 /**

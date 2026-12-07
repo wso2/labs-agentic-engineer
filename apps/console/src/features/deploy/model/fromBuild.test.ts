@@ -23,6 +23,8 @@ describe("a waiting card closing back to the build that linked it", () => {
   it("keeps a `from` that can name a version, and drops anything else", () => {
     expect(fromSearch({ from: "v2" })).toStrictEqual({ from: "v2" });
     expect(fromSearch({ from: "v2.1" })).toStrictEqual({ from: "v2.1" });
+    expect(fromSearch({ from: "_beta" })).toStrictEqual({ from: "_beta" });
+    expect(fromSearch({ from: ".hidden" })).toStrictEqual({ from: undefined });
     // A dropped value is an explicit undefined, so it hides the raw one.
     expect(fromSearch({ from: "../settings" })).toStrictEqual({ from: undefined });
     expect(fromSearch({ from: "a/b" })).toStrictEqual({ from: undefined });

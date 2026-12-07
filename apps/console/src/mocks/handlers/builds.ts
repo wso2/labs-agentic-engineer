@@ -204,7 +204,7 @@ function progressStream(build: MockBuild, signal: AbortSignal): ReadableStream<U
         }
       };
       pump();
-      ticker = setInterval(pump, 200);
+      if (!closed) ticker = setInterval(pump, 200);
     },
     cancel() {
       stop();

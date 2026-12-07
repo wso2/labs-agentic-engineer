@@ -206,7 +206,8 @@ export const idpSetupHandlers = [
     }
     saveHandedOver(projectName, {
       ...h,
-      objectsConfirmedAt: Date.now(),
+      // Submitting a confirmed list again changes no run's past: it keeps the first time.
+      objectsConfirmedAt: (objectsConfirmed(h) && h.objectsConfirmedAt) || Date.now(),
       objectsRevision: objectsRevision(),
       clientIds: Object.fromEntries(body.clientIds.map((c) => [c.dependency, c.clientId.trim()])),
       logins,

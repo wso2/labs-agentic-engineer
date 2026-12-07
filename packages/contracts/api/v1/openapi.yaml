@@ -6277,7 +6277,8 @@ components:
         admin's, and what a person handed AE so far.
       properties:
         applies:
-          description: False when the environment's IdP is one AE administers; nothing else is set.
+          description: False when the environment's IdP is one AE administers; then only
+            `environment` is set.
           type: boolean
         environment:
           type: string

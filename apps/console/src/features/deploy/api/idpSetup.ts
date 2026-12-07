@@ -28,8 +28,13 @@ import { deployKeys } from "./deploy";
 
 export type IdpSetupView = components["schemas"]["IdpSetupView"];
 
-/** What the environment's IdP must hold for the project; `applies` is false when AE runs that IdP. */
-export function useIdpSetup(projectName: string, environment: string) {
+/**
+ * What the environment's IdP must hold for the project; `applies` is false
+ * when AE runs that IdP. `watch` (the open card) reads it again while the
+ * addresses wait for a deploy or a confirmation, which a running build
+ * changes without a person doing anything here.
+ */
+export function useIdpSetup(projectName: string, environment: string, { watch = false }: { watch?: boolean } = {}) {
   return useQuery({
     queryKey: deployKeys.idpSetup(projectName, environment),
     queryFn: async () => {
@@ -40,6 +45,10 @@ export function useIdpSetup(projectName: string, environment: string) {
       return data;
     },
     staleTime: 10_000,
+    refetchInterval: (query) => {
+      const addresses = query.state.data?.addresses;
+      return watch && query.state.data?.applies && addresses && addresses.state !== "confirmed" ? 10_000 : false;
+    },
   });
 }
 
