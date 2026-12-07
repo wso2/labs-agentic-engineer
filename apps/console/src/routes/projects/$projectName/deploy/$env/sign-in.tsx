@@ -24,8 +24,8 @@ import { fromSearch } from "../../../../../features/deploy/model/fromBuild";
 // `?section=addresses` opens it at its addresses, as the addresses wait links;
 // `?from=<version>` closes it back to that version's Build card (ADR-0006).
 export const Route = createFileRoute("/projects/$projectName/deploy/$env/sign-in")({
-  validateSearch: (search: Record<string, unknown>): { section?: "addresses"; from?: string } => ({
-    ...(search.section === "addresses" ? { section: "addresses" as const } : {}),
+  validateSearch: (search: Record<string, unknown>): { section?: "addresses" | undefined; from?: string | undefined } => ({
+    section: search.section === "addresses" ? "addresses" : undefined,
     ...fromSearch(search),
   }),
   component: SignInSetupRoute,

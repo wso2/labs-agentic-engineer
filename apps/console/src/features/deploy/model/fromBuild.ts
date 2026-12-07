@@ -24,9 +24,13 @@ import type { NavigateOptions } from "@tanstack/react-router";
 
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-/** The `from` search param, kept only when it can name a version. */
-export function fromSearch(search: Record<string, unknown>): { from?: string } {
-  return typeof search.from === "string" && VERSION.test(search.from) ? { from: search.from } : {};
+/**
+ * The `from` search param, kept only when it can name a version. A bad value
+ * is set to undefined, not left out: the router lays a route's search over
+ * the raw one, so a key left out keeps its raw value.
+ */
+export function fromSearch(search: Record<string, unknown>): { from?: string | undefined } {
+  return { from: typeof search.from === "string" && VERSION.test(search.from) ? search.from : undefined };
 }
 
 /**

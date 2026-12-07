@@ -21,12 +21,14 @@ import { backToBuild, fromSearch } from "./fromBuild";
 
 describe("a waiting card closing back to the build that linked it", () => {
   it("keeps a `from` that can name a version, and drops anything else", () => {
-    expect(fromSearch({ from: "v2" })).toEqual({ from: "v2" });
-    expect(fromSearch({ from: "v2.1" })).toEqual({ from: "v2.1" });
-    expect(fromSearch({ from: "../settings" })).toEqual({});
-    expect(fromSearch({ from: "" })).toEqual({});
-    expect(fromSearch({ from: 2 })).toEqual({});
-    expect(fromSearch({})).toEqual({});
+    expect(fromSearch({ from: "v2" })).toStrictEqual({ from: "v2" });
+    expect(fromSearch({ from: "v2.1" })).toStrictEqual({ from: "v2.1" });
+    // A dropped value is an explicit undefined, so it hides the raw one.
+    expect(fromSearch({ from: "../settings" })).toStrictEqual({ from: undefined });
+    expect(fromSearch({ from: "a/b" })).toStrictEqual({ from: undefined });
+    expect(fromSearch({ from: "" })).toStrictEqual({ from: undefined });
+    expect(fromSearch({ from: 2 })).toStrictEqual({ from: undefined });
+    expect(fromSearch({})).toStrictEqual({ from: undefined });
   });
 
   it("closes to the version's Build card when opened from it, and to its Page otherwise", () => {
