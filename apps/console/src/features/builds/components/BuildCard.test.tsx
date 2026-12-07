@@ -94,6 +94,7 @@ function cardData(run: MilestoneRunView, live: boolean): BuildCardData {
     tasks: { data: [], isError: false, error: null, refetch: vi.fn() },
     claims: { byIssue: new Map() },
     park: null,
+    wait: null,
     explanation: failureExplanation(run) ?? null,
     deploy: undefined,
     repoUrl: undefined,

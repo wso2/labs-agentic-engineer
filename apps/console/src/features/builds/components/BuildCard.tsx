@@ -99,9 +99,19 @@ function BuildActions({
   );
 }
 
+const WAIT_STATUS: Record<NonNullable<BuildCardData["wait"]>, string> = {
+  "idp-objects": "Waiting for sign-in setup",
+  "idp-addresses": "Waiting for the sign-in addresses",
+  unknown: "Waiting",
+};
+
 function Summary({ data, version, outcome }: { data: BuildCardData; version: string; outcome: BuildOutcome["outcome"] }) {
   const { build, summary, steps } = data;
-  const status = data.park ? { text: "Waiting for configuration", tone: "warning" as const } : runStatus(data.runState, steps, outcome);
+  const status = data.park
+    ? { text: "Waiting for configuration", tone: "warning" as const }
+    : data.wait
+      ? { text: WAIT_STATUS[data.wait], tone: "warning" as const }
+      : runStatus(data.runState, steps, outcome);
   const tally = taskTally(data.tasks.data ?? [], data.claims);
   const facts = [
     data.tasks.data ? `${tally.done} of ${tally.total} tasks done` : null,

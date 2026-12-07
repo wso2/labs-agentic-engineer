@@ -60,7 +60,19 @@ export function ExplanationNotice({ projectName, explanation }: { projectName: s
       <Typography variant="body2">{explanation.body}</Typography>
       <Box sx={{ display: "flex", gap: 1, mt: 1, flexWrap: "wrap" }}>
         {next &&
-          (next.to === "/projects/$projectName/deploy/$env/configure" ? (
+          (next.to === "/projects/$projectName/deploy/$env/sign-in" ? (
+            <LinkButton
+              to={next.to}
+              params={{ projectName, env: next.env }}
+              search={next.section ? { section: next.section } : {}}
+              size="small"
+              variant="outlined"
+              color="inherit"
+              endIcon={<ArrowRight size={14} aria-hidden />}
+            >
+              {next.label}
+            </LinkButton>
+          ) : next.to === "/projects/$projectName/deploy/$env/configure" ? (
             <LinkButton
               to={next.to}
               params={{ projectName, env: next.env }}

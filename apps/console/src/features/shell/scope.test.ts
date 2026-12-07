@@ -82,6 +82,7 @@ describe("shellScope", () => {
       ["/projects/$projectName/builds/$version", "build", "builds"],
       ["/projects/$projectName/validations/$version", "validation", "validations"],
       ["/projects/$projectName/deploy/$env/configure", "configure", "deploy"],
+      ["/projects/$projectName/deploy/$env/sign-in", "sign-in-setup", "deploy"],
       ["/projects/$projectName/issues/$number", "issue", "issues"],
       ["/projects/$projectName/issues/questions", "questions", "issues"],
     ] as const;
@@ -161,6 +162,7 @@ describe("cards and the Pages they are over", () => {
     expect(pageOfCard("build")).toBe("builds");
     expect(pageOfCard("validation")).toBe("validations");
     expect(pageOfCard("configure")).toBe("deploy");
+    expect(pageOfCard("sign-in-setup")).toBe("deploy");
     expect(pageOfCard("issue")).toBe("issues");
   });
 });

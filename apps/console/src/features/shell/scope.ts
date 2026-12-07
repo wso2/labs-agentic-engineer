@@ -46,6 +46,7 @@ export type ProjectCard =
   | "build"
   | "validation"
   | "configure"
+  | "sign-in-setup"
   | "issue";
 
 export type ShellScope =
@@ -109,6 +110,7 @@ const CARD_ROUTES: Record<string, { card: ProjectCard; page: ProjectPage }> = {
   "/projects/$projectName/builds/$version": { card: "build", page: "builds" },
   "/projects/$projectName/validations/$version": { card: "validation", page: "validations" },
   "/projects/$projectName/deploy/$env/configure": { card: "configure", page: "deploy" },
+  "/projects/$projectName/deploy/$env/sign-in": { card: "sign-in-setup", page: "deploy" },
   "/projects/$projectName/issues/$number": { card: "issue", page: "issues" },
 };
 
@@ -120,6 +122,7 @@ const CARD_PAGE: Record<ProjectCard, ProjectPage> = {
   build: "builds",
   validation: "validations",
   configure: "deploy",
+  "sign-in-setup": "deploy",
   issue: "issues",
 };
 
@@ -190,6 +193,7 @@ const CARD_TITLE: Record<ProjectCard, string> = {
   build: "Build",
   validation: "Validation",
   configure: "Configure",
+  "sign-in-setup": "Sign-in setup",
   issue: "Issue",
 };
 

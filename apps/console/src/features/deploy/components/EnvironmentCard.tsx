@@ -17,8 +17,9 @@
  */
 
 import { createLink } from "@tanstack/react-router";
-import { Box, Button, Chip, Link, Skeleton, Typography } from "@wso2/oxygen-ui";
-import { ExternalLink } from "@wso2/oxygen-ui-icons-react";
+import { Box, Button, Chip, Link, Skeleton, Tooltip, Typography } from "@wso2/oxygen-ui";
+import { ExternalLink, TriangleAlert } from "@wso2/oxygen-ui-icons-react";
+import { useIdpSetup } from "../api/idpSetup";
 import { componentKindLabel, type ColumnComponent, type ColumnTone, type EnvironmentColumn } from "../model/pipeline";
 import type { PromoteView } from "../model/promote";
 import { tryItKind } from "../model/tryIt";
@@ -135,6 +136,12 @@ export function EnvironmentCard({
   onTry: () => void;
 }) {
   const tryable = column.components.some((c) => tryItKind(c) !== null);
+  // Only where the environment's IdP is the admin's and holds something to set up (#1007).
+  const idpSetup = useIdpSetup(projectName, column.name).data;
+  const idpListed =
+    idpSetup?.applies === true && (idpSetup.objects !== undefined || (idpSetup.addresses !== undefined && idpSetup.addresses.state !== "not-deployed"));
+  const idpAwaits =
+    idpSetup?.objects?.state === "unconfirmed" || idpSetup?.addresses?.state === "unconfirmed";
   return (
     <Box
       component="section"
@@ -188,6 +195,25 @@ export function EnvironmentCard({
         >
           Configure
         </ButtonLink>
+        {idpListed && (
+          <Tooltip title={idpAwaits ? "A build waits for this" : ""} describeChild>
+            <ButtonLink
+              size="small"
+              variant="outlined"
+              startIcon={
+                idpAwaits ? (
+                  <Box component="span" sx={{ display: "inline-flex", color: "warning.main" }}>
+                    <TriangleAlert size={14} aria-hidden />
+                  </Box>
+                ) : undefined
+              }
+              to="/projects/$projectName/deploy/$env/sign-in"
+              params={{ projectName, env: column.name }}
+            >
+              Sign-in setup
+            </ButtonLink>
+          </Tooltip>
+        )}
       </Box>
       {promote && <Promote promote={promote} />}
     </Box>

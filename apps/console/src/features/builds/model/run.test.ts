@@ -19,7 +19,7 @@
 import { describe, expect, it } from "vitest";
 import type { components } from "../../../generated/aep-api";
 import type { StampedRunEvent } from "../hooks/useRunProgress";
-import { agentLogLines, componentBuildState, externalValuesPark, isAgentStreaming, mergedCycle } from "./run";
+import { agentLogLines, componentBuildState, externalValuesPark, isAgentStreaming, mergedCycle, personWait } from "./run";
 
 type MilestoneRunView = components["schemas"]["MilestoneRunView"];
 type RunCycleView = components["schemas"]["RunCycleView"];
@@ -57,6 +57,15 @@ describe("a version's runs, for its Build card", () => {
     expect(externalValuesPark(run("waiting", [], { waitingReason: "external-values", blockingDependencies: ["xero"] }))).toEqual(["xero"]);
     expect(externalValuesPark(run("waiting", [], { waitingReason: "external-values" }))).toEqual([]);
     expect(externalValuesPark(run("running", []))).toBeNull();
+  });
+
+  it("reads a wait for a person other than the deploy gate, and one it does not know", () => {
+    expect(personWait(run("waiting", [], { waitingReason: "idp-objects" }))).toBe("idp-objects");
+    expect(personWait(run("waiting", [], { waitingReason: "idp-addresses" }))).toBe("idp-addresses");
+    expect(personWait(run("waiting", [], { waitingReason: "a-later-reason" as never }))).toBe("unknown");
+    expect(personWait(run("waiting", [], { waitingReason: "external-values" }))).toBeNull();
+    expect(personWait(run("waiting", []))).toBeNull();
+    expect(personWait(run("running", []))).toBeNull();
   });
 
   it("reads a component build's outcome from the cluster's reason, and shows one it does not know", () => {

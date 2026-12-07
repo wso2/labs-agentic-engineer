@@ -96,6 +96,19 @@ export function externalValuesPark(run: MilestoneRunView | undefined): string[] 
   return run.blockingDependencies ?? [];
 }
 
+/**
+ * A wait for a person other than the deploy gate (ADR-0006): the two waits of
+ * an environment IdP that is the admin's (#1007), or a reason this console
+ * does not know yet, which still says the run waits. Null when there is none.
+ */
+export type PersonWait = "idp-objects" | "idp-addresses" | "unknown";
+
+export function personWait(run: MilestoneRunView | undefined): PersonWait | null {
+  if (!run || run.state !== "waiting" || !run.waitingReason || run.waitingReason === "external-values") return null;
+  const reason: string = run.waitingReason;
+  return reason === "idp-objects" || reason === "idp-addresses" ? reason : "unknown";
+}
+
 export type ComponentBuildState = "running" | "succeeded" | "failed" | "other";
 
 const SUCCEEDED = new Set(["WorkflowSucceeded", "Succeeded"]);

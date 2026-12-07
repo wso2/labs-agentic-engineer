@@ -19,7 +19,7 @@
 import type { components } from "../../../generated/aep-api";
 import { resetStamp } from "../../../lib/stamp";
 import { agentStartFailedCopy, reportSentence } from "./agentStart";
-import { externalValuesPark } from "./run";
+import { externalValuesPark, personWait, type PersonWait } from "./run";
 import { orderedTasks, taskNote, taskState, type RunClaims } from "./taskRow";
 
 // Why a build is stuck or failed, in words, and the way out: what the Build
@@ -38,7 +38,8 @@ type TaskView = components["schemas"]["TaskView"];
 /** Where the reader goes next: a project route, and an environment for its Configure card. */
 export type ExplanationNext =
   | { label: string; to: "/projects/$projectName/design" | "/projects/$projectName/deploy" | "/projects/$projectName/validations" }
-  | { label: string; to: "/projects/$projectName/deploy/$env/configure"; env: string };
+  | { label: string; to: "/projects/$projectName/deploy/$env/configure"; env: string }
+  | { label: string; to: "/projects/$projectName/deploy/$env/sign-in"; env: string; section?: "addresses" };
 
 /** The platform's own facts, for a bug report. */
 export interface FailureDetails {
@@ -276,6 +277,36 @@ function configure(environment: { name: string; label: string }): ExplanationNex
   return { label: `Configure ${environment.label}`, to: "/projects/$projectName/deploy/$env/configure", env: environment.name };
 }
 
+function signInSetup(environment: { name: string }, addresses: boolean): ExplanationNext {
+  return {
+    label: "Open Sign-in setup",
+    to: "/projects/$projectName/deploy/$env/sign-in",
+    env: environment.name,
+    ...(addresses ? { section: "addresses" as const } : {}),
+  };
+}
+
+/** A wait for a person other than the deploy gate's values (ADR-0006). */
+function personWaitExplanation(wait: PersonWait, environment: { name: string; label: string } | null): Explanation {
+  const where = environment?.label ?? "the first environment";
+  if (wait === "unknown") {
+    return {
+      tone: "warning",
+      title: "Waiting",
+      body: "This build waits for something this console cannot show yet. It resumes on its own once that is given.",
+    };
+  }
+  const addresses = wait === "idp-addresses";
+  return {
+    tone: "warning",
+    title: addresses ? "Waiting for the sign-in addresses" : "Waiting for sign-in setup",
+    body: addresses
+      ? `Deployed. Before validation signs in, the admin of ${where}'s identity provider adds the web app's addresses to its sign-in client, and you confirm them on Sign-in setup; the run then resumes on its own.`
+      : `Nothing is coded yet. ${where}'s identity provider is run by its own admin: they create what this version needs, and you enter it on Sign-in setup; the run then resumes on its own.`,
+    ...(environment ? { next: signInSetup(environment, addresses) } : {}),
+  };
+}
+
 /**
  * What the Build card says above its tasks: the run's failure first, then a
  * park at the deploy gate, then the first blocked task; null when the build
@@ -303,6 +334,8 @@ export function buildExplanation(input: {
       ...(environment ? { next: configure(environment) } : {}),
     };
   }
+  const wait = personWait(run);
+  if (wait) return personWaitExplanation(wait, environment);
   const blocked = orderedTasks(tasks).find((t) => taskState(t, claims) === "blocked");
   if (blocked) {
     const note = taskNote(blocked);

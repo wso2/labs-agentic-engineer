@@ -27,7 +27,7 @@ import { useVersionTasks } from "../api/tasks";
 import { buildExplanation, type Explanation } from "../model/explain";
 import { versionRows, type VersionRow } from "../model/ledger";
 import { runSteps, type RunSteps } from "../model/phases";
-import { externalValuesPark } from "../model/run";
+import { externalValuesPark, personWait, type PersonWait } from "../model/run";
 import { runClaims, type RunClaims } from "../model/taskRow";
 import { useRunProgress, type RunProgressState } from "./useRunProgress";
 
@@ -60,6 +60,8 @@ export interface BuildCardData {
   claims: RunClaims;
   /** The dependencies the run is parked on at the deploy gate; null when it is not parked. */
   park: string[] | null;
+  /** A wait for a person other than the deploy gate's values (ADR-0006); null when none. */
+  wait: PersonWait | null;
   explanation: Explanation | null;
   deploy: components["schemas"]["DeployStage"] | undefined;
   repoUrl: string | undefined;
@@ -113,6 +115,7 @@ export function useBuildCard(projectName: string, version: string): BuildCardDat
     tasks,
     claims,
     park: externalValuesPark(current),
+    wait: personWait(current),
     explanation: buildExplanation({ run: current, tasks: taskList, claims, environment }),
     deploy: status.data?.deploy,
     repoUrl: status.data?.repoUrl,
