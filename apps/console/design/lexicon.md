@@ -293,3 +293,18 @@ end with exactly one period.
 | Saved, but a follow-up step failed (`agent_manager_not_updated`) | beside **Test connection**; the key is saved |
 | A Claude subscription whose token was never recorded (`tokenMissing`) | shown set (**Set ••••••••**, **Replace**, **Remove**) with a warning: *The Claude subscription token was never saved, so coding uses the API key. Replace the token to bill your Claude plan, or remove the subscription.* Never hidden: the org chose its plan and is billed API credits until it acts |
 | A Claude subscription that is not active (its `status`; the server never flags it `tokenMissing`) | shown set (**Set ••••••••**, **Replace**, **Remove**) with a warning in place of *Coding bills your Claude plan…*: the server's `validationError`, or *This subscription is `<status>`: replace its token or remove it.* when it has none. Dispatch refuses the row, so the card names neither the plan nor the API key |
+
+## A build waiting for a person
+
+Each wait names what it waits for and links to the screen that ends it
+([ADR-0006](decisions/ADR-0006-a-waiting-build-names-its-wait-and-links-to-its-screen.md)).
+
+| Wait (`waitingReason`) | Status on the Build card | Notice | Link |
+|---|---|---|---|
+| `external-values` | **Waiting for configuration** | *Waiting for configuration: \<dependencies\>* | **Configure \<environment\>** |
+| `idp-objects` | **Waiting for sign-in setup** | *Nothing is coded yet. \<environment\>'s identity provider is run by its own admin: they create what this version needs, and you enter it on Sign-in setup; the run then resumes on its own.* | **Open Sign-in setup** |
+| `idp-addresses` | **Waiting for the sign-in addresses** | *Deployed. Before validation signs in, the admin of \<environment\>'s identity provider adds the web app's addresses to its sign-in client, and you confirm them on Sign-in setup; the run then resumes on its own.* | **Open Sign-in setup**, at the addresses |
+| a reason this console does not know | **Waiting** | *This build waits for something this console cannot show yet. It resumes on its own once that is given.* | none |
+
+"Sign-in" on screen, `idp` in the contract: the screen describes what exists
+today (web app sign-in), and the contract stays true for machine clients.
