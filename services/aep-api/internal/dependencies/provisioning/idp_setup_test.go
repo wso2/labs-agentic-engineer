@@ -223,3 +223,13 @@ func TestIdpSetup_ANewPasswordOnAClosedGateIsPublishedWithoutClosingAgain(t *tes
 		t.Fatal("a closed gate was closed a second time")
 	}
 }
+
+func TestIdpSetup_ASignInGateSaysWhatTheAdminCreatesForIt(t *testing.T) {
+	note := signInNote(importedList(), provisionDep{name: "user-auth", resourceType: "idp-app"})
+	if !strings.Contains(note, "`openid`") || !strings.Contains(note, "Sign-in setup") {
+		t.Fatalf("note = %q, want the client's scopes and where its id is entered", note)
+	}
+	if signInNote(importedList(), provisionDep{name: "orders-db"}) != "" {
+		t.Fatal("a dependency with no sign-in client got the note")
+	}
+}

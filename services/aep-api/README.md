@@ -58,7 +58,7 @@ datastore · `(["/prefix"])` = an inbound route group.
 | **projects** | OpenChoreo `Project`/`Component` write-authority + the whole-pipeline Stage aggregate read | flat-root | [→](internal/projects/README.md) |
 | **sourcecontrol** | repos / issues / webhooks / git content through the org's AE Studio pod, behind the `Git` and GitHub ports | flat-root | [→](internal/sourcecontrol/README.md) |
 | **ops** | incident RCA reports, correlated live against Task executions | flat-root | [→](internal/ops/README.md) |
-| **identity** | the SHARED identity-provider Roles and Test users a build provisions from `security.json` | flat-root | [→](internal/identity/README.md) |
+| **identity** | the SHARED identity-provider Roles and Test users a build provisions from `security.json`, and Sign-in setup, where a person hands AE what the admin of an environment IdP AE does not administer created | flat-root | [→](internal/identity/README.md) |
 
 ## The kernel, the edge, and the rest
 

@@ -29,7 +29,7 @@ import (
 
 type fakeAddressBook struct {
 	clientIDs map[string]string
-	confirmed bool
+	confirmed *idpobjects.Addresses
 	recorded  []idpobjects.Addresses
 }
 
@@ -37,10 +37,21 @@ func (f *fakeAddressBook) ClientIDs(context.Context, string, string, string) (ma
 	return f.clientIDs, nil
 }
 
-func (f *fakeAddressBook) RecordAddresses(_ context.Context, _, _, _ string, a idpobjects.Addresses) (bool, error) {
+func (f *fakeAddressBook) RecordAddresses(_ context.Context, _, _, _ string, a idpobjects.Addresses) (*idpobjects.Addresses, error) {
 	f.recorded = append(f.recorded, a)
 	return f.confirmed, nil
 }
+
+const tryItCB = "https://tryit.example.com/callback"
+
+func confirmedFor(apps ...idpobjects.WebApp) *idpobjects.Addresses {
+	return &idpobjects.Addresses{WebApps: apps, TryItCallback: tryItCB}
+}
+
+var (
+	adminApp = idpobjects.WebApp{Component: sharedAdmin, Dependency: idpAppWaitDep, Callback: sharedAdminCB, SignOut: "http://admin.local"}
+	guestApp = idpobjects.WebApp{Component: sharedGuest, Dependency: idpAppWaitDep, Callback: sharedGuestCB, SignOut: "http://guest.local"}
+)
 
 func importedHarness(t *testing.T, book *fakeAddressBook, cr *IDPApplicationView) *sharedDepHarness {
 	t.Helper()
@@ -80,7 +91,7 @@ func TestDeploymentState_ImportedWebAppsWaitForTheirAddressesToBeConfirmed(t *te
 
 func TestDeploymentState_ImportedConfirmedAddressesAreReady(t *testing.T) {
 	t.Parallel()
-	book := &fakeAddressBook{clientIDs: map[string]string{idpAppWaitDep: "8f2c1a0e"}, confirmed: true}
+	book := &fakeAddressBook{clientIDs: map[string]string{idpAppWaitDep: "8f2c1a0e"}, confirmed: confirmedFor(adminApp, guestApp)}
 	h := importedHarness(t, book, crWith(sharedBothCB+",https://tryit.example.com/callback"))
 
 	for name, st := range h.state(t, sharedAdmin, sharedGuest) {
@@ -101,14 +112,22 @@ func TestDeploymentState_ImportedWithNoClientIDSaysWhereToEnterIt(t *testing.T) 
 	}
 }
 
-func TestDeploymentState_ImportedRecordsNothingUntilEveryWebAppHasAnAddress(t *testing.T) {
+func TestDeploymentState_ImportedConfirmsEachWebAppOnItsOwn(t *testing.T) {
 	t.Parallel()
-	book := &fakeAddressBook{clientIDs: map[string]string{idpAppWaitDep: "8f2c1a0e"}}
-	h := newSharedDepHarness(t, twoWebAppsOneDep(), map[string]string{sharedAdmin: sharedAdminOrigin}, crWith(sharedAdminCB))
+	// admin was confirmed before; guest is new and has no address yet.
+	book := &fakeAddressBook{clientIDs: map[string]string{idpAppWaitDep: "8f2c1a0e"}, confirmed: confirmedFor(adminApp)}
+	h := newSharedDepHarness(t, twoWebAppsOneDep(), map[string]string{sharedAdmin: sharedAdminOrigin}, crWith(sharedAdminCB+","+tryItCB))
+	h.svc.SetTryItCallbackURL(tryItCB)
 	h.svc.SetIdpAddressBook(book)
 
-	h.state(t, sharedAdmin, sharedGuest)
-	if len(book.recorded) != 0 {
-		t.Fatalf("recorded = %+v, want nothing while a web app has no address", book.recorded)
+	states := h.state(t, sharedAdmin, sharedGuest)
+	if st := states[sharedAdmin]; !st.Ready || st.AwaitingIdpAddresses {
+		t.Errorf("admin = %+v, want ready: its addresses were confirmed, whatever guest's are", st)
+	}
+	if st := states[sharedGuest]; st.Ready || st.AwaitingIdpAddresses {
+		t.Errorf("guest = %+v, want pending for its URL, not yet for its addresses", st)
+	}
+	if len(book.recorded) != 1 || len(book.recorded[0].WebApps) != 1 || book.recorded[0].WebApps[0] != adminApp {
+		t.Fatalf("recorded = %+v, want the web app that has an address", book.recorded)
 	}
 }

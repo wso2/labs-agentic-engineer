@@ -109,7 +109,7 @@ func (s *setupStore) GetSetup(ctx context.Context, key SetupKey) (*IdpSetup, err
 func (s *setupStore) RecordObjects(ctx context.Context, key SetupKey, version string, list idpobjects.List) error {
 	row := IdpSetup{
 		OrgID: key.OrgID, ProjectID: key.ProjectID, Environment: key.Environment,
-		ObjectsVersion: version, ObjectsRevision: objectsRevision(list), Objects: list,
+		ObjectsVersion: version, ObjectsRevision: idpobjects.Revision(list), Objects: list,
 		UpdatedAt: time.Now().UTC(),
 	}
 	err := s.db.WithContext(ctx).Clauses(clause.OnConflict{
@@ -267,13 +267,4 @@ func clientIDsJSON(ids map[string]string) any {
 	}
 	raw, _ := json.Marshal(ids) // a map of strings always marshals
 	return gorm.Expr("?::jsonb", string(raw))
-}
-
-// objectsRevision is the list's revision, or none for a list with nothing in
-// it: a version that needs nothing on the IdP has nothing to confirm.
-func objectsRevision(list idpobjects.List) string {
-	if list.Empty() {
-		return ""
-	}
-	return idpobjects.Revision(list)
 }

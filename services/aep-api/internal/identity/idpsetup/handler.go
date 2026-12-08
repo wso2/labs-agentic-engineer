@@ -59,6 +59,11 @@ func (h *Handler) GetIdpSetup(ctx context.Context, request gen.GetIdpSetupReques
 	if !h.enabled() {
 		return nil, h.unavailable()
 	}
+	if !h.setup.IdpImported() {
+		// Nothing to set up, and nothing to read for it: not even which
+		// environment the request means.
+		return gen.GetIdpSetup200JSONResponse(gen.IdpSetupView{Applies: false, Environment: request.Params.Environment}), nil
+	}
 	k, err := h.key(ctx, request.ProjectName, request.Params.Environment)
 	if err != nil {
 		return nil, err

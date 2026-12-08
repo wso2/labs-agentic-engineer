@@ -695,6 +695,9 @@ func (s *DeploymentService) DeploymentState(ctx context.Context, orgID, projectI
 			return nil, err
 		}
 		s.applyEndpointWait(ctx, orgID, projectID, name, summaries[i], &st)
+		// Last: a web app is held for its addresses only once it answers, so a
+		// person is never asked to confirm (or try) an app that is not there.
+		pass.applyAddressesWait(ctx, name, &st)
 		out = append(out, st)
 	}
 	return out, nil

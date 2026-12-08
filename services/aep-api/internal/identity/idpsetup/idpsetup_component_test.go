@@ -139,6 +139,14 @@ func TestGet_UnderThunderThereIsNothingToSetUp(t *testing.T) {
 	}
 }
 
+func TestGet_UnderThunderReadsNothingEvenWithNoEnvironment(t *testing.T) {
+	f := newFixture(t, false)
+	resp := f.as().Get(base)
+	if resp.Code != 200 || view(t, resp.Body.String()).Applies {
+		t.Fatalf("GET = %d %s, want applies false without resolving an environment", resp.Code, resp.Body)
+	}
+}
+
 func TestGet_BeforeAnyBuildListsNothingYet(t *testing.T) {
 	f := newFixture(t, true)
 	v := view(t, f.as().Get(base+"?environment="+env).Body.String())

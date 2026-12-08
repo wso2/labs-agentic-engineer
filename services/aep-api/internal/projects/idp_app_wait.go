@@ -124,6 +124,9 @@ type consumerDep struct {
 	declaredBy map[string]bool
 	// byComponent is k8s component name -> that component's own callback.
 	byComponent map[string]string
+	// origins is k8s component name -> that component's resolved origin, the
+	// address its sign-out returns to.
+	origins map[string]string
 	// callbacks is the project's whole resolved set, sorted and deduplicated.
 	callbacks []string
 }
@@ -149,9 +152,9 @@ type idpAppPass struct {
 	// IDPApplication CR it names both live there.
 	environment string
 	deps        []consumerDep
-	// idp is Sign-in setup's state when the environment IdP is its admin's;
+	// signIn is Sign-in setup's state when the environment IdP is its admin's;
 	// nil otherwise (idp_setup_wait.go).
-	idp *idpSetupState
+	signIn *signInSetup
 }
 
 // newIDPAppPass resolves the project's consumer-URL wiring for one read.
@@ -212,6 +215,7 @@ func (s *DeploymentService) newIDPAppPass(ctx context.Context, orgID, projectID,
 					marker:      marker,
 					declaredBy:  map[string]bool{},
 					byComponent: map[string]string{},
+					origins:     map[string]string{},
 				}
 				byName[dep.Name] = cd
 				order = append(order, dep.Name)
@@ -243,6 +247,7 @@ func (s *DeploymentService) newIDPAppPass(ctx context.Context, orgID, projectID,
 				continue
 			}
 			cd.byComponent[component] = origin + cd.marker.Path
+			cd.origins[component] = origin
 		}
 		cd.callbacks = sortedCallbacks(cd.byComponent, s.tryItCallbackURL)
 		pass.deps = append(pass.deps, *cd)
@@ -340,13 +345,11 @@ func (s *DeploymentService) applyIDPAppWait(ctx context.Context, orgID, projectI
 	}
 
 	hold := ""
-	declares := false
 	for i := range pass.deps {
 		dep := &pass.deps[i]
 		if !dep.declaredBy[componentName] {
 			continue
 		}
-		declares = true
 		callback := dep.byComponent[componentName]
 		if callback == "" {
 			if hold == "" {
@@ -369,10 +372,6 @@ func (s *DeploymentService) applyIDPAppWait(ctx context.Context, orgID, projectI
 					" has not registered this component's sign-in callback " + callback + " yet"
 			}
 		}
-	}
-	if hold == "" && declares {
-		pass.awaitAddresses(ctx, componentName, st)
-		return nil
 	}
 	if hold != "" {
 		// Pending until the CR matches; forever-pending expires via deploy-budget

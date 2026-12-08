@@ -699,15 +699,17 @@ the environment → Sign-in setup**:
    design needs on the IdP: each sign-in client and the scopes it asks for,
    the scopes (with the install's prefix), the roles with their scopes and
    groups, and one test user per role. The list is on Sign-in setup and on
-   the version's GitHub gate issue. The admin creates them; a person enters
+   the version's GitHub gate issues: the roles gate, and each sign-in
+   client's gate, which names the scopes the client asks for. The admin creates them; a person enters
    each client id and one username and password per role, and submits. The
    logins are then published on the gate issue for validation, as the logins
    AE creates are. A later version with the same list does not wait again.
 2. **After a web app's first deploy**, for its addresses. Sign-in setup lists
    each web app's sign-in callback, its bare origin (for sign-out) and the Try
-   it callback. The admin adds them to the client; a person signs in once with
-   **Try signing in** and confirms. A new web app or a changed address waits
-   again.
+   it callback. The admin adds them to the client; a person can check with
+   **Try signing in** (AE does not require it) and confirms. Each web app is
+   confirmed on its own: a new web app or a changed address waits again, and
+   one still rolling out does not hold another.
 
 A test user's new password is entered on Sign-in setup, not rotated from the
 Security panel; deleting one there forgets AE's record only, and the next

@@ -568,7 +568,8 @@ is the one package allowed to name them, so `httpapi.Deps` + `httpapi.New` is wh
 - **Under an environment IdP its admin runs, a run waits for a person twice, and says so.** Before
   coding, an open gate whose Sign-in setup list is unconfirmed (the `IdpWaits` port, read only when a
   gate is open) parks the run with `idp-objects`. After a deploy, when every pending component is a web
-  app that is up and waits only for its addresses to be confirmed (`AwaitingIdpAddresses`), the deploy
+  app that is up, answers at its URL, and waits only for its addresses to be confirmed
+  (`AwaitingIdpAddresses`), the deploy
   stage parks with `idp-addresses`: unbounded like the values park, and the stage deadline starts again
   after it, since the person's time is not the platform's; such a component is never filed at the
   deadline. Sign-in setup's submit and confirmation wake the runs with `SigRunWorkable`. Every waiting

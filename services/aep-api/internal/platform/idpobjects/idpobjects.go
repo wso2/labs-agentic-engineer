@@ -140,8 +140,19 @@ func firstHolder(users []securityspec.PlannedUser, role string) string {
 }
 
 // Revision is the list's fingerprint. It follows the content only, so the same
-// list built for the next version keeps its revision, and stays confirmed.
-func Revision(l List) string { return fingerprint(l) }
+// list built for the next version keeps its revision, and stays confirmed. An
+// empty list has none: a version that needs nothing on the IdP has nothing to
+// confirm.
+func Revision(l List) string {
+	if l.Empty() {
+		return ""
+	}
+	return fingerprint(l)
+}
+
+// ClientIDConfig is the sign-in resource type's environment config that takes
+// the client id the admin created (deployments/.../idp-app/resourcetype.yaml).
+const ClientIDConfig = "clientId"
 
 // Addresses is what the admin adds to the sign-in clients once web apps are
 // deployed: each web app's sign-in callback and sign-out return, and the Try it
@@ -161,6 +172,21 @@ type WebApp struct {
 
 // Key names a web app's entry: one web app may use two sign-in clients.
 func (w WebApp) Key() string { return w.Component + "/" + w.Dependency }
+
+// Confirmed reports whether a person confirmed this web app's addresses as
+// they stand: the confirmed addresses hold the same entry and the same Try it
+// callback.
+func (a *Addresses) Confirmed(w WebApp, tryItCallback string) bool {
+	if a == nil || a.TryItCallback != tryItCallback {
+		return false
+	}
+	for _, c := range a.WebApps {
+		if c == w {
+			return true
+		}
+	}
+	return false
+}
 
 // AddressesRevision is the addresses' fingerprint, so a new address (another
 // web app, a changed origin) is one the person has not confirmed yet.

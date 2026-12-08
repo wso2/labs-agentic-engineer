@@ -36,13 +36,14 @@ import (
 )
 
 // IdpAddressBook is Sign-in setup's record as the deploy pass reads and writes
-// it. Set only when the environment IdP is its admin's.
+// it: the entered client ids, and the web apps' addresses. Set only when the
+// environment IdP is its admin's.
 type IdpAddressBook interface {
 	// ClientIDs is the client id a person entered per sign-in dependency.
 	ClientIDs(ctx context.Context, orgID, projectID, environment string) (map[string]string, error)
-	// RecordAddresses stores the web apps' addresses and answers whether a
-	// person confirmed them as they stand.
-	RecordAddresses(ctx context.Context, orgID, projectID, environment string, addresses idpobjects.Addresses) (confirmed bool, err error)
+	// RecordAddresses stores the web apps' addresses and answers the addresses
+	// as a person last confirmed them (nil when never).
+	RecordAddresses(ctx context.Context, orgID, projectID, environment string, addresses idpobjects.Addresses) (confirmed *idpobjects.Addresses, err error)
 }
 
 // SetIdpAddressBook wires Sign-in setup's record. Nil (the default) means AE
@@ -53,18 +54,21 @@ func (s *DeploymentService) SetIdpAddressBook(book IdpAddressBook) {
 	}
 }
 
-// idpSetupState is what one pass knows of Sign-in setup.
-type idpSetupState struct {
+// signInSetup is what one pass knows of Sign-in setup.
+type signInSetup struct {
 	// clientIDs is the entered client id per sign-in dependency.
 	clientIDs map[string]string
-	// addressesConfirmed says a person confirmed the web apps' addresses as
-	// this pass reads them.
-	addressesConfirmed bool
+	// confirmed is the addresses as a person last confirmed them; nil when
+	// never.
+	confirmed *idpobjects.Addresses
+	// tryItCallback is the Try it callback the addresses carry.
+	tryItCallback string
 }
 
-// readIdpSetup records the pass's addresses and reads what was entered. The
-// addresses are recorded only once every web app has an address: a partial
-// list would ask a person to confirm what is about to change.
+// readIdpSetup records the addresses of every web app that has one, and reads
+// what was entered and confirmed. A web app still without an address is
+// recorded once it has one: each is confirmed on its own, so one still rolling
+// out does not hold another.
 func (s *DeploymentService) readIdpSetup(ctx context.Context, orgID, projectID string, pass *idpAppPass) error {
 	if s.idpAddresses == nil || pass == nil {
 		return nil
@@ -73,58 +77,54 @@ func (s *DeploymentService) readIdpSetup(ctx context.Context, orgID, projectID s
 	if err != nil {
 		return err
 	}
-	pass.idp = &idpSetupState{clientIDs: ids}
-	addresses, complete := pass.addresses(s.tryItCallbackURL)
-	if !complete {
+	pass.signIn = &signInSetup{clientIDs: ids, tryItCallback: s.tryItCallbackURL}
+	addresses := pass.addresses(s.tryItCallbackURL)
+	if len(addresses.WebApps) == 0 {
 		return nil
 	}
 	confirmed, err := s.idpAddresses.RecordAddresses(ctx, orgID, projectID, pass.environment, addresses)
 	if err != nil {
 		return err
 	}
-	pass.idp.addressesConfirmed = confirmed
+	pass.signIn.confirmed = confirmed
 	return nil
 }
 
-// addresses is every web app's addresses on every sign-in client it uses, in a
-// stable order, and whether every one of them has resolved.
-func (p *idpAppPass) addresses(tryItCallback string) (idpobjects.Addresses, bool) {
+// addresses is the addresses of every web app that has one, on every sign-in
+// client it uses, in a stable order.
+func (p *idpAppPass) addresses(tryItCallback string) idpobjects.Addresses {
 	out := idpobjects.Addresses{TryItCallback: tryItCallback}
-	complete := true
 	for i := range p.deps {
-		dep := &p.deps[i]
-		components := make([]string, 0, len(dep.declaredBy))
-		for component := range dep.declaredBy {
-			components = append(components, component)
-		}
-		sort.Strings(components)
-		for _, component := range components {
-			callback := dep.byComponent[component]
-			if callback == "" {
-				complete = false
-				continue
-			}
-			out.WebApps = append(out.WebApps, idpobjects.WebApp{
-				Component: component, Dependency: dep.name,
-				Callback: callback, SignOut: callback[:len(callback)-len(dep.marker.Path)],
-			})
+		for _, w := range p.deps[i].webApps() {
+			out.WebApps = append(out.WebApps, w)
 		}
 	}
 	sort.SliceStable(out.WebApps, func(i, j int) bool { return out.WebApps[i].Key() < out.WebApps[j].Key() })
-	return out, complete && len(out.WebApps) > 0
+	return out
 }
 
-// clientIDConfig is the sign-in resource type's environment config that takes
-// the admin's client id.
-const clientIDConfig = "clientId"
+// webApps is the addresses of each web app that uses this dependency and has
+// an address.
+func (d *consumerDep) webApps() []idpobjects.WebApp {
+	out := make([]idpobjects.WebApp, 0, len(d.byComponent))
+	for component, callback := range d.byComponent {
+		out = append(out, idpobjects.WebApp{
+			Component: component, Dependency: d.name, Callback: callback, SignOut: d.origins[component],
+		})
+	}
+	return out
+}
 
-// withClientID adds the entered client id to a sign-in binding's patch.
+// withClientID adds the entered client id to a sign-in binding's patch. The
+// deploy pass sets it on every poll because a re-provision rewrites the
+// binding's configs while a run deploys; provisioning's readiness watcher sets
+// it before the first deploy, while the binding is still provisioning.
 func (p *idpAppPass) withClientID(dependency string, configs map[string]string) map[string]string {
-	if p.idp == nil {
+	if p.signIn == nil {
 		return configs
 	}
-	if id := p.idp.clientIDs[dependency]; id != "" {
-		configs[clientIDConfig] = id
+	if id := p.signIn.clientIDs[dependency]; id != "" {
+		configs[idpobjects.ClientIDConfig] = id
 	}
 	return configs
 }
@@ -132,21 +132,34 @@ func (p *idpAppPass) withClientID(dependency string, configs map[string]string) 
 // holdForClientID is the hold a web app gets when its sign-in client has no id
 // entered yet: the person's step, not a registration AE is still making.
 func (p *idpAppPass) holdForClientID(dependency string) string {
-	if p.idp == nil || p.idp.clientIDs[dependency] != "" {
+	if p.signIn == nil || p.signIn.clientIDs[dependency] != "" {
 		return ""
 	}
 	return "waiting: the client id of the sign-in client for " + dependency +
 		" is entered on Sign-in setup, after the IdP's admin creates it"
 }
 
-// awaitAddresses holds a web app that is otherwise up until a person confirms
-// its addresses are on the admin's sign-in client.
-func (p *idpAppPass) awaitAddresses(ctx context.Context, componentName string, st *delivery.ComponentDeploy) {
-	if p.idp == nil || p.idp.addressesConfirmed {
+// applyAddressesWait holds a web app that is up and answers until a person
+// confirms its addresses on each sign-in client it uses: one whose addresses
+// are new or changed since they were last confirmed.
+func (p *idpAppPass) applyAddressesWait(ctx context.Context, componentName string, st *delivery.ComponentDeploy) {
+	if p == nil || p.signIn == nil || st == nil || !st.Ready || st.Failed {
 		return
 	}
-	st.Ready = false
-	st.AwaitingIdpAddresses = true
-	st.Reason = "waiting: a person confirms on Sign-in setup that this web app's addresses are on the sign-in client"
-	slog.InfoContext(ctx, "deployment: holding for the web app's addresses to be confirmed", "component", componentName)
+	for i := range p.deps {
+		dep := &p.deps[i]
+		callback := dep.byComponent[componentName]
+		if callback == "" {
+			continue
+		}
+		w := idpobjects.WebApp{Component: componentName, Dependency: dep.name, Callback: callback, SignOut: dep.origins[componentName]}
+		if p.signIn.confirmed.Confirmed(w, p.signIn.tryItCallback) {
+			continue
+		}
+		st.Ready = false
+		st.AwaitingIdpAddresses = true
+		st.Reason = "waiting: a person confirms on Sign-in setup that this web app's addresses are on the sign-in client"
+		slog.InfoContext(ctx, "deployment: holding for the web app's addresses to be confirmed", "component", componentName)
+		return
+	}
 }

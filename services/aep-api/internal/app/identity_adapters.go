@@ -627,17 +627,19 @@ func (b idpAddressBook) ClientIDs(ctx context.Context, orgID, projectID, environ
 	return setup.ClientIDs, nil
 }
 
-func (b idpAddressBook) RecordAddresses(ctx context.Context, orgID, projectID, environment string, addresses idpobjects.Addresses) (bool, error) {
+func (b idpAddressBook) RecordAddresses(ctx context.Context, orgID, projectID, environment string, addresses idpobjects.Addresses) (*idpobjects.Addresses, error) {
 	key := identity.SetupKey{OrgID: orgID, ProjectID: projectID, Environment: environment}
 	setup, err := b.store.GetSetup(ctx, key)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	revision := idpobjects.AddressesRevision(addresses)
-	if setup == nil || setup.AddressesRevision != revision {
+	if setup == nil || setup.AddressesRevision != idpobjects.AddressesRevision(addresses) {
 		if err := b.store.RecordAddresses(ctx, key, addresses); err != nil {
-			return false, err
+			return nil, err
 		}
 	}
-	return setup != nil && setup.ConfirmedAddressesRevision == revision, nil
+	if setup == nil {
+		return nil, nil
+	}
+	return setup.ConfirmedAddresses, nil
 }

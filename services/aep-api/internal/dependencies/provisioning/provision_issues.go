@@ -75,7 +75,7 @@ func (s *Service) EnsureProvisionIssues(ctx context.Context, orgID, projectID, d
 		gateByDep[key] = num
 	}
 
-	signIn := s.importedSignIn(ctx)
+	signIn := s.importedClients(ctx, orgID, projectID)
 	var created int
 	for key, dep := range distinct {
 		// TWO reasons to skip, and the second is the one that stops a retried

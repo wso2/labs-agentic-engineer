@@ -74,10 +74,6 @@ type IdpRunWaker interface {
 	WakeIdpObjects(ctx context.Context, orgID, projectID string) error
 }
 
-// clientIDConfig is the sign-in resource type's environment config that takes
-// the admin's client id (deployments/.../idp-app/resourcetype.yaml).
-const clientIDConfig = "clientId"
-
 // imported reports whether the environment IdP is its admin's.
 func (s *Service) imported() bool { return s.idpSetups != nil }
 
@@ -172,7 +168,7 @@ func (s *Service) patchClientIDs(ctx context.Context, orgID, projectID, environm
 			continue
 		}
 		name := ocname.ExternalResourceBindingName(projectID, dep, environment)
-		if err := s.patcher.PatchBindingEnvironmentConfigs(ctx, orgID, name, map[string]string{clientIDConfig: id}); err != nil {
+		if err := s.patcher.PatchBindingEnvironmentConfigs(ctx, orgID, name, map[string]string{idpobjects.ClientIDConfig: id}); err != nil {
 			slog.WarnContext(ctx, "provisioning: could not set the client id on the sign-in binding yet",
 				"project", projectID, "binding", name, "error", err)
 		}
@@ -248,34 +244,32 @@ func orNone(s string) string {
 	return s
 }
 
-// importedSignIn names the design's sign-in resource types when the IdP is its
-// admin's, so a sign-in dependency's gate can say who it waits for; nil
-// otherwise, or when the markers cannot be read.
-func (s *Service) importedSignIn(ctx context.Context) map[string]bool {
-	if !s.imported() || s.markers == nil {
-		return nil
+// importedClients is the sign-in clients of the list a build recorded, when the
+// IdP is its admin's, so a sign-in dependency's gate can say what the admin
+// creates for it; the zero list otherwise, or when it cannot be read.
+func (s *Service) importedClients(ctx context.Context, orgID, projectID string) idpobjects.List {
+	if !s.imported() {
+		return idpobjects.List{}
 	}
-	byName, err := s.markers.MarkersByName(ctx)
+	state, _, err := s.idpObjectsState(ctx, orgID, projectID)
 	if err != nil {
-		return nil
+		return idpobjects.List{}
 	}
-	out := map[string]bool{}
-	for name, m := range byName {
-		if m.EndUserAuth {
-			out[name] = true
-		}
-	}
-	return out
+	return idpobjects.List{Clients: state.List.Clients}
 }
 
 // signInNote is what a sign-in dependency's gate adds under an imported IdP:
-// the client is the admin's to create, and the gate waits for its id.
-func signInNote(signIn map[string]bool, dep provisionDep) string {
-	if !signIn[dep.resourceType] {
-		return ""
+// the client is the admin's to create, with the scopes it asks for, and the
+// gate waits for its id.
+func signInNote(list idpobjects.List, dep provisionDep) string {
+	for _, c := range list.Clients {
+		if c.Dependency != dep.name {
+			continue
+		}
+		return "\n\n**This environment's identity provider is run by its admin.** The admin creates this " +
+			"sign-in client, asking for " + codeList(c.Scopes) + "; a person then enters its client id in the " +
+			"console, under **Deploy → the environment → Sign-in setup**. This gate closes once the client id " +
+			"is set and the client is ready."
 	}
-	return "\n\n**This environment's identity provider is run by its admin.** The admin creates this " +
-		"sign-in client; a person then enters its client id in the console, under **Deploy → the " +
-		"environment → Sign-in setup**, where the scopes it asks for are listed. This gate closes once the " +
-		"client id is set and the client is ready."
+	return ""
 }
