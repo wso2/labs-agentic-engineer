@@ -591,3 +591,30 @@ func idpSetupStoreIf(imported bool, store identity.SetupStore) provisioning.IdpS
 	}
 	return idpSetupRecorder{store: store}
 }
+
+// idpWaitsReader answers the run's question for a dispatch hold: does it wait
+// for a person to hand over what the admin of the project's environment IdP
+// created? Only under an imported IdP, and only while the list a build made is
+// not confirmed.
+type idpWaitsReader struct {
+	imported bool
+	targets  interface {
+		Resolve(ctx context.Context, orgID, projectID string) (string, error)
+	}
+	setups identity.SetupStore
+}
+
+func (r idpWaitsReader) AwaitingIdpObjects(ctx context.Context, orgID, projectID string) (bool, error) {
+	if !r.imported {
+		return false, nil
+	}
+	env, err := r.targets.Resolve(ctx, orgID, projectID)
+	if err != nil {
+		return false, err
+	}
+	setup, err := r.setups.GetSetup(ctx, identity.SetupKey{OrgID: orgID, ProjectID: projectID, Environment: env})
+	if err != nil || setup == nil {
+		return false, err
+	}
+	return setup.ObjectsRevision != "" && !setup.ObjectsConfirmed(), nil
+}

@@ -73,7 +73,11 @@ type MilestoneSnapshot struct {
 	// the rule as it was for a run in flight across the upgrade.
 	OpenBuildItems int `json:"openBuildItems"`
 	Gates          int `json:"gates"`
-	Total          int `json:"total"`
+	// GateWait is why the open gates hold the run when it is a person's to end
+	// (delivery.RunWaitingOn*), so the park can say so; empty otherwise. New, so
+	// it decodes to empty from older history: a park with no reason, as before.
+	GateWait string `json:"gateWait,omitempty"`
+	Total    int    `json:"total"`
 	// ValidationRepairs is how many open issues carry `src/validation`: the
 	// repair work a failed verdict filed. It is not a working set and nothing is
 	// dispatched off it — it answers the ONE question the task run's bookend

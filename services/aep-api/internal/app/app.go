@@ -1625,6 +1625,8 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 			// collaborators an absent gate is not a degraded mode but an open
 			// door, so the activity fails closed rather than degrading.
 			DeployGate: deployGate{prov: provisioningSvc},
+			// Why a dispatch hold waits, when it is Sign-in setup's (#1007).
+			IdpWaits: idpWaitsReader{imported: idpImported, targets: writeTargets, setups: idpSetups},
 		})
 		watchers = append(watchers, run.NewWorkerWatcher(temporalRuntime, runActs))
 		slog.Info("run: temporal worker watcher registered", "hostPort", cfg.Temporal.HostPort)

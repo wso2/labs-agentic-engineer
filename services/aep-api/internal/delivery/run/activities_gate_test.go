@@ -251,12 +251,33 @@ func TestSetRunState_RoutesTheParksExplanationToSetWaiting(t *testing.T) {
 	require.Equal(t, []string{"stripe", "twilio"}, runs.parks[0].deps)
 	require.Empty(t, runs.states, "an explained park must not also take the plain SetState path")
 
-	// A park with NO explanation is the ordinary between-cycles one and still
-	// goes through SetState — routing it to SetWaiting would blank the reason of
-	// a run that the gate had just parked.
+	// A park with NO explanation is the ordinary between-cycles one. It goes
+	// through SetWaiting too, with an empty reason, so the reason of an earlier
+	// wait is cleared rather than left to explain a park it does not name. A
+	// workflow's state writes are sequential, so it cannot blank a reason
+	// another park of the same run is writing.
 	require.NoError(t, acts.SetRunState(ctx, SetRunStateInput{
 		RunID: "run-1", State: delivery.RunStateWaiting,
 	}))
-	require.Equal(t, []string{delivery.RunStateWaiting}, runs.states)
-	require.Len(t, runs.parks, 1)
+	require.Empty(t, runs.states)
+	require.Len(t, runs.parks, 2)
+	require.Empty(t, runs.parks[1].reason)
+	require.Empty(t, runs.parks[1].deps)
+}
+
+// TestPollMilestone_GivesTheHoldItsReason pins the reason a dispatch hold
+// carries: the open gates wait for Sign-in setup only when a gate is open and
+// the port says so.
+func TestPollMilestone_GivesTheHoldItsReason(t *testing.T) {
+	acts := NewActivities(Deps{IdpWaits: awaitingIdp(true)})
+	require.Equal(t, delivery.RunWaitingOnIdpObjects, acts.gateWait(context.Background(), MilestoneRef{}, 1))
+	require.Empty(t, acts.gateWait(context.Background(), MilestoneRef{}, 0), "no open gate, no reason")
+	require.Empty(t, NewActivities(Deps{IdpWaits: awaitingIdp(false)}).gateWait(context.Background(), MilestoneRef{}, 1))
+	require.Empty(t, NewActivities(Deps{}).gateWait(context.Background(), MilestoneRef{}, 1), "unwired, no reason")
+}
+
+type awaitingIdp bool
+
+func (a awaitingIdp) AwaitingIdpObjects(context.Context, string, string) (bool, error) {
+	return bool(a), nil
 }
