@@ -345,25 +345,61 @@ func TestStore_ForgettingAnEnteredLoginClearsTheConfirmationsItServed(t *testing
 // per (org, environment): a submit waits while another transaction holds the
 // lock, so a login cannot be dropped as unreferenced while a reference to it
 // is being written.
+// A changed client id unconfirms only the web apps on that client.
+func TestSetupStore_AChangedClientIDKeepsTheOtherClientsWebAppsConfirmed(t *testing.T) {
+	ctx := context.Background()
+	setups, _ := newSetupStores(t)
+	list := listWith()
+	list.Clients = append(list.Clients, idpobjects.Client{Dependency: "staff-sso", Scopes: []string{"openid"}})
+	rev := record(t, setups, setupA, list)
+	submit := func(ids map[string]string) {
+		t.Helper()
+		if err := setups.SubmitObjects(ctx, setupA, identity.ObjectsSubmission{Revision: rev, At: time.Now().UTC(), ClientIDs: ids}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	submit(map[string]string{"sso": "client-1", "staff-sso": "staff-1"})
+	web := idpobjects.WebApp{Component: "web", Dependency: "sso", Callback: "https://web/callback", SignOut: "https://web"}
+	admin := idpobjects.WebApp{Component: "admin", Dependency: "staff-sso", Callback: "https://admin/callback", SignOut: "https://admin"}
+	if err := setups.RecordAddresses(ctx, setupA, idpobjects.Addresses{WebApps: []idpobjects.WebApp{web, admin}}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := setups.GetSetup(ctx, setupA)
+	if err := setups.ConfirmAddresses(ctx, setupA, before.AddressesRevision, "Sam Lee", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	submit(map[string]string{"sso": "client-1", "staff-sso": "staff-2"})
+	got, _ := setups.GetSetup(ctx, setupA)
+	if got.AddressesConfirmed() {
+		t.Fatal("the addresses are confirmed on a client nobody confirmed them on")
+	}
+	if !got.ConfirmedAddresses.Confirmed(web, "") {
+		t.Fatalf("confirmed = %+v, want the web app on the unchanged client still confirmed", got.ConfirmedAddresses)
+	}
+	if got.ConfirmedAddresses.Confirmed(admin, "") {
+		t.Fatalf("confirmed = %+v, want the web app on the changed client unconfirmed", got.ConfirmedAddresses)
+	}
+}
+
 func TestStore_EnteredLoginWritesAreSerializedPerEnvironment(t *testing.T) {
 	ctx := context.Background()
 	setups, _, db := newSetupStoresDB(t)
 	rev := record(t, setups, setupA, listWith("Viewer"))
 
 	holder := db.Begin()
-	if err := holder.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "sign-in-setup|"+orgA+"|default").Error; err != nil {
-		t.Fatal(err)
-	}
+	lockSignInSetup(t, holder)
 	done := make(chan error, 1)
 	go func() {
 		done <- setups.SubmitObjects(ctx, setupA, identity.ObjectsSubmission{Revision: rev, At: time.Now().UTC(),
 			Logins: []identity.Login{{Role: "Viewer", Username: "viewer", Password: "pw"}}})
 	}()
+	awaitLockWaiter(t, db)
 	select {
 	case err := <-done:
 		holder.Rollback()
 		t.Fatalf("the submit ran while the lock was held (err %v)", err)
-	case <-time.After(300 * time.Millisecond):
+	default:
 	}
 	holder.Rollback()
 	select {
@@ -376,42 +412,45 @@ func TestStore_EnteredLoginWritesAreSerializedPerEnvironment(t *testing.T) {
 	}
 }
 
-// The ordering the lock exists for: one project drops a login while another
-// writes a reference to it. Whichever runs first, the login a project still
-// references survives.
+// The ordering the lock exists for: project B writes a reference to a login
+// while project A's teardown would drop it. B's write holds the lock, so the
+// teardown waits for it, then sees B's reference and keeps the login.
 func TestStore_ALoginAnotherProjectIsTakingUpSurvivesATeardown(t *testing.T) {
 	ctx := context.Background()
 	setups, users, db := newSetupStoresDB(t)
-	setupB := identity.SetupKey{OrgID: orgA, ProjectID: projectB, Environment: "default"}
 	revA := record(t, setups, setupA, listWith("Viewer"))
-	revB := record(t, setups, setupB, listWith("Viewer"))
 	if err := setups.SubmitObjects(ctx, setupA, identity.ObjectsSubmission{Revision: revA, At: time.Now().UTC(),
 		Logins: []identity.Login{{Role: "Viewer", Username: "shared", Password: "pw"}}}); err != nil {
 		t.Fatal(err)
 	}
 
-	// Both start while the lock is held, so neither has run when it is released.
-	holder := db.Begin()
-	if err := holder.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "sign-in-setup|"+orgA+"|default").Error; err != nil {
+	// B's write, holding the lock as SubmitObjects does, not yet committed.
+	writeB := db.Begin()
+	defer writeB.Rollback()
+	lockSignInSetup(t, writeB)
+	if err := writeB.Create(&identity.TestUserRef{OrgID: orgA, Environment: "default", ProjectID: projectB,
+		Username: "shared", RoleName: "Viewer"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	errs := make(chan error, 2)
-	go func() { errs <- users.ForgetProjectSignIn(ctx, devA, projectA) }()
-	go func() {
-		errs <- setups.SubmitObjects(ctx, setupB, identity.ObjectsSubmission{Revision: revB, At: time.Now().UTC(),
-			Logins: []identity.Login{{Role: "Viewer", Username: "shared", Password: "pw-b"}}})
-	}()
-	time.Sleep(200 * time.Millisecond)
-	holder.Rollback()
-	for range 2 {
-		select {
-		case err := <-errs:
-			if err != nil {
-				t.Fatal(err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("a write never ran after the lock was released")
+
+	done := make(chan error, 1)
+	go func() { done <- users.ForgetProjectSignIn(ctx, devA, projectA) }()
+	awaitLockWaiter(t, db)
+	select {
+	case err := <-done:
+		t.Fatalf("the teardown ran while B's write held the lock (err %v)", err)
+	default:
+	}
+	if err := writeB.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
 		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the teardown never ran after B's write committed")
 	}
 
 	if u, _ := users.GetTestUser(ctx, devA, "shared"); u == nil {
@@ -420,4 +459,34 @@ func TestStore_ALoginAnotherProjectIsTakingUpSurvivesATeardown(t *testing.T) {
 	if refs, _ := users.ListProjectRefs(ctx, devA, projectB); len(refs) != 1 || refs[0].Username != "shared" {
 		t.Fatalf("project B's refs = %+v, want its login", refs)
 	}
+	if refs, _ := users.ListProjectRefs(ctx, devA, projectA); len(refs) != 0 {
+		t.Fatalf("project A's refs = %+v, want none after its teardown", refs)
+	}
+}
+
+// lockSignInSetup takes, in tx, the lock the store's Sign-in setup writes take
+// for orgA's default environment.
+func lockSignInSetup(t *testing.T, tx *gorm.DB) {
+	t.Helper()
+	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "sign-in-setup|"+orgA+"|default").Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// awaitLockWaiter returns once a session is waiting for an advisory lock: the
+// write under test is blocked, not merely slow to start.
+func awaitLockWaiter(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting int64
+		if err := db.Raw("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted").Scan(&waiting).Error; err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no session waited for the lock")
 }

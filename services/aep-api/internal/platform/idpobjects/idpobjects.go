@@ -193,6 +193,19 @@ func (a *Addresses) Confirmed(w WebApp, tryItCallback string) bool {
 	return false
 }
 
+// WithoutClients is the addresses less the web apps on the given sign-in
+// clients (by dependency): a client whose id changed is another client, and
+// its web apps' addresses are not on it yet.
+func (a Addresses) WithoutClients(deps map[string]bool) Addresses {
+	kept := Addresses{TryItCallback: a.TryItCallback}
+	for _, w := range a.WebApps {
+		if !deps[w.Dependency] {
+			kept.WebApps = append(kept.WebApps, w)
+		}
+	}
+	return kept
+}
+
 // AddressesRevision is the addresses' fingerprint on the clients they are
 // added to: a new address (another web app, a changed origin) or another
 // client id is one the person has not confirmed yet.

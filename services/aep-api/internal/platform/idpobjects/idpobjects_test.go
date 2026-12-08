@@ -173,6 +173,20 @@ func TestAddresses_ANewWebAppIsANewRevisionMarkedNew(t *testing.T) {
 	}
 }
 
+func TestAddresses_WithoutClientsKeepsTheWebAppsOnTheOtherClients(t *testing.T) {
+	web := WebApp{Component: "web", Dependency: "sso", Callback: "https://web/callback", SignOut: "https://web"}
+	admin := WebApp{Component: "admin", Dependency: "staff-sso", Callback: "https://admin/callback", SignOut: "https://admin"}
+	a := Addresses{WebApps: []WebApp{web, admin}, TryItCallback: "https://tryit/cb"}
+
+	kept := a.WithoutClients(map[string]bool{"staff-sso": true})
+	if !kept.Confirmed(web, "https://tryit/cb") || kept.Confirmed(admin, "https://tryit/cb") {
+		t.Fatalf("kept = %+v, want web confirmed and admin not", kept)
+	}
+	if len(a.WebApps) != 2 {
+		t.Fatal("WithoutClients changed the addresses it was called on")
+	}
+}
+
 func TestBuild_ATestUserMayNameItsRoleInAnotherCase(t *testing.T) {
 	raw, err := os.ReadFile("../securityspec/testdata/expense-tracker.json")
 	if err != nil {

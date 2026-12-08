@@ -154,14 +154,15 @@ func (s *setupStore) SubmitObjects(ctx context.Context, key SetupKey, in Objects
 		}
 		// The addresses' revision covers the client ids, so a confirmation read
 		// before a client changed no longer matches. A changed client id is
-		// another client: the web apps' addresses are confirmed on it again.
+		// another client: its web apps' addresses are confirmed on it again,
+		// and the web apps on the other clients stay confirmed.
 		addressUpdates := map[string]any{}
 		if row.Addresses != nil {
 			addressUpdates["addresses_revision"] = idpobjects.AddressesRevision(*row.Addresses, in.ClientIDs)
 		}
-		if clientIDsChanged(previous, in.ClientIDs) {
+		if changed := changedClients(previous, in.ClientIDs); len(changed) > 0 && row.ConfirmedAddresses != nil {
 			addressUpdates["confirmed_addresses_revision"] = ""
-			addressUpdates["confirmed_addresses"] = gorm.Expr("NULL")
+			addressUpdates["confirmed_addresses"] = confirmedAddressesJSON(row.ConfirmedAddresses.WithoutClients(changed))
 		}
 		if len(addressUpdates) > 0 {
 			if err := tx.Model(&IdpSetup{}).
@@ -340,15 +341,27 @@ func clientIDsJSON(ids map[string]string) any {
 	return gorm.Expr("?::jsonb", string(raw))
 }
 
-// clientIDsChanged reports a client id replaced or removed: a client id
-// entered for the first time changes no client the addresses were confirmed on.
-func clientIDsChanged(previous, next map[string]string) bool {
+// changedClients names the sign-in clients whose id was replaced or removed: a
+// client id entered for the first time changes no client the addresses were
+// confirmed on.
+func changedClients(previous, next map[string]string) map[string]bool {
+	changed := map[string]bool{}
 	for dep, id := range previous {
 		if id != "" && next[dep] != id {
-			return true
+			changed[dep] = true
 		}
 	}
-	return false
+	return changed
+}
+
+// confirmedAddressesJSON is the confirmed addresses as a jsonb value, NULL when
+// no web app is left confirmed.
+func confirmedAddressesJSON(a idpobjects.Addresses) any {
+	if len(a.WebApps) == 0 {
+		return gorm.Expr("NULL")
+	}
+	raw, _ := json.Marshal(a) // strings only: always marshals
+	return gorm.Expr("?::jsonb", string(raw))
 }
 
 // ForgetEnteredLogin forgets a login a person entered, its references, and the
