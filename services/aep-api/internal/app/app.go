@@ -960,7 +960,18 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// identity — the platform's record of the SHARED directory objects (roles and
 	// test users) it creates at build time. Its one slice serves the console's
 	// Security panel; the slice is nil-tolerant, so the edge 503s when unwired.
-	identityHandlers, err := identityhttpapi.New(identity.Deps{Panel: identityPanel})
+	//
+	// Sign-in setup (#1007) is served on every install and applies only where
+	// the environment IdP is its admin's: there a build waits for a person to
+	// hand over what the admin created, and the waker lets it go on.
+	idpSetups := identity.NewSetupStore(db, in.ColumnCipher)
+	idpImported := cfg.EnvironmentIDP.Objects == config.EnvironmentObjectsImported
+	idpWaker := &idpSetupWaker{runs: milestoneRunRepo, supervisor: runSupervisor}
+	identityPanel.SetSetupStore(idpSetups)
+	identityHandlers, err := identityhttpapi.New(identity.Deps{
+		Panel: identityPanel,
+		Setup: identity.NewSetupService(idpSetups, identityStore, idpImported, cfg.TryItCallbackURL, idpWaker),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("assemble identity domain: %w", err)
 	}
@@ -1156,8 +1167,12 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 		Markers:           resourceTypeCatalog,
 		SecurityJSON:      securityJSONReader{art: artifactSvcGit},
 		ProjectNames:      projectDisplayNamer{client: projectClient},
+		IdpSetups:         idpSetupStoreIf(idpImported, idpSetups),
+		BindingPatcher:    resourceClient,
+		IdpWaker:          idpWaker,
 	})
 	testUserCoords.svc = provisioningSvc
+	idpWaker.provisioning = provisioningSvc
 	// Which audiences an API behind sign-in is pinned to. The config has
 	// refused any rule this build does not know; under `client-id` the ids
 	// come from the bindings of the project's sign-in resources, which

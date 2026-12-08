@@ -108,8 +108,8 @@ type MilestoneRunRepository interface {
 	// one click.
 	ActiveValidationRunByProject(ctx context.Context, orgID, projectID string) (*MilestoneRun, error)
 
-	// RunsWaitingOnValues returns EVERY run in the project parked on the deploy
-	// gate's external-values wait — not just the newest.
+	// RunsWaitingOn returns EVERY run in the project waiting for a person with
+	// this reason (RunWaitingOn*) — not just the newest.
 	//
 	// The gate's park is the one wait with no poll fallback of its own: the
 	// provisioning branch re-checks on deployPollInterval, but a run blocked on
@@ -117,8 +117,9 @@ type MilestoneRunRepository interface {
 	// only the newest run would leave any older parked sibling — an incident or
 	// revalidate run started before it — asleep for a whole wait-poll interval
 	// longer than it needed to be. Saving one value unblocks every run that value
-	// unblocks, so the wake fans out the same way.
-	RunsWaitingOnValues(ctx context.Context, orgID, projectID string) ([]MilestoneRun, error)
+	// unblocks, so the wake fans out the same way. The waits for a person on an
+	// imported IdP (Sign-in setup) fan out the same way for the same reason.
+	RunsWaitingOn(ctx context.Context, orgID, projectID, reason string) ([]MilestoneRun, error)
 
 	// SetState moves a non-terminal run between waiting and running (the loop
 	// oscillates across cycle boundaries) and stamps started_at on the first
@@ -285,7 +286,7 @@ func (r *milestoneRunRepository) SetState(ctx context.Context, id, state string)
 		// A running run is not waiting on anything. Leaving a stale reason behind
 		// would have the console showing "waiting for your credentials" over a run
 		// that is already deploying — and would keep the row in
-		// RunsWaitingOnValues, so the next save re-signals a run that resumed.
+		// RunsWaitingOn, so the next save re-signals a run that resumed.
 		updates["waiting_reason"] = ""
 		updates["blocking_dependencies"] = DependencyNames(nil)
 	}
@@ -301,11 +302,11 @@ func (r *milestoneRunRepository) SetWaiting(ctx context.Context, id, reason stri
 	})
 }
 
-func (r *milestoneRunRepository) RunsWaitingOnValues(ctx context.Context, orgID, projectID string) ([]MilestoneRun, error) {
+func (r *milestoneRunRepository) RunsWaitingOn(ctx context.Context, orgID, projectID, reason string) ([]MilestoneRun, error) {
 	var rows []MilestoneRun
 	if err := r.db.WithContext(ctx).
 		Where("org_id = ? AND project_id = ? AND state = ? AND waiting_reason = ?",
-			orgID, projectID, RunStateWaiting, RunWaitingOnExternalValues).
+			orgID, projectID, RunStateWaiting, reason).
 		Order("created_at ASC").
 		Find(&rows).Error; err != nil {
 		return nil, err

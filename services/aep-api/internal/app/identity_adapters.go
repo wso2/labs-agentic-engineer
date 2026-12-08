@@ -43,6 +43,7 @@ import (
 	"github.com/wso2/aep/aep-api/internal/dependencies/mcpdiscovery"
 	"github.com/wso2/aep/aep-api/internal/dependencies/provisioning"
 	"github.com/wso2/aep/aep-api/internal/identity"
+	"github.com/wso2/aep/aep-api/internal/platform/idpobjects"
 )
 
 // -- the identity provider ----------------------------------------------------
@@ -552,4 +553,41 @@ func toAssignment(p identity.Principal) (thundersvc.Assignment, error) {
 		return thundersvc.Assignment{Type: thundersvc.AssigneeApp, ID: string(p.ID)}, nil
 	}
 	return thundersvc.Assignment{}, fmt.Errorf("identity adapter: unknown principal kind %q", p.Kind)
+}
+
+// -- Sign-in setup ------------------------------------------------------------
+
+// idpSetupRecorder maps identity's Sign-in setup store onto provisioning's
+// port: the list a build makes, and what a person confirmed and entered.
+type idpSetupRecorder struct{ store identity.SetupStore }
+
+func (r idpSetupRecorder) RecordObjects(ctx context.Context, orgID, projectID, environment, version string, list idpobjects.List) error {
+	return r.store.RecordObjects(ctx, identity.SetupKey{OrgID: orgID, ProjectID: projectID, Environment: environment}, version, list)
+}
+
+func (r idpSetupRecorder) ObjectsState(ctx context.Context, orgID, projectID, environment string) (provisioning.IdpObjectsState, error) {
+	setup, err := r.store.GetSetup(ctx, identity.SetupKey{OrgID: orgID, ProjectID: projectID, Environment: environment})
+	if err != nil || setup == nil {
+		return provisioning.IdpObjectsState{}, err
+	}
+	clients := make([]string, 0, len(setup.Objects.Clients))
+	for _, c := range setup.Objects.Clients {
+		clients = append(clients, c.Dependency)
+	}
+	return provisioning.IdpObjectsState{
+		Version:   setup.ObjectsVersion,
+		Confirmed: setup.ObjectsConfirmed(),
+		Clients:   clients,
+		ClientIDs: setup.ClientIDs,
+		List:      setup.Objects,
+	}, nil
+}
+
+// idpSetupStoreIf is provisioning's Sign-in setup store when the environment
+// IdP is its admin's, and nil (AE administers it) otherwise.
+func idpSetupStoreIf(imported bool, store identity.SetupStore) provisioning.IdpSetupStore {
+	if !imported {
+		return nil
+	}
+	return idpSetupRecorder{store: store}
 }
