@@ -44,7 +44,7 @@ func New(d identity.Deps) (*Handlers, error) {
 	if err := d.Validate(); err != nil {
 		return nil, err
 	}
-	return &Handlers{rolespanelHandler: rolespanel.New(d.Panel), idpsetupHandler: idpsetup.New()}, nil
+	return &Handlers{rolespanelHandler: rolespanel.New(d.Panel), idpsetupHandler: idpsetup.New(d.Setup)}, nil
 }
 
 // NewEmpty assembles the domain UNWIRED, for the edge's harness contract: a
@@ -56,5 +56,5 @@ func New(d identity.Deps) (*Handlers, error) {
 // that legitimately wants the unwired shape says so by name instead of being
 // waved through by a validator too permissive to catch anything.
 func NewEmpty() *Handlers {
-	return &Handlers{rolespanelHandler: rolespanel.New(nil), idpsetupHandler: idpsetup.New()}
+	return &Handlers{rolespanelHandler: rolespanel.New(nil), idpsetupHandler: idpsetup.New(nil)}
 }
