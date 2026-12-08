@@ -92,10 +92,14 @@ func (w *ResourceWatcher) Sweep(ctx context.Context) error {
 }
 
 func (w *ResourceWatcher) reconcile(ctx context.Context, row *delivery.Execution) {
+	// A sign-in binding on an IdP its admin runs is Ready only once a person
+	// entered its client id, which may take hours: never stale, and the id is
+	// (re)set on the binding on every pass (idp_setup.go).
+	signIn := w.svc.awaitsClientID(ctx, row.OrgID, row.ProjectID, row.Component)
 	// Stale bound: a run that has been running past the stale window is failed
 	// terminally so the gate does not hang forever on a resource that will not
 	// come up.
-	if row.StartedAt != nil && w.now().Sub(*row.StartedAt) > w.stale {
+	if !signIn && row.StartedAt != nil && w.now().Sub(*row.StartedAt) > w.stale {
 		reason := fmt.Sprintf("provisioning timed out after %s (stale)", w.stale)
 		w.svc.failProvisionRow(ctx, row.OrgID, row.ProjectID, row.IssueNumber, row.ID, reason)
 		return
@@ -116,4 +120,11 @@ func (w *ResourceWatcher) reconcile(ctx context.Context, row *delivery.Execution
 	// stamps it) — the wiring comment's subject.
 	w.svc.completeProvisionRow(ctx, row.OrgID, row.ProjectID, row.Component, row.IssueNumber, row.ID,
 		fmt.Sprintf("Platform resource ready (OC binding `%s`).", row.RunName))
+	// The platform closed the gate itself, which sends no webhook: wake the
+	// runs that waited on the person who entered the client id.
+	if signIn && w.svc.idpWaker != nil {
+		if err := w.svc.idpWaker.WakeIdpObjects(ctx, row.OrgID, row.ProjectID); err != nil {
+			slog.WarnContext(ctx, "resource watcher: could not wake the waiting runs", "project", row.ProjectID, "error", err)
+		}
+	}
 }

@@ -123,7 +123,7 @@ func (s *Service) ensureRolesGate(ctx context.Context, orgID, projectID, tag str
 		}
 	}
 
-	number, minted := s.mintRolesGate(ctx, orgID, projectID, tag, milestoneNumber)
+	number, minted, created := s.mintRolesGate(ctx, orgID, projectID, tag, milestoneNumber)
 	if !minted || number <= 0 {
 		// The ticket is not bookkeeping any more: it is the channel the test
 		// users' logins are delivered on. Carrying on without one would provision
@@ -137,6 +137,31 @@ func (s *Service) ensureRolesGate(ctx context.Context, orgID, projectID, tag str
 		}
 	}
 
+	// An IdP its admin runs: the gate waits, open, until a person has entered
+	// what the admin created (idp_setup.go). An open provision gate holds the
+	// next dispatch, so planning goes on and the run parks before coding.
+	if s.imported() {
+		state, environment, err := s.idpObjectsState(ctx, orgID, projectID)
+		if err != nil {
+			return &ProvisionFailure{Dependency: rolesGate, Reason: "could not read the sign-in setup: " + err.Error()}
+		}
+		if !state.Confirmed {
+			if created {
+				if cerr := s.issues.CommentIssue(ctx, orgID, projectID, number, renderIdpObjectsWait(environment, state.List)); cerr != nil {
+					slog.WarnContext(ctx, "provisioning: could not say on the roles gate what the admin creates",
+						"project", projectID, "gate", number, "error", cerr)
+				}
+			}
+			return nil
+		}
+	}
+	return s.resolveRolesGate(ctx, orgID, projectID, tag, number)
+}
+
+// resolveRolesGate runs the ensure for the gate's version, publishes the logins
+// and closes the gate: the work half of ensureRolesGate, and what a person's
+// confirmation sets going under an imported IdP (ReleaseObjects).
+func (s *Service) resolveRolesGate(ctx context.Context, orgID, projectID, tag string, number int) *ProvisionFailure {
 	outcome, err := s.roles.EnsureRolesForBuild(ctx, orgID, projectID, tag)
 	if err != nil {
 		slog.ErrorContext(ctx, "provisioning: roles ensure failed — gate left open, run will settle",
@@ -150,6 +175,12 @@ func (s *Service) ensureRolesGate(ctx context.Context, orgID, projectID, tag str
 	// failed, and best-effort because a missing client makes the ticket less
 	// useful, never wrong — the trailer just omits the line.
 	outcome.ClientID = s.SignInCoordinates(ctx, orgID, projectID).ClientID
+	if outcome.ClientID == "" && s.imported() {
+		// The binding may not publish it yet: the person entered it.
+		if state, _, err := s.idpObjectsState(ctx, orgID, projectID); err == nil && len(state.Clients) > 0 {
+			outcome.ClientID = state.ClientIDs[state.Clients[0]]
+		}
+	}
 	outcome.CallbackURL = s.tryItCallbackURL
 
 	if perr := s.publishTestUserLogins(ctx, orgID, projectID, number, outcome); perr != nil {
@@ -229,11 +260,14 @@ func (s *Service) commentGateFailure(ctx context.Context, orgID, projectID strin
 //
 // The lookup below is the fix, and it looks for a gate in ANY state carrying this
 // version's label. Finding one it REUSES the number rather than filing again.
-func (s *Service) mintRolesGate(ctx context.Context, orgID, projectID, tag string, milestoneNumber int) (int, bool) {
+//
+// created says THIS call filed it, so what is said once per gate (the list an
+// imported IdP's admin creates) is said once.
+func (s *Service) mintRolesGate(ctx context.Context, orgID, projectID, tag string, milestoneNumber int) (number int, ok, created bool) {
 	if n := s.existingRolesGate(ctx, orgID, projectID, tag); n > 0 {
 		// Not minted BY THIS CALL, but the caller's question is "is there a ticket
 		// to publish onto", so this answers yes with the one that exists.
-		return n, true
+		return n, true, false
 	}
 	req := sourcecontrol.CreateIssueRequest{
 		Title: rolesGateTitle,
@@ -254,10 +288,10 @@ func (s *Service) mintRolesGate(ctx context.Context, orgID, projectID, tag strin
 	if err != nil {
 		slog.WarnContext(ctx, "provisioning: create roles gate failed",
 			"project", projectID, "tag", tag, "error", err)
-		return 0, false
+		return 0, false, false
 	}
 	if res == nil {
-		return 0, false
+		return 0, false, false
 	}
 
 	// Re-assert the labels, because CreateIssue's label pre-creation is
@@ -274,7 +308,7 @@ func (s *Service) mintRolesGate(ctx context.Context, orgID, projectID, tag strin
 		slog.WarnContext(ctx, "provisioning: could not re-assert the roles gate labels — the validation agent finds this ticket BY LABEL",
 			"project", projectID, "gate", res.Number, "error", lerr)
 	}
-	return res.Number, true
+	return res.Number, true, true
 }
 
 // rolesGatePendingBody is the gate's prose when it is minted, before the work

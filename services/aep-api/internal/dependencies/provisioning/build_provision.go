@@ -126,6 +126,15 @@ func (s *Service) ProvisionForBuild(ctx context.Context, orgID, ocOrgID, project
 	// inputs, so it runs on EVERY build that declares roles — including a
 	// rebuild whose dependencies are all already Ready and therefore carry no
 	// input at all. roles_gate.go carries why that matters.
+	//
+	// Under an IdP its admin runs, the list of what the admin creates is
+	// recorded first, whether or not the design has roles: a sign-in client
+	// needs its id even without them (idp_setup.go).
+	if envErr == nil {
+		if f := s.recordIdpObjects(ctx, orgID, projectID, env, tag); f != nil {
+			failures = append(failures, *f)
+		}
+	}
 	if f := s.ensureRolesGate(ctx, orgID, projectID, tag, milestoneNumber); f != nil {
 		failures = append(failures, *f)
 	}
