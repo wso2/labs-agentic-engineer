@@ -511,6 +511,11 @@ type CycleDeployState struct {
 	// and an issue filed against the consumer sends an agent after a deployment
 	// that is healthy and has simply not happened.
 	WaitingOnProvider []string `json:"waitingOnProvider,omitempty"`
+	// AwaitingIdpAddresses names the pending components that wait only for a
+	// person to confirm their addresses (delivery.ComponentDeploy.
+	// AwaitingIdpAddresses); a subset of Pending. The stage parks when they are
+	// all that is left, and the deadline never files them.
+	AwaitingIdpAddresses []string `json:"awaitingIdpAddresses,omitempty"`
 	// Reasons carries the per-component cause for the issue body a failed deploy
 	// mints — OpenChoreo's own condition reason for a FAILED component, and for a
 	// PENDING one whatever is holding it (an unregistered sign-in callback, an
@@ -526,6 +531,13 @@ type CycleDeployState struct {
 
 // Green reports whether every component the cycle deployed is serving.
 func (s CycleDeployState) Green() bool { return len(s.Failed) == 0 && s.Ready >= s.Expected }
+
+// OnlyAwaitingIdpAddresses reports that nothing is failed and everything still
+// pending waits for a person to confirm its addresses: the platform has done
+// its part, and the run parks.
+func (s CycleDeployState) OnlyAwaitingIdpAddresses() bool {
+	return len(s.Failed) == 0 && len(s.AwaitingIdpAddresses) > 0 && len(s.AwaitingIdpAddresses) == len(s.Pending)
+}
 
 // classifyCycleDeploys folds the per-component reads into the cycle's verdict.
 //
@@ -557,6 +569,9 @@ func classifyCycleDeploys(expected int, states []delivery.ComponentDeploy) Cycle
 			out.Pending = append(out.Pending, st.Component)
 			if st.WaitingOnProvider {
 				out.WaitingOnProvider = append(out.WaitingOnProvider, st.Component)
+			}
+			if st.AwaitingIdpAddresses {
+				out.AwaitingIdpAddresses = append(out.AwaitingIdpAddresses, st.Component)
 			}
 			note(st.Component, st.Reason)
 		}
@@ -599,8 +614,14 @@ func (s CycleDeployState) failedAtExpiry(providers map[string][]string, met func
 		}
 		return false
 	}
+	awaitingPerson := make(map[string]bool, len(s.AwaitingIdpAddresses))
+	for _, name := range s.AwaitingIdpAddresses {
+		awaitingPerson[name] = true
+	}
 	for _, name := range s.Pending {
-		if waiting[name] && blockedBy(name, map[string]bool{}) {
+		// A web app waiting for a person to confirm its addresses is up: it is
+		// not filed, whatever the clock says.
+		if awaitingPerson[name] || (waiting[name] && blockedBy(name, map[string]bool{})) {
 			blocked = append(blocked, name)
 			continue
 		}
