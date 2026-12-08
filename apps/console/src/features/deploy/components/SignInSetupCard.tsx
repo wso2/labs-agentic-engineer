@@ -44,6 +44,23 @@ function Mark({ change }: { change: Change }) {
   return mark ? <Chip size="small" variant="outlined" color={mark.tone} label={mark.label} /> : null;
 }
 
+// A list of scopes in running text: each one whole, never broken at a hyphen.
+function ScopeList({ scopes }: { scopes: string[] }) {
+  if (scopes.length === 0) return <>no scope</>;
+  return (
+    <>
+      {scopes.map((scope, i) => (
+        <span key={scope}>
+          {i > 0 && ", "}
+          <Box component="span" sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>
+            {scope}
+          </Box>
+        </span>
+      ))}
+    </>
+  );
+}
+
 function CopyText({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => setCopied(false), [text]);
@@ -130,10 +147,10 @@ function ObjectsSection({ projectName, environment, objects }: { projectName: st
               <Typography sx={{ fontWeight: 600 }}>{c.dependency}</Typography>
               <Mark change={c.change} />
             </Box>
-            <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", columnGap: 1, rowGap: 0.25 }}>
-              <Typography variant="body2" color="text.secondary">
-                Scopes it asks for:
-              </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Scopes it asks for:
+            </Typography>
+            <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 1.5, rowGap: 0.25 }}>
               {c.scopes.map((scope) => (
                 <Typography key={scope} variant="body2" sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>
                   {scope}
@@ -176,7 +193,7 @@ function ObjectsSection({ projectName, environment, objects }: { projectName: st
             </Box>
             <Typography variant="body2" color="text.secondary">
               Suggested name <Box component="span" sx={{ fontFamily: "monospace" }}>{r.suggestedName}</Box>, any name works.
-              Grants {r.scopes.join(", ") || "no scope"}; held by {r.groups.join(", ") || "no group"}.
+              Grants <ScopeList scopes={r.scopes} />; held by {r.groups.join(", ") || "no group"}.
             </Typography>
           </Box>
         ))}
@@ -240,7 +257,9 @@ function ObjectsSection({ projectName, environment, objects }: { projectName: st
             : submit.error.message}
         </Alert>
       )}
-      {saved && <Alert severity="success">Saved. The logins are posted on the build&apos;s issue, and a waiting build goes on.</Alert>}
+      {saved && (
+        <Alert severity="success">Saved. The logins are posted on the project&apos;s GitHub issue, and a waiting build goes on.</Alert>
+      )}
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
         <Button
           variant={objects.state === "confirmed" ? "outlined" : "contained"}
