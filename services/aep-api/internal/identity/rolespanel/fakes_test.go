@@ -67,6 +67,10 @@ func (f *fakeTargets) Scope(_ context.Context, orgID, _ string) (identity.Scope,
 	return scopeOf(orgID), nil
 }
 
+func (f *fakeTargets) Issuer(context.Context, identity.Scope) (string, error) {
+	return "http://default-idp.amp.localhost:8080", nil
+}
+
 func (f *fakeTargets) Resolve(_ context.Context, scope identity.Scope) (identity.Target, error) {
 	if f.err != nil {
 		return identity.Target{}, f.err

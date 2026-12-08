@@ -235,6 +235,8 @@ type PanelService struct {
 	store   Store
 	// coords reads the project's sign-in client; optional, see SetSignInCoordinates.
 	coords SignInCoordinates
+	// setups is Sign-in setup's store; optional, see SetSetupStore.
+	setups SetupStore
 }
 
 // SignInInfo is the public half of a project's sign-in: where, and as which client.
@@ -248,6 +250,16 @@ type SignInInfo struct {
 // SetSignInCoordinates wires the reader of the project's sign-in client.
 // Optional: without it the view carries no SignIn block.
 func (s *PanelService) SetSignInCoordinates(c SignInCoordinates) { s.coords = c }
+
+// SetSetupStore wires Sign-in setup's store, so deleting a login a person
+// entered also forgets the confirmation that relied on it. Optional: without
+// it, such a delete is refused.
+func (s *PanelService) SetSetupStore(setups SetupStore) { s.setups = setups }
+
+// ErrEnteredLogin refuses a rotate of a login a person entered on Sign-in
+// setup: AE holds no account on that IdP, only the password the admin set, so
+// the new one is entered there.
+var ErrEnteredLogin = errors.New("identity: this login was entered on Sign-in setup; enter its new password there")
 
 // NewPanelService builds the panel. The store is required; the resolver may be
 // nil — a stack that cannot reach an identity provider still has the platform's
@@ -624,6 +636,9 @@ func (s *PanelService) Rotate(ctx context.Context, orgID, projectID, username st
 	if err != nil {
 		return PasswordDisclosure{}, err
 	}
+	if owned.ThunderUserID == "" {
+		return PasswordDisclosure{}, ErrEnteredLogin
+	}
 	target, err := s.mutableDirectory(ctx, scope)
 	if err != nil {
 		return PasswordDisclosure{}, err
@@ -690,6 +705,9 @@ func (s *PanelService) Delete(ctx context.Context, orgID, projectID, username st
 	if err != nil {
 		return DeleteResult{}, err
 	}
+	if owned.ThunderUserID == "" {
+		return s.deleteEnteredLogin(ctx, scope, projectID, owned)
+	}
 	target, err := s.mutableDirectory(ctx, scope)
 	if err != nil {
 		return DeleteResult{}, err
@@ -726,6 +744,30 @@ func (s *PanelService) Delete(ctx context.Context, orgID, projectID, username st
 		RemainingReferences: remaining,
 		UnenrolledFrom:      unenrolled,
 	}, nil
+}
+
+// deleteEnteredLogin forgets a login a person entered on Sign-in setup. The
+// account is on the admin's IdP and stays there; AE forgets its record, and
+// the confirmation of the list it was entered for, so the next build waits for
+// a person to enter a login again.
+func (s *PanelService) deleteEnteredLogin(ctx context.Context, scope Scope, projectID string, owned *TestUser) (DeleteResult, error) {
+	if s.setups == nil {
+		return DeleteResult{}, errors.New("identity: sign-in setup is not configured; this login cannot be deleted")
+	}
+	others, err := s.store.ProjectsReferencing(ctx, scope, owned.Username)
+	if err != nil {
+		return DeleteResult{}, err
+	}
+	if err := s.store.DeleteTestUser(ctx, scope, owned.Username); err != nil {
+		return DeleteResult{}, err
+	}
+	for _, ref := range others {
+		key := SetupKey{OrgID: scope.OrgID, ProjectID: ref.ProjectID, Environment: scope.Environment}
+		if err := s.setups.ClearObjectsConfirmation(ctx, key); err != nil {
+			return DeleteResult{}, err
+		}
+	}
+	return DeleteResult{Username: owned.Username, RemainingReferences: max(len(others)-1, 0)}, nil
 }
 
 // unenrol takes an account out of every group it belongs to on the directory

@@ -1197,6 +1197,8 @@ func (f *fakeTargets) Scope(_ context.Context, orgID, projectID string) (Scope, 
 	return Scope{OrgID: orgID, Environment: testEnvironment}, nil
 }
 
+func (f *fakeTargets) Issuer(context.Context, Scope) (string, error) { return testIssuer, nil }
+
 func (f *fakeTargets) Resolve(_ context.Context, scope Scope) (Target, error) {
 	f.resolved++
 	f.orgs = append(f.orgs, scope.OrgID)
