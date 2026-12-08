@@ -315,20 +315,30 @@ func (s *setupStore) RecordAddresses(ctx context.Context, key SetupKey, addresse
 }
 
 func (s *setupStore) ConfirmAddresses(ctx context.Context, key SetupKey, revision, by string, at time.Time) error {
-	res := s.keyed(ctx, key).Where("addresses_revision = ?", revision).Updates(map[string]any{
-		"confirmed_addresses_revision": gorm.Expr("addresses_revision"),
-		"confirmed_addresses":          gorm.Expr("addresses"),
-		"addresses_confirmed_at":       at,
-		"addresses_confirmed_by":       by,
-		"updated_at":                   at,
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Under the lock a submit takes: a confirmation that waited for a
+		// client id change no longer matches the revision, so it is stale.
+		if err := lockSignInSetup(tx, key.scope()); err != nil {
+			return err
+		}
+		res := tx.Model(&IdpSetup{}).
+			Where("org_id = ? AND project_id = ? AND environment = ? AND addresses_revision = ?",
+				key.OrgID, key.ProjectID, key.Environment, revision).
+			Updates(map[string]any{
+				"confirmed_addresses_revision": gorm.Expr("addresses_revision"),
+				"confirmed_addresses":          gorm.Expr("addresses"),
+				"addresses_confirmed_at":       at,
+				"addresses_confirmed_by":       by,
+				"updated_at":                   at,
+			})
+		if res.Error != nil {
+			return fmt.Errorf("confirm sign-in addresses %s: %w", key, res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return ErrStaleRevision
+		}
+		return nil
 	})
-	if res.Error != nil {
-		return fmt.Errorf("confirm sign-in addresses %s: %w", key, res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return ErrStaleRevision
-	}
-	return nil
 }
 
 // clientIDsJSON writes the client ids through the column's serializer, which a

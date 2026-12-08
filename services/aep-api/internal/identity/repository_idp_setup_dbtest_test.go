@@ -382,6 +382,53 @@ func TestSetupStore_AChangedClientIDKeepsTheOtherClientsWebAppsConfirmed(t *test
 	}
 }
 
+// A confirmation waits for a write that holds the lock, such as a client id
+// change, and is stale when that write changed the addresses' revision.
+func TestSetupStore_AnAddressConfirmationWaitsForAClientIDChange(t *testing.T) {
+	ctx := context.Background()
+	setups, _, db := newSetupStoresDB(t)
+	rev := record(t, setups, setupA, listWith())
+	if err := setups.SubmitObjects(ctx, setupA, identity.ObjectsSubmission{Revision: rev, At: time.Now().UTC(),
+		ClientIDs: map[string]string{"sso": "client-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	web := idpobjects.Addresses{WebApps: []idpobjects.WebApp{{Component: "web", Dependency: "sso", Callback: "https://web/callback", SignOut: "https://web"}}}
+	if err := setups.RecordAddresses(ctx, setupA, web); err != nil {
+		t.Fatal(err)
+	}
+	read, _ := setups.GetSetup(ctx, setupA)
+
+	// A client id change that has taken the lock, as SubmitObjects does, and
+	// not yet written: the row itself is not locked.
+	change := db.Begin()
+	defer change.Rollback()
+	lockSignInSetup(t, change)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- setups.ConfirmAddresses(ctx, setupA, read.AddressesRevision, "Sam Lee", time.Now().UTC())
+	}()
+	awaitLockWaiter(t, db)
+	if err := change.Model(&identity.IdpSetup{}).Where("org_id = ? AND project_id = ?", orgA, projectA).
+		Update("addresses_revision", idpobjects.AddressesRevision(web, map[string]string{"sso": "client-2"})).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := change.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, identity.ErrStaleRevision) {
+			t.Fatalf("ConfirmAddresses = %v, want ErrStaleRevision", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the confirmation never ran after the change committed")
+	}
+	if got, _ := setups.GetSetup(ctx, setupA); got.ConfirmedAddresses != nil {
+		t.Fatalf("confirmed = %+v, want nothing confirmed on the old client", got.ConfirmedAddresses)
+	}
+}
+
 func TestStore_EnteredLoginWritesAreSerializedPerEnvironment(t *testing.T) {
 	ctx := context.Background()
 	setups, _, db := newSetupStoresDB(t)
