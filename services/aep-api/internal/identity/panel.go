@@ -249,6 +249,11 @@ type SignInInfo struct {
 // Optional: without it the view carries no SignIn block.
 func (s *PanelService) SetSignInCoordinates(c SignInCoordinates) { s.coords = c }
 
+// ErrEnteredLogin refuses a rotate of a login a person entered on Sign-in
+// setup: AE holds no account on that IdP, only the password the admin set, so
+// the new one is entered there.
+var ErrEnteredLogin = errors.New("identity: this login was entered on Sign-in setup; enter its new password there")
+
 // NewPanelService builds the panel. The store is required; the resolver may be
 // nil — a stack that cannot reach an identity provider still has the platform's
 // own record, and a panel that reports DirectoryAvailable false is a better
@@ -624,6 +629,9 @@ func (s *PanelService) Rotate(ctx context.Context, orgID, projectID, username st
 	if err != nil {
 		return PasswordDisclosure{}, err
 	}
+	if owned.Entered() {
+		return PasswordDisclosure{}, ErrEnteredLogin
+	}
 	target, err := s.mutableDirectory(ctx, scope)
 	if err != nil {
 		return PasswordDisclosure{}, err
@@ -690,6 +698,9 @@ func (s *PanelService) Delete(ctx context.Context, orgID, projectID, username st
 	if err != nil {
 		return DeleteResult{}, err
 	}
+	if owned.Entered() {
+		return s.deleteEnteredLogin(ctx, scope, projectID, owned)
+	}
 	target, err := s.mutableDirectory(ctx, scope)
 	if err != nil {
 		return DeleteResult{}, err
@@ -726,6 +737,18 @@ func (s *PanelService) Delete(ctx context.Context, orgID, projectID, username st
 		RemainingReferences: remaining,
 		UnenrolledFrom:      unenrolled,
 	}, nil
+}
+
+// deleteEnteredLogin forgets a login a person entered on Sign-in setup. The
+// account is on the admin's IdP and stays there; AE forgets its record, and
+// the confirmation of the list it was entered for, so the next build waits for
+// a person to enter a login again.
+func (s *PanelService) deleteEnteredLogin(ctx context.Context, scope Scope, projectID string, owned *TestUser) (DeleteResult, error) {
+	others, err := s.store.ForgetEnteredLogin(ctx, scope, owned.Username)
+	if err != nil {
+		return DeleteResult{}, err
+	}
+	return DeleteResult{Username: owned.Username, RemainingReferences: max(len(others)-1, 0)}, nil
 }
 
 // unenrol takes an account out of every group it belongs to on the directory

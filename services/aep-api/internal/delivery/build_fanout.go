@@ -216,6 +216,12 @@ type ComponentDeploy struct {
 	// or its own failure in the same read — so the deploy stage does not file it
 	// against this component when the deadline expires.
 	WaitingOnProvider bool `json:"waitingOnProvider,omitempty"`
+	// AwaitingIdpAddresses is a web app that is up and waits only for a person
+	// to confirm its addresses are on the sign-in client of an environment IdP
+	// its admin runs (Sign-in setup). A wait that is no one's fault and has no
+	// deadline: the deploy stage parks on it rather than filing it. New, so it
+	// decodes to false from older history.
+	AwaitingIdpAddresses bool `json:"awaitingIdpAddresses,omitempty"`
 	// Reason is OpenChoreo's own condition reason, carried verbatim for the
 	// issue body a failed deployment mints. Never branched on: WaitingOnProvider
 	// is the one fact read off it, and it is read where the reason is folded.

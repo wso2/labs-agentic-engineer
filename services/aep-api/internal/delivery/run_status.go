@@ -191,12 +191,21 @@ const (
 	RunPhaseSettling = "settling"
 )
 
-// RunWaitingOn* values explain a `waiting` run. Only the deploy gate sets one:
-// every other park is between cycles and needs no explanation.
+// RunWaitingOn* values explain a `waiting` run that waits for a person: each
+// names what the person must give, and the console links to the screen where
+// they give it (console ADR-0006). Every other park is between cycles and needs
+// no explanation.
 const (
 	// RunWaitingOnExternalValues is the deploy gate's park (ADR-0023): the run is
 	// built and ready to deploy, and every remaining blocker is a value only a
-	// human can supply. The one waiting reason the console renders as a call to
-	// action rather than as a status.
+	// human can supply.
 	RunWaitingOnExternalValues = "external-values"
+	// RunWaitingOnIdpObjects is the planning hold when the environment's IdP is
+	// its admin's (`imported`): the run waits before coding for a person to hand
+	// over the client ids and test logins the admin created (Sign-in setup).
+	RunWaitingOnIdpObjects = "idp-objects"
+	// RunWaitingOnIdpAddresses is the deploy park under `imported`: a web app is
+	// deployed, and the run waits before validation for a person to confirm its
+	// addresses are on the admin's sign-in client.
+	RunWaitingOnIdpAddresses = "idp-addresses"
 )

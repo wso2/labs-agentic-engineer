@@ -20,6 +20,7 @@ import { setupWorker } from "msw/browser";
 import { buildsHandlers } from "./handlers/builds";
 import { conversationHandlers } from "./handlers/conversation";
 import { deployHandlers } from "./handlers/deploy";
+import { idpSetupHandlers } from "./handlers/idpSetup";
 import { designHandlers } from "./handlers/design";
 import { issuesHandlers } from "./handlers/issues";
 import { projectsHandlers } from "./handlers/projects";
@@ -38,6 +39,7 @@ export const worker = setupWorker(
   ...designHandlers,
   ...buildsHandlers,
   ...deployHandlers,
+  ...idpSetupHandlers,
   ...issuesHandlers,
   ...settingsHandlers,
   ...skillsHandlers,

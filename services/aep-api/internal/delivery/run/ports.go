@@ -354,6 +354,13 @@ type DeployGate interface {
 	DeploymentReadiness(ctx context.Context, orgID, projectID, env string) (unconfigured, provisioning []string, err error)
 }
 
+// IdpWaits answers whether a project's open gates wait for a person to hand
+// over what the admin of an imported environment IdP created (Sign-in setup):
+// the reason a dispatch hold gives the console. Optional: nil gives none.
+type IdpWaits interface {
+	AwaitingIdpObjects(ctx context.Context, orgID, projectID string) (bool, error)
+}
+
 // DeploymentReader reads back what the cluster says about those deployments —
 // the readiness poll. Separate from Deployer because they run at different
 // cadences: the promote happens once per cycle, the read happens every

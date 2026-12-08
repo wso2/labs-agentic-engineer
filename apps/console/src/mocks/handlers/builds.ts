@@ -25,7 +25,7 @@ import { projectSpecDoc } from "../../features/spec/collab/specDoc";
 import { readSpecLines } from "../../features/spec/collab/useSpecLines";
 import { deriveWorkspace } from "../../features/spec/model/workspace";
 import type { components } from "../../generated/aep-api";
-import { addBuild, elapsed, mockBuilds, projectBuilds, scriptOf, type MockBuild } from "../buildsState";
+import { addBuild, clock, elapsed, mockBuilds, projectBuilds, scriptOf, type MockBuild } from "../buildsState";
 import { designView } from "../designState";
 import { framesUntil, runAt, snapshotAt, summaryAt } from "../fixtures/buildRun";
 import { mockStallMs } from "../fixtures/codingSession";
@@ -132,6 +132,19 @@ function startRepair(projectName: string, repair: { of: string }): Response {
   return HttpResponse.json<BuildResponse>({ tag: version });
 }
 
+/** The run row now; while a wait holds the run, it says so (`waiting`, with its reason). */
+function waitingRun(script: ReturnType<typeof scriptOf>, build: MockBuild) {
+  const { t, wait } = clock(build);
+  const run = runAt(script, t);
+  if (!wait) return run;
+  return {
+    ...run,
+    state: "waiting" as const,
+    waitingReason: wait,
+    ...(wait === "external-values" ? { blockingDependencies: ["Xero"] } : {}),
+  };
+}
+
 /** The build whose run this is, and the build asked for by tag. */
 function byRun(projectName: string, runId: string): MockBuild | undefined {
   return mockBuilds(projectName).find((b) => b.run.runId === runId);
@@ -152,14 +165,12 @@ const TICK_AFTER_MS = 15_000;
 function progressStream(build: MockBuild, signal: AbortSignal): ReadableStream<Uint8Array> {
   const script = scriptOf(build);
   const encoder = new TextEncoder();
-  const timers: ReturnType<typeof setTimeout>[] = [];
   let ticker: ReturnType<typeof setInterval> | undefined;
   let closed = false;
   // Everything that would write again, stopped: on the run's end, on an
   // aborted request, and when the reader cancels, which aborts nothing.
   const stop = () => {
     closed = true;
-    timers.forEach(clearTimeout);
     clearInterval(ticker);
   };
   return new ReadableStream<Uint8Array>({
@@ -176,21 +187,24 @@ function progressStream(build: MockBuild, signal: AbortSignal): ReadableStream<U
         stop();
         controller.close();
       };
-      ticker = setInterval(() => {
-        if (Date.now() - lastSent >= TICK_AFTER_MS) send({ type: "tick" });
-      }, 1_000);
       signal.addEventListener("abort", close);
-      const now = elapsed(build);
-      for (const { frame } of framesUntil(script, now)) send(frame);
-      for (const { at, frame } of script.frames.filter((f) => f.at > now)) {
-        timers.push(setTimeout(() => send(frame), at - now));
-      }
-      timers.push(
-        setTimeout(() => {
+      // Frames follow the run's clock, not the wall's: a run held for a person
+      // sends nothing new until the hold ends (`clock` in buildsState).
+      let sent = 0;
+      const pump = () => {
+        const t = elapsed(build);
+        const due = framesUntil(script, t);
+        for (const { frame } of due.slice(sent)) send(frame);
+        sent = Math.max(sent, due.length);
+        if (t >= script.end) {
           write("[DONE]");
           close();
-        }, Math.max(0, script.end - now) + 10),
-      );
+        } else if (Date.now() - lastSent >= TICK_AFTER_MS) {
+          send({ type: "tick" });
+        }
+      };
+      pump();
+      if (!closed) ticker = setInterval(pump, 200);
     },
     cancel() {
       stop();
@@ -218,7 +232,12 @@ export const buildsHandlers = [
 
   http.get("*/api/v1/projects/:projectName/builds", ({ params }) => {
     const builds = mockBuilds(String(params.projectName));
-    const summaries = builds.map((b) => summaryAt(scriptOf(b), elapsed(b))).reverse();
+    const summaries = builds
+      .map((b) => {
+        const { t, wait } = clock(b);
+        return { ...summaryAt(scriptOf(b), t), ...(wait ? { waitingReason: wait } : {}) };
+      })
+      .reverse();
     return HttpResponse.json<BuildList>({ builds: summaries });
   }),
 
@@ -229,7 +248,7 @@ export const buildsHandlers = [
     return HttpResponse.json<BuildRunList>({
       tag: build.build.version,
       milestoneNumber: build.run.milestoneNumber,
-      runs: [runAt(script, elapsed(build))],
+      runs: [waitingRun(script, build)],
     });
   }),
 

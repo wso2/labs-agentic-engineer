@@ -1928,6 +1928,145 @@ paths:
       summary: Seed a project's specs from an .aespecs bundle
       tags:
       - Projects
+  /projects/{projectName}/idp-setup:
+    get:
+      description: What an environment's IdP must hold for this project, when its objects are
+        the admin's (`environment.idp.objects` is `imported`). The admin creates the sign-in clients,
+        scopes, roles and test users on the IdP, and adds each web app's addresses to its client;
+        a person hands AE the results here. `applies` is false on an install whose environment IdP
+        is one AE administers, and then only `environment` is set. `objects` is absent until a version was
+        built, because the list comes from that version's design. Never returns a password.
+      operationId: get-idp-setup
+      parameters:
+      - description: Project name (DNS-label slug)
+        in: path
+        name: projectName
+        required: true
+        schema:
+          description: Project name (DNS-label slug)
+          type: string
+      - description: Environment (defaults to the project's first environment)
+        explode: false
+        in: query
+        name: environment
+        schema:
+          description: Environment (defaults to the project's first environment)
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdpSetupView'
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Error
+      security:
+      - userJWT: []
+      summary: Read what an environment's IdP must hold for this project
+      tags:
+      - Identity
+  /projects/{projectName}/idp-setup/objects:
+    put:
+      description: Hand AE what the admin created for the listed objects, and confirm them. One
+        submit for the whole list - the client id of every sign-in client and a login per role.
+        A login with no password keeps the stored one; a role the list marks removed has its
+        stored login dropped. The platform stores the passwords sealed, records the list as
+        confirmed, posts the logins as a comment on the version's roles gate issue (where the
+        validation agent reads them) and lets a build waiting on `idp-objects` continue.
+        `revision` must be the one this list was read with; another is a 409, because the list
+        changed under the reader. AE cannot check any value on the IdP.
+      operationId: put-idp-setup-objects
+      parameters:
+      - description: Project name (DNS-label slug)
+        in: path
+        name: projectName
+        required: true
+        schema:
+          description: Project name (DNS-label slug)
+          type: string
+      - description: Environment (defaults to the project's first environment)
+        explode: false
+        in: query
+        name: environment
+        schema:
+          description: Environment (defaults to the project's first environment)
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IdpObjectsSubmission'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdpSetupView'
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Error
+      security:
+      - userJWT: []
+      summary: Hand AE the admin's client ids and test logins
+      tags:
+      - Identity
+  /projects/{projectName}/idp-setup/addresses/confirmation:
+    post:
+      description: Confirm that the listed addresses of every web app are on its sign-in client
+        at the IdP, and let a build waiting on `idp-addresses` continue. `revision` must be the
+        one the addresses were read with; another is a 409, because an address changed under the
+        reader. AE cannot check the client; a sign-in through Try it before confirming is the
+        check.
+      operationId: confirm-idp-setup-addresses
+      parameters:
+      - description: Project name (DNS-label slug)
+        in: path
+        name: projectName
+        required: true
+        schema:
+          description: Project name (DNS-label slug)
+          type: string
+      - description: Environment (defaults to the project's first environment)
+        explode: false
+        in: query
+        name: environment
+        schema:
+          description: Environment (defaults to the project's first environment)
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IdpAddressesConfirmation'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdpSetupView'
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Error
+      security:
+      - userJWT: []
+      summary: Confirm the web apps' addresses are on the sign-in client
+      tags:
+      - Identity
   /projects/{projectName}/roles:
     get:
       description: The project's Security panel read. `roles` is the WHOLE directory catalog,
@@ -3690,9 +3829,12 @@ components:
             value only a human can supply. It is carried here so a ledger row can say the version
             is waiting on the reader instead of reading as a run an agent is still working; the
             dependency NAMES stay on MilestoneRunView, where the run read that has them is already
-            being made.
+            being made. `idp-objects` and `idp-addresses` wait for a person to hand AE what the
+            admin of an `imported` environment IdP created (see get-idp-setup).
           enum:
           - external-values
+          - idp-objects
+          - idp-addresses
           type: string
       required:
       - tag
@@ -5622,9 +5764,15 @@ components:
             which needs no explanation. `external-values` is the deploy gate — the run is built and
             ready to deploy, and every remaining blocker is a value only a human can supply. That
             park is unbounded and only cancellation or the values arriving exits it, so a client
-            that renders `waiting` without this reads a working run as a hung one.
+            that renders `waiting` without this reads a working run as a hung one. `idp-objects`
+            waits, before coding, for a person to hand AE the client ids and test logins the admin
+            of an `imported` environment IdP created; `idp-addresses` waits, after a web app's
+            first deploy and before validation, for a person to confirm its addresses are on the
+            client. Both end only through put-idp-setup-objects or confirm-idp-setup-addresses.
           enum:
           - external-values
+          - idp-objects
+          - idp-addresses
           type: string
         blockingDependencies:
           description: The external dependency names a `waiting` run is blocked on, so a client can
@@ -6071,7 +6219,10 @@ components:
         owned:
           description: True when the platform holds a sealed password for this account and may
             therefore reveal, rotate or delete it. False means the username belongs to somebody
-            else and every mutation is refused.
+            else and every mutation is refused. When the environment's IdP is the admin's
+            (`environment.idp.objects` is `imported`), the password is one a person entered on
+            Sign-in setup and the platform holds no account, so rotating means entering the new
+            password there and deleting removes the platform's record only.
           type: boolean
         referencingCount:
           description: How many projects reference this account IN TOTAL, across every org. A bare
@@ -6119,6 +6270,290 @@ components:
       - supplied
       - exists
       - owned
+      type: object
+    IdpSetupView:
+      additionalProperties: false
+      description: What an environment's IdP must hold for this project when its objects are the
+        admin's, and what a person handed AE so far.
+      properties:
+        applies:
+          description: False when the environment's IdP is one AE administers; then only
+            `environment` is set.
+          type: boolean
+        environment:
+          type: string
+        objects:
+          allOf:
+          - $ref: '#/components/schemas/IdpObjects'
+          description: Absent until a version was built.
+          x-go-type-skip-optional-pointer: false
+        addresses:
+          allOf:
+          - $ref: '#/components/schemas/IdpAddresses'
+          description: Absent when `applies` is false.
+          x-go-type-skip-optional-pointer: false
+      required:
+      - applies
+      - environment
+      type: object
+    IdpObjects:
+      additionalProperties: false
+      description: The objects a version's design needs on the IdP, each marked against the last
+        list a person confirmed (`change` is absent when none was ever confirmed).
+      properties:
+        version:
+          description: The version whose design this list comes from.
+          type: string
+        revision:
+          description: Opaque. Sent back with a submit, so a submit against a list that changed
+            meanwhile is refused.
+          type: string
+        state:
+          description: '`unconfirmed`: this list was never confirmed as it stands, and a build of
+            this version waits on it (`idp-objects`). `confirmed`: a person confirmed it.'
+          enum:
+          - unconfirmed
+          - confirmed
+          type: string
+        confirmedAt:
+          format: date-time
+          type: string
+          nullable: true
+          x-go-type: '*time.Time'
+        confirmedBy:
+          description: Who confirmed the list last; empty when nobody did.
+          type: string
+        clients:
+          items:
+            $ref: '#/components/schemas/IdpClient'
+          type: array
+        scopes:
+          items:
+            $ref: '#/components/schemas/IdpScope'
+          type: array
+        roles:
+          items:
+            $ref: '#/components/schemas/IdpRole'
+          type: array
+        testUsers:
+          items:
+            $ref: '#/components/schemas/IdpTestUser'
+          type: array
+      required:
+      - version
+      - revision
+      - state
+      - clients
+      - scopes
+      - roles
+      - testUsers
+      type: object
+    IdpChange:
+      description: How an item differs from the last list a person confirmed.
+      enum:
+      - new
+      - changed
+      - unchanged
+      - removed
+      type: string
+    IdpClient:
+      additionalProperties: false
+      description: One sign-in client the admin creates, for one sign-in dependency of the design.
+      properties:
+        dependency:
+          description: The sign-in dependency's name in the design.
+          type: string
+        scopes:
+          description: The scopes the client asks for, as the IdP names them.
+          items:
+            type: string
+          type: array
+        clientId:
+          description: The client id a person entered; empty when none yet.
+          type: string
+        change:
+          $ref: '#/components/schemas/IdpChange'
+      required:
+      - dependency
+      - scopes
+      type: object
+    IdpScope:
+      additionalProperties: false
+      description: One scope the admin creates, named with the install's scope prefix.
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        change:
+          $ref: '#/components/schemas/IdpChange'
+      required:
+      - name
+      type: object
+    IdpRole:
+      additionalProperties: false
+      description: One role the admin creates. AE never reads a role's name, so the admin may
+        name it differently from the suggestion.
+      properties:
+        role:
+          description: The role's name in the design.
+          type: string
+        suggestedName:
+          description: A name for it on the IdP, qualified by the project.
+          type: string
+        scopes:
+          description: The scopes it grants, as the IdP names them.
+          items:
+            type: string
+          type: array
+        groups:
+          description: The groups that hold it.
+          items:
+            type: string
+          type: array
+        change:
+          $ref: '#/components/schemas/IdpChange'
+      required:
+      - role
+      - suggestedName
+      - scopes
+      - groups
+      type: object
+    IdpTestUser:
+      additionalProperties: false
+      description: One test user the admin creates for a role, so validation can sign in as it.
+      properties:
+        role:
+          type: string
+        suggestedUsername:
+          type: string
+        username:
+          description: The username a person entered; empty when none yet.
+          type: string
+        passwordStored:
+          description: True when a password is stored for it. The password itself is never
+            returned here.
+          type: boolean
+        change:
+          $ref: '#/components/schemas/IdpChange'
+      required:
+      - role
+      - suggestedUsername
+      - passwordStored
+      type: object
+    IdpAddresses:
+      additionalProperties: false
+      description: The addresses the admin adds to the sign-in client, known once a web app is
+        deployed.
+      properties:
+        revision:
+          description: Opaque. Sent back with a confirmation, so a confirmation of addresses that
+            changed meanwhile is refused.
+          type: string
+        state:
+          description: '`not-deployed`: no web app was deployed yet, so no address is known.
+            `unconfirmed`: an address is not confirmed as it stands, and a build waits on it
+            (`idp-addresses`). `confirmed`: a person confirmed every address.'
+          enum:
+          - not-deployed
+          - unconfirmed
+          - confirmed
+          type: string
+        webApps:
+          items:
+            $ref: '#/components/schemas/IdpWebAppAddresses'
+          type: array
+        tryItCallback:
+          description: The callback of the platform's Try it app, added to every client.
+          type: string
+        confirmedAt:
+          format: date-time
+          type: string
+          nullable: true
+          x-go-type: '*time.Time'
+        confirmedBy:
+          type: string
+      required:
+      - revision
+      - state
+      - webApps
+      type: object
+    IdpWebAppAddresses:
+      additionalProperties: false
+      description: One deployed web app's addresses on its sign-in client.
+      properties:
+        component:
+          type: string
+        dependency:
+          description: The sign-in dependency whose client gets them.
+          type: string
+        callback:
+          description: Where sign-in returns to (`<origin>/callback`).
+          type: string
+        signOut:
+          description: Where sign-out returns to (the bare origin).
+          type: string
+        change:
+          $ref: '#/components/schemas/IdpChange'
+      required:
+      - component
+      - dependency
+      - callback
+      - signOut
+      type: object
+    IdpObjectsSubmission:
+      additionalProperties: false
+      description: What the admin created, handed to AE in one submit.
+      properties:
+        revision:
+          description: The list's `revision` as read.
+          type: string
+        clientIds:
+          items:
+            $ref: '#/components/schemas/IdpClientIdEntry'
+          type: array
+        logins:
+          items:
+            $ref: '#/components/schemas/IdpLoginEntry'
+          type: array
+      required:
+      - revision
+      - clientIds
+      - logins
+      type: object
+    IdpClientIdEntry:
+      additionalProperties: false
+      properties:
+        dependency:
+          type: string
+        clientId:
+          type: string
+      required:
+      - dependency
+      - clientId
+      type: object
+    IdpLoginEntry:
+      additionalProperties: false
+      properties:
+        role:
+          type: string
+        username:
+          type: string
+        password:
+          description: Absent or empty keeps the stored password.
+          type: string
+      required:
+      - role
+      - username
+      type: object
+    IdpAddressesConfirmation:
+      additionalProperties: false
+      properties:
+        revision:
+          description: The addresses' `revision` as read.
+          type: string
+      required:
+      - revision
       type: object
     ProjectStatus:
       additionalProperties: false

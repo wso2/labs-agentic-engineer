@@ -397,20 +397,6 @@ func EnvironmentObjectsOf(v *viper.Viper) string {
 	return ObjectsThunder
 }
 
-// refuseImportedUntilAdminFlow refuses objects imported until AE has the admin
-// flow it needs: with imported, a build waits for the IdP's admin to create the
-// project's objects and to give AE the sign-in client id and the test logins,
-// and neither the roles gate's form nor the console screen for it is built yet.
-// An install with imported would come up and never let an app sign in.
-func refuseImportedUntilAdminFlow(v *viper.Viper) []string {
-	if EnvironmentObjectsOf(v) != ObjectsImported {
-		return nil
-	}
-	return []string{"environment.idp.objects: imported is not available in this aectl yet: its admin flow " +
-		"(the roles gate's form, and the console screen for the sign-in client id and test logins) is not built; " +
-		"leave it unset or set thunder"}
-}
-
 // environmentIDPRules checks the IdP of generated apps against who creates its
 // objects. A ThunderID honours the `resource` parameter and names a scope by
 // its resource and action, so it can neither put the client id in `aud` nor
@@ -443,6 +429,13 @@ func environmentIDPRules(v *viper.Viper) []string {
 			errs = append(errs, fmt.Sprintf(
 				"environment.idp.issuer: must be an https:// URL when environment.idp.objects is imported: %q", issuer))
 		}
+		// The resource rule needs an API resource on the admin's IdP with the
+		// project's identifier, and Sign-in setup's list does not ask the admin
+		// for one: every call to an API behind sign-in would be refused.
+		if rule := v.GetString("environment.idp.audience_rule"); rule != AudienceRuleClientID {
+			errs = append(errs, "environment.idp.audience_rule: must be client-id when environment.idp.objects is imported: "+
+				"the list the IdP's admin works from has no API resource for the resource rule; set client-id")
+		}
 	}
 	return errs
 }
@@ -466,7 +459,6 @@ func validateViper(v *viper.Viper) []string {
 	if _, err := ResolveClaims(v); err != nil && !errors.Is(err, idpclaims.ErrUnknownPreset) {
 		errs = append(errs, err.Error())
 	}
-	errs = append(errs, refuseImportedUntilAdminFlow(v)...)
 	errs = append(errs, environmentIDPRules(v)...)
 	// An IdP aectl does not run is reached over the public internet, by the
 	// operator's machine and by every pod: its issuer has to be https. So has

@@ -98,4 +98,7 @@ type TargetResolver interface {
 	Scope(ctx context.Context, orgID, projectID string) (Scope, error)
 	// Resolve returns that scope's directory, bound and authenticated.
 	Resolve(ctx context.Context, scope Scope) (Target, error)
+	// Issuer is that scope's public issuer. It needs no admin credential, so it
+	// answers where Resolve cannot: an IdP whose objects its admin creates.
+	Issuer(ctx context.Context, scope Scope) (string, error)
 }

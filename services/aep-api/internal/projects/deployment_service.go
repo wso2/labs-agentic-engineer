@@ -63,6 +63,12 @@ type DeploymentService struct {
 	// scopePrefix is what the IdP of generated apps has before each
 	// permission scope of a project. The zero value is no prefix.
 	scopePrefix config.ScopePrefix
+	// tryItCallbackURL is the platform's Try it callback, registered on every
+	// sign-in client beside the web apps' own. Empty registers none.
+	tryItCallbackURL string
+	// idpAddresses is Sign-in setup's record (idp_setup_wait.go). Nil means AE
+	// administers the environment IdP.
+	idpAddresses IdpAddressBook
 	// envVars reads the user's component config — the canonical record for
 	// `workloadOverrides.container.env`. Optional: nil leaves that field
 	// unmanaged rather than writing an empty list over the user's values.
@@ -277,6 +283,15 @@ type ComponentEnsurer interface {
 func (s *DeploymentService) SetComponentEnsurer(c ComponentEnsurer) {
 	if s != nil {
 		s.ensurer = c
+	}
+}
+
+// SetTryItCallbackURL sets the platform's Try it callback, which joins the
+// web apps' callbacks on each sign-in client. It must agree with the runtime
+// config's (runtimeconfig.SetTryItCallbackURL), which writes the same field.
+func (s *DeploymentService) SetTryItCallbackURL(url string) {
+	if s != nil {
+		s.tryItCallbackURL = url
 	}
 }
 
@@ -666,6 +681,9 @@ func (s *DeploymentService) DeploymentState(ctx context.Context, orgID, projectI
 	if err != nil {
 		return nil, err
 	}
+	if err := s.readIdpSetup(ctx, orgID, projectID, env, pass); err != nil {
+		return nil, err
+	}
 	if err := s.registerConsumerCallbacks(ctx, orgID, projectID, pass); err != nil {
 		return nil, err
 	}
@@ -677,6 +695,9 @@ func (s *DeploymentService) DeploymentState(ctx context.Context, orgID, projectI
 			return nil, err
 		}
 		s.applyEndpointWait(ctx, orgID, projectID, name, summaries[i], &st)
+		// Last: a web app is held for its addresses only once it answers, so a
+		// person is never asked to confirm (or try) an app that is not there.
+		pass.applyAddressesWait(ctx, name, &st)
 		out = append(out, st)
 	}
 	return out, nil

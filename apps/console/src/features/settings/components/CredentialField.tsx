@@ -71,6 +71,7 @@ export function SecretField({
   error,
   helperText,
   noun,
+  size = "medium",
 }: {
   label: string;
   placeholder: string;
@@ -81,10 +82,12 @@ export function SecretField({
   helperText: ReactNode;
   /** What the reveal toggle names: "key", "token". */
   noun: string;
+  size?: "small" | "medium";
 }) {
   const [shown, setShown] = useState(false);
   return (
     <TextField
+      size={size}
       label={label}
       placeholder={placeholder}
       type={shown ? "text" : "password"}
@@ -103,6 +106,7 @@ export function SecretField({
                 aria-label={shown ? `hide ${noun}` : `show ${noun}`}
                 onClick={() => setShown((v) => !v)}
                 edge="end"
+                size={size}
               >
                 {shown ? <EyeOff size={18} /> : <Eye size={18} />}
               </IconButton>

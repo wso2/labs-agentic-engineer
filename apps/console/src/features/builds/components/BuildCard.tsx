@@ -33,6 +33,7 @@ import { useBuildCard, type BuildCardData } from "../hooks/useBuildCard";
 import { useBuildOutcome, type BuildOutcome } from "../hooks/useBuildOutcome";
 import { useNextInterview } from "../hooks/useNextInterview";
 import { fixedBy, isBuilding } from "../model/ledger";
+import { PERSON_WAIT_TITLE } from "../model/explain";
 import { buildCardSteps, nextSteps, startedNote } from "../model/nextSteps";
 import { runStatus } from "../model/phases";
 import { isAgentStreaming, mergedCycle, settledLabel } from "../model/run";
@@ -101,7 +102,11 @@ function BuildActions({
 
 function Summary({ data, version, outcome }: { data: BuildCardData; version: string; outcome: BuildOutcome["outcome"] }) {
   const { build, summary, steps } = data;
-  const status = data.park ? { text: "Waiting for configuration", tone: "warning" as const } : runStatus(data.runState, steps, outcome);
+  const status = data.park
+    ? { text: "Waiting for configuration", tone: "warning" as const }
+    : data.wait
+      ? { text: PERSON_WAIT_TITLE[data.wait], tone: "warning" as const }
+      : runStatus(data.runState, steps, outcome);
   const tally = taskTally(data.tasks.data ?? [], data.claims);
   const facts = [
     data.tasks.data ? `${tally.done} of ${tally.total} tasks done` : null,
@@ -238,7 +243,7 @@ function BuildBody({ projectName, version, data }: { projectName: string; versio
     <Box sx={{ maxWidth: 860, display: "flex", flexDirection: "column", gap: 2 }}>
       <Summary data={data} version={version} outcome={result.outcome} />
       <PhaseStrip steps={data.steps} loading={data.replaying} />
-      {data.explanation && <ExplanationNotice projectName={projectName} explanation={data.explanation} />}
+      {data.explanation && <ExplanationNotice projectName={projectName} explanation={data.explanation} version={version} />}
       <StartupWaitNotice cycle={data.current?.cycles.at(-1)} />
       <TasksSection projectName={projectName} data={data} />
       <CardSection title="Coding agent's log" meta={agentMeta} defaultOpen={streaming}>

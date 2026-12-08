@@ -43,6 +43,7 @@ import (
 	"github.com/wso2/aep/aep-api/internal/dependencies/mcpdiscovery"
 	"github.com/wso2/aep/aep-api/internal/dependencies/provisioning"
 	"github.com/wso2/aep/aep-api/internal/identity"
+	"github.com/wso2/aep/aep-api/internal/platform/idpobjects"
 )
 
 // -- the identity provider ----------------------------------------------------
@@ -552,4 +553,97 @@ func toAssignment(p identity.Principal) (thundersvc.Assignment, error) {
 		return thundersvc.Assignment{Type: thundersvc.AssigneeApp, ID: string(p.ID)}, nil
 	}
 	return thundersvc.Assignment{}, fmt.Errorf("identity adapter: unknown principal kind %q", p.Kind)
+}
+
+// -- Sign-in setup ------------------------------------------------------------
+
+// idpSetupRecorder maps identity's Sign-in setup store onto provisioning's
+// port: the list a build makes, and what a person confirmed and entered.
+type idpSetupRecorder struct{ store identity.SetupStore }
+
+func (r idpSetupRecorder) RecordObjects(ctx context.Context, orgID, projectID, environment, version string, list idpobjects.List) error {
+	return r.store.RecordObjects(ctx, identity.SetupKey{OrgID: orgID, ProjectID: projectID, Environment: environment}, version, list)
+}
+
+func (r idpSetupRecorder) ObjectsState(ctx context.Context, orgID, projectID, environment string) (provisioning.IdpObjectsState, error) {
+	setup, err := r.store.GetSetup(ctx, identity.SetupKey{OrgID: orgID, ProjectID: projectID, Environment: environment})
+	if err != nil || setup == nil {
+		return provisioning.IdpObjectsState{}, err
+	}
+	return provisioning.IdpObjectsState{
+		Version:   setup.ObjectsVersion,
+		Confirmed: setup.ObjectsConfirmed(),
+		ClientIDs: setup.ClientIDs,
+		List:      setup.Objects,
+	}, nil
+}
+
+// idpSetupStoreIf is provisioning's Sign-in setup store when the environment
+// IdP is its admin's, and nil (AE administers it) otherwise.
+func idpSetupStoreIf(imported bool, store identity.SetupStore) provisioning.IdpSetupStore {
+	if !imported {
+		return nil
+	}
+	return idpSetupRecorder{store: store}
+}
+
+// idpWaitsReader answers the run's question for a dispatch hold: does it wait
+// for a person to hand over what the admin of the project's environment IdP
+// created? Only under an imported IdP, and only while the list a build made is
+// not confirmed.
+type idpWaitsReader struct {
+	imported bool
+	targets  interface {
+		Resolve(ctx context.Context, orgID, projectID string) (string, error)
+	}
+	setups identity.SetupStore
+}
+
+func (r idpWaitsReader) AwaitingIdpObjects(ctx context.Context, orgID, projectID string) (bool, error) {
+	if !r.imported {
+		return false, nil
+	}
+	env, err := r.targets.Resolve(ctx, orgID, projectID)
+	if err != nil {
+		return false, err
+	}
+	setup, err := r.setups.GetSetup(ctx, identity.SetupKey{OrgID: orgID, ProjectID: projectID, Environment: env})
+	if err != nil || setup == nil {
+		return false, err
+	}
+	return setup.AwaitsObjects(), nil
+}
+
+// idpAddressBook maps identity's Sign-in setup store onto the deploy pass's
+// port. The pass runs on every deployment poll, so the addresses are written
+// only when they change.
+type idpAddressBook struct{ store identity.SetupStore }
+
+func (b idpAddressBook) ClientIDs(ctx context.Context, orgID, projectID, environment string) (map[string]string, error) {
+	setup, err := b.store.GetSetup(ctx, identity.SetupKey{OrgID: orgID, ProjectID: projectID, Environment: environment})
+	if err != nil || setup == nil {
+		return nil, err
+	}
+	return setup.ClientIDs, nil
+}
+
+func (b idpAddressBook) RecordAddresses(ctx context.Context, orgID, projectID, environment string, addresses idpobjects.Addresses) (*idpobjects.Addresses, error) {
+	key := identity.SetupKey{OrgID: orgID, ProjectID: projectID, Environment: environment}
+	setup, err := b.store.GetSetup(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if setup == nil && len(addresses.WebApps) == 0 {
+		// A project with no sign-in web app and no setup: nothing to record.
+		return nil, nil
+	}
+	if setup == nil || setup.AddressesRevision != idpobjects.AddressesRevision(addresses, setup.ClientIDs) {
+		if err := b.store.RecordAddresses(ctx, key, addresses); err != nil {
+			return nil, err
+		}
+	}
+	if setup == nil {
+		return nil, nil
+	}
+	return setup.ConfirmedAddresses, nil
 }

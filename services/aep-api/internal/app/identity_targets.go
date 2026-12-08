@@ -165,6 +165,16 @@ func (r *identityTargetResolver) Scope(ctx context.Context, orgID, projectID str
 	return identity.Scope{OrgID: orgID, Environment: environment}, nil
 }
 
+// Issuer reads the scope's public issuer off its IdP binding. It reads no
+// credential, so it answers for an IdP whose objects its admin creates too.
+func (r *identityTargetResolver) Issuer(ctx context.Context, scope identity.Scope) (string, error) {
+	binding, err := r.environments.GetIDPBinding(ctx, scope.OrgID, scope.Environment)
+	if err != nil {
+		return "", fmt.Errorf("read the IdP binding of %s: %w", scope, err)
+	}
+	return binding.Issuer, nil
+}
+
 // Resolve returns that scope's directory, bound and authenticated.
 func (r *identityTargetResolver) Resolve(ctx context.Context, scope identity.Scope) (identity.Target, error) {
 	if strings.TrimSpace(scope.OrgID) == "" {

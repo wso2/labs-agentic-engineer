@@ -30,6 +30,7 @@ routes/projects/$projectName/
     $version.tsx               /projects/$p/validations/v2  Validation card
   deploy/route.tsx           the Deploy Page         /projects/$p/deploy
     $env/configure.tsx         /projects/$p/deploy/staging/configure  Configure card
+    $env/sign-in.tsx           /projects/$p/deploy/development/sign-in  Sign-in setup card (?section=addresses)
   issues/route.tsx           the Issues Page         /projects/$p/issues
     $number.tsx                /projects/$p/issues/14  Issue card
     questions.tsx              /projects/$p/issues/questions  Questions card (the Issues chat's; an issue's with ?issue=14)
@@ -39,7 +40,9 @@ routes/projects/$projectName/
   the page as the base layer (`BasePage`) and an `<Outlet />` for its Cards.
   The page stays mounted under an open card, covered by its scrim and inert.
 - **A Card is a child route of its Page**. Closing it (X, Escape, the scrim)
-  navigates to the Page it is over.
+  navigates to the Page it is over. A card that ends a build's wait (Configure,
+  Sign-in setup) and was opened from that build's notice closes back to its
+  Build card instead (`?from=<version>`, ADR-0006).
 - **The org's Pages** are the Dashboard (pathless, below), Projects, Skills
   and Resources; Skills and Resources are layout routes like a project's
   Pages, each its own address with no leaf.
@@ -83,8 +86,8 @@ links to it, and a failing build's next step is "See what failed", there.
 Neither sets a Turn scope: no agent works on one build or one validation yet,
 so the chat stays on the whole product.
 
-The Configure card sets no Turn scope: no agent can change an environment yet,
-so `turnScopeFor` and `chatTopic` read it as the whole product. The Settings
+The Configure and Sign-in setup cards set no Turn scope: no agent can change an environment yet,
+so `turnScopeFor` and `chatTopic` read them as the whole product. The Settings
 card sets none either: it is the org's, and the org's chat is inert. It is
 opened from the rail (the Settings icon above the user menu), not from the
 Dashboard, and keeps its section in the address (`?section=github|ai|usage`).

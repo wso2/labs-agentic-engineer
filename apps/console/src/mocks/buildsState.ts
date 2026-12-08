@@ -17,7 +17,10 @@
  */
 
 import type { ProjectBuild } from "../features/builds/api/builds";
+import type { WaitingReason } from "../features/builds/model/run";
 import { runScript, type RunInput, type RunScript } from "./fixtures/buildRun";
+import { valuesSavedAt } from "./deployGateState";
+import { addressesConfirmed, handedOver, idpScenario, objectsConfirmed } from "./idpSetupState";
 
 // Each project's builds, as the mock server keeps them: the version, the
 // features it built and the spec each was built from (the provisional list,
@@ -67,9 +70,52 @@ export function scriptOf(build: MockBuild): RunScript {
   return script;
 }
 
+/**
+ * How far into its run a build is, in ms, and the wait holding it. The run
+ * holds before coding until an admin's IdP has its objects confirmed
+ * (`aep:mock:idp-setup`), at the deploy gate until Xero has its values
+ * (`aep:mock:build-park`), and after the deploy until the web app's
+ * addresses are confirmed; each time it goes on from where it held.
+ */
+export function clock(build: MockBuild, now = Date.now()): { t: number; wait: WaitingReason | null } {
+  const raw = now - build.run.startedAt;
+  const script = scriptOf(build);
+  const idp = idpScenario() !== null;
+  const h = handedOver(build.projectName);
+  const deploy = script.validation.created - 1;
+  const holds: { at: number; wait: WaitingReason; doneAt: number | undefined }[] = [
+    ...(idp
+      ? [{ at: script.coding.created - 1, wait: "idp-objects" as const, doneAt: objectsConfirmed(h) ? h.objectsConfirmedAt : undefined }]
+      : []),
+    { at: deploy, wait: "external-values" as const, doneAt: valuesSavedAt("development") },
+    ...(idp ? [{ at: deploy, wait: "idp-addresses" as const, doneAt: addressesConfirmed(h) ? h.addressesConfirmedAt : undefined }] : []),
+  ];
+  let shift = 0;
+  for (const hold of holds) {
+    if (raw - shift < hold.at) return { t: raw - shift, wait: null };
+    if (hold.doneAt === undefined) return { t: hold.at, wait: hold.wait };
+    shift += Math.max(0, hold.doneAt - (build.run.startedAt + shift + hold.at));
+  }
+  return { t: raw - shift, wait: null };
+}
+
 /** How far into its run a build is, in ms. */
 export function elapsed(build: MockBuild, now = Date.now()): number {
-  return now - build.run.startedAt;
+  return clock(build, now).t;
+}
+
+/** Whether the build's run got past its deploy by `now`: its version runs in Development from there. */
+function pastDeploy(build: MockBuild, now: number): boolean {
+  const { t, wait } = clock(build, now);
+  return t >= scriptOf(build).validation.created - 1 && wait !== "external-values";
+}
+
+/**
+ * Whether a deployed web app's addresses are known: some run of the project
+ * got past its deploy, or the addresses were confirmed for an earlier one.
+ */
+export function webAppDeployed(projectName: string, now = Date.now()): boolean {
+  return handedOver(projectName).addressesConfirmedAt !== undefined || mockBuilds(projectName).some((b) => pastDeploy(b, now));
 }
 
 /** The project's builds as the mock keeps them, oldest first. */
@@ -94,9 +140,9 @@ export function addBuild(build: MockBuild): void {
   write([...read(), build]);
 }
 
-/** The newest version the mock has built, with its milestone: the deployed one, running in Development. */
+/** The newest version whose run got past its deploy, with its milestone: the one running in Development. */
 export function deployedVersion(projectName: string): { version: string; milestoneNumber: number } | null {
   const now = Date.now();
-  const deployed = mockBuilds(projectName).filter((b) => built(b, now)).at(-1);
+  const deployed = mockBuilds(projectName).filter((b) => pastDeploy(b, now)).at(-1);
   return deployed ? { version: deployed.build.version, milestoneNumber: deployed.run.milestoneNumber } : null;
 }

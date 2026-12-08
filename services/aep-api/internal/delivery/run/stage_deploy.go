@@ -162,7 +162,7 @@ func (l *loop) reconcileVersion(ctx workflow.Context, version delivery.VersionSt
 	// nothing behind (or with everything held) starts no timer at all.
 	deadlineCtx, stopDeadline := workflow.WithCancel(ctx)
 	defer stopDeadline()
-	deadline := workflow.NewTimer(deadlineCtx, deployReadyTimeout)
+	deadline := &stageDeadline{ctx: deadlineCtx, timer: workflow.NewTimer(deadlineCtx, deployReadyTimeout)}
 
 	// ready is what this pass has already seen Ready, wave by wave: a provider
 	// promoted in an earlier wave is met for the deadline's purposes whatever
@@ -541,7 +541,13 @@ func errProvisioningTimedOut(resources []string) error {
 // say what it is waiting for is indistinguishable from a hung run — and runs
 // pile up behind it while nobody knows there is something to do.
 func (l *loop) setWaitingOnValues(ctx workflow.Context, deps []string) error {
-	reason := delivery.RunWaitingOnExternalValues
+	return l.setWaiting(ctx, delivery.RunWaitingOnExternalValues, deps)
+}
+
+// setWaiting parks the row, with why (a RunWaitingOn* reason, or none for an
+// ordinary hold) and what it is blocked on, and mirrors it onto the status the
+// run's query answers from. Every park writes through here.
+func (l *loop) setWaiting(ctx workflow.Context, reason string, deps []string) error {
 	if err := workflow.ExecuteActivity(activityCtx(ctx), (*Activities).SetRunState,
 		SetRunStateInput{
 			RunID:                l.in.RunID,
@@ -584,7 +590,7 @@ func (l *loop) setWaitingOnValues(ctx workflow.Context, deps []string) error {
 // green — nothing this wait covered failed — but the pass must not promote
 // anything further into the same expired wait, which is the caller's decision.
 func (l *loop) awaitDeployments(ctx workflow.Context, components []string, version delivery.VersionState,
-	deadline workflow.Future, providers map[string][]string, readyBefore map[string]bool) (res cycleResult, blocked bool, err error) {
+	deadline *stageDeadline, providers map[string][]string, readyBefore map[string]bool) (res cycleResult, blocked bool, err error) {
 	if len(components) == 0 {
 		return cycleGreen, false, nil
 	}
@@ -594,11 +600,37 @@ func (l *loop) awaitDeployments(ctx workflow.Context, components []string, versi
 	}
 	expired := false
 
+	// The addresses park (Sign-in setup): every component still pending is up
+	// and waits only for a person to confirm its addresses on the admin's
+	// sign-in client. The run waits like the deploy gate's values park, with no
+	// time limit, and the deadline starts again once it is over: the person's
+	// time is not the platform's. Every exit from the park goes through
+	// leaveAddressesPark, so the row never keeps a reason that no longer holds.
+	parked := false
+	leaveAddressesPark := func() error {
+		if !parked {
+			return nil
+		}
+		if err := l.setState(ctx, delivery.RunStateRunning); err != nil {
+			return err
+		}
+		l.st.Phase = delivery.RunPhaseDeploying
+		parked = false
+		deadline.renew()
+		expired = false
+		return nil
+	}
+
 	for {
 		state, err := l.pollDeployments(ctx, components)
 		if err != nil {
 			res, err := noWriteTargetResult(ctx, "deployment poll", err)
 			return res, false, err
+		}
+		if !state.OnlyAwaitingIdpAddresses() {
+			if err := leaveAddressesPark(); err != nil {
+				return cycleNone, false, err
+			}
 		}
 		if len(state.Failed) > 0 {
 			l.failDeploy(state.Failed, version, nil)
@@ -607,6 +639,30 @@ func (l *loop) awaitDeployments(ctx workflow.Context, components []string, versi
 		}
 		if state.Green() {
 			return cycleGreen, false, nil
+		}
+		if state.OnlyAwaitingIdpAddresses() {
+			if !parked {
+				if err := l.setWaiting(ctx, delivery.RunWaitingOnIdpAddresses, nil); err != nil {
+					return cycleNone, false, err
+				}
+				parked = true
+				// Read once more before waiting: a confirmation that landed
+				// between the poll and the park found no waiting run to wake.
+				continue
+			}
+			if cancelled := l.await(ctx); cancelled {
+				return cycleCancelled, false, nil
+			}
+			// The park is unbounded, so a cancel whose signal was lost is read
+			// off the row, as after the values park (cancelledAtGate).
+			cancelled, err := l.cancelled(ctx)
+			if err != nil {
+				return cycleNone, false, err
+			}
+			if cancelled {
+				return cycleCancelled, false, nil
+			}
+			continue
 		}
 		if expired {
 			// Out of time. Reported as a failure of the components that have not
@@ -660,12 +716,25 @@ func (l *loop) awaitDeployments(ctx workflow.Context, components []string, versi
 			return cycleDeployFailed, false, nil
 		}
 
-		cancelled, hitDeadline := l.awaitWake(ctx, deployPollInterval, deadline)
+		cancelled, hitDeadline := l.awaitWake(ctx, deployPollInterval, deadline.timer)
 		if cancelled {
 			return cycleCancelled, false, nil
 		}
 		expired = expired || hitDeadline
 	}
+}
+
+// stageDeadline is the deploy stage's one deadline (deployReadyTimeout),
+// shared by every wait of the pass, which starts again after a person's wait:
+// a web app waiting for its addresses to be confirmed spends none of it.
+type stageDeadline struct {
+	ctx   workflow.Context
+	timer workflow.Future
+}
+
+// renew starts the deadline again. The old timer is left to fire unread.
+func (d *stageDeadline) renew() {
+	d.timer = workflow.NewTimer(d.ctx, deployReadyTimeout)
 }
 
 // ---- deploy activity calls -------------------------------------------------

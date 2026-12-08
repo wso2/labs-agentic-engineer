@@ -116,6 +116,7 @@ package identity
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -220,6 +221,9 @@ type Result struct {
 	// Environment is the environment whose identity provider was used, for the
 	// gate comment and the logs.
 	Environment string
+	// Imported says the IdP is its admin's: nothing was created here, and the
+	// credentials are the logins a person entered on Sign-in setup.
+	Imported bool
 }
 
 // UsernameRename is one test user whose actual username differs from the one
@@ -284,6 +288,10 @@ func (r Result) Summary() string {
 	add("Test users bound straight to their role, as user principals (the role is assigned to no org group this platform enrols into)", r.UsersBoundDirectly)
 	add("Project roles", r.RolesConverged)
 	add("Project roles deleted (no longer declared at this version)", r.RolesDeleted)
+	if r.Imported {
+		return "The identity provider of this environment is run by its admin, who created these roles " +
+			"and test users. The logins below were entered on Sign-in setup."
+	}
 	if len(lines) == 0 {
 		return "Nothing to provision — the design declares no roles."
 	}
@@ -326,11 +334,60 @@ func (s *EnsureService) EnsureForTag(ctx context.Context, orgID, projectID, tag 
 		return Result{}, true, err
 	}
 	target, err := s.targets.Resolve(ctx, scope)
+	if errors.Is(err, ErrObjectsImported) {
+		result, err = s.enteredLogins(ctx, scope, projectID, securityspec.Plan(doc))
+		return result, true, err
+	}
 	if err != nil {
 		return Result{}, true, err
 	}
 	result, err = s.ensure(ctx, target, projectID, securityspec.Plan(doc))
 	return result, true, err
+}
+
+// enteredLogins is the ensure of an environment whose IdP is its admin's: the
+// admin created the roles and test users, a person entered their logins on
+// Sign-in setup, and nothing here touches the IdP. The result carries one login
+// per user role, so the gate publishes them as it publishes AE's own.
+//
+// A role with no login entered is an error: the gate asks only once the list is
+// confirmed, so it means the record was changed underneath (a login deleted
+// from the Security panel clears the confirmation for that reason).
+func (s *EnsureService) enteredLogins(ctx context.Context, scope Scope, projectID string, plan securityspec.EnsurePlan) (Result, error) {
+	refs, err := s.store.ListProjectRefs(ctx, scope, projectID)
+	if err != nil {
+		return Result{}, err
+	}
+	byRole := make(map[string]string, len(refs))
+	for _, ref := range refs {
+		byRole[ref.RoleName] = ref.Username
+	}
+	result := Result{Imported: true, Environment: scope.Environment}
+	if issuer, err := s.targets.Issuer(ctx, scope); err == nil {
+		result.Issuer = issuer
+	} else {
+		// The issuer line is a convenience on the ticket; the logins are not.
+		slog.WarnContext(ctx, "identity: could not read the issuer of an imported IdP", "scope", scope.String(), "error", err)
+	}
+	for _, role := range plan.Roles {
+		if role.RoleKind() != securityspec.KindUser {
+			continue
+		}
+		username, ok := byRole[role.Name]
+		if !ok {
+			return Result{}, fmt.Errorf("no login was entered on Sign-in setup for the role %q", role.Name)
+		}
+		password, err := s.store.RevealTestUserPassword(ctx, scope, username)
+		if err != nil && !errors.Is(err, ErrNoPassword) {
+			return Result{}, fmt.Errorf("read the login of the role %q: %w", role.Name, err)
+		}
+		scopes := slices.Clone(plan.Grants[role.Name])
+		sort.Strings(scopes)
+		result.Credentials = append(result.Credentials, Credential{
+			Username: username, Password: password, Roles: []string{role.Name}, Scopes: scopes,
+		})
+	}
+	return result, nil
 }
 
 // DeclaresRoles reports whether the design at tag carries a roles document at

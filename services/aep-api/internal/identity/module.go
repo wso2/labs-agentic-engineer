@@ -29,6 +29,9 @@ type Deps struct {
 	// Panel serves the console's Security panel. Required: it is the domain's
 	// only HTTP slice, so a nil one is a domain with no surface at all.
 	Panel *PanelService
+	// Setup serves Sign-in setup (#1007). Optional: nil answers 503, as a
+	// stack with no store does.
+	Setup *SetupService
 }
 
 // Validate reports a Deps that cannot produce a working domain. It exists

@@ -960,7 +960,17 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// identity — the platform's record of the SHARED directory objects (roles and
 	// test users) it creates at build time. Its one slice serves the console's
 	// Security panel; the slice is nil-tolerant, so the edge 503s when unwired.
-	identityHandlers, err := identityhttpapi.New(identity.Deps{Panel: identityPanel})
+	//
+	// Sign-in setup (#1007) is served on every install and applies only where
+	// the environment IdP is its admin's: there a build waits for a person to
+	// hand over what the admin created, and the waker lets it go on.
+	idpSetups := identity.NewSetupStore(db, in.ColumnCipher)
+	idpImported := cfg.EnvironmentIDP.Objects == config.EnvironmentObjectsImported
+	idpWaker := &idpSetupWaker{runs: milestoneRunRepo, supervisor: runSupervisor}
+	identityHandlers, err := identityhttpapi.New(identity.Deps{
+		Panel: identityPanel,
+		Setup: identity.NewSetupService(idpSetups, identityStore, writeTargets, idpImported, cfg.TryItCallbackURL, idpWaker),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("assemble identity domain: %w", err)
 	}
@@ -1156,8 +1166,15 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 		Markers:           resourceTypeCatalog,
 		SecurityJSON:      securityJSONReader{art: artifactSvcGit},
 		ProjectNames:      projectDisplayNamer{client: projectClient},
+		IdpSetups:         idpSetupStoreIf(idpImported, idpSetups),
+		BindingPatcher:    resourceClient,
+		IdpWaker:          idpWaker,
 	})
 	testUserCoords.svc = provisioningSvc
+	idpWaker.provisioning = provisioningSvc
+	if idpImported {
+		deploymentService.SetIdpAddressBook(idpAddressBook{store: idpSetups})
+	}
 	// Which audiences an API behind sign-in is pinned to. The config has
 	// refused any rule this build does not know; under `client-id` the ids
 	// come from the bindings of the project's sign-in resources, which
@@ -1171,6 +1188,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// copy (the runtime config, below). No prefix is the default, a
 	// ThunderID's.
 	deploymentService.SetScopePrefix(cfg.EnvironmentIDP.ScopePrefix)
+	deploymentService.SetTryItCallbackURL(cfg.TryItCallbackURL)
 	scopePrefixed, ok := componentService.(projects.ScopePrefixSetter)
 	if !ok {
 		return nil, fmt.Errorf("component service does not take the scope prefix (projects.ScopePrefixSetter)")
@@ -1609,6 +1627,8 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 			// collaborators an absent gate is not a degraded mode but an open
 			// door, so the activity fails closed rather than degrading.
 			DeployGate: deployGate{prov: provisioningSvc},
+			// Why a dispatch hold waits, when it is Sign-in setup's (#1007).
+			IdpWaits: idpWaitsReader{imported: idpImported, targets: writeTargets, setups: idpSetups},
 		})
 		watchers = append(watchers, run.NewWorkerWatcher(temporalRuntime, runActs))
 		slog.Info("run: temporal worker watcher registered", "hostPort", cfg.Temporal.HostPort)

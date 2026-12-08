@@ -121,6 +121,9 @@ func mapErr(err error, generic string) error {
 	if errors.Is(err, identity.ErrPanelNotFound) {
 		return apierr.NotFound("no such test user for this project")
 	}
+	if errors.Is(err, identity.ErrEnteredLogin) {
+		return apierr.Conflict("This login was entered on Sign-in setup, where its new password is entered too.")
+	}
 	return apierr.Internal(generic)
 }
 

@@ -565,6 +565,15 @@ is the one package allowed to name them, so `httpapi.Deps` + `httpapi.New` is wh
   never disagree about what is outstanding. A value save emits `SigRunValuesSaved` — a fact, not an instruction: the stage
   re-reads the gate and parks straight back if another value is still missing, so losing the signal
   costs one wait-poll interval, not correctness.
+- **Under an environment IdP its admin runs, a run waits for a person twice, and says so.** Before
+  coding, an open gate whose Sign-in setup list is unconfirmed (the `IdpWaits` port, read only when a
+  gate is open) parks the run with `idp-objects`. After a deploy, when every pending component is a web
+  app that is up, answers at its URL, and waits only for its addresses to be confirmed
+  (`AwaitingIdpAddresses`), the deploy
+  stage parks with `idp-addresses`: unbounded like the values park, and the stage deadline starts again
+  after it, since the person's time is not the platform's; such a component is never filed at the
+  deadline. Sign-in setup's submit and confirmation wake the runs with `SigRunWorkable`. Every waiting
+  write carries its reason, an empty one included, so a reason never outlives the wait it named.
 - **The deploy stage has a DEADLINE, and the build stage deliberately does not.** A WorkflowRun always
   terminates, so `awaitBuilds` can wait forever safely. A ReleaseBinding never does — it is a level
   OpenChoreo reconciles continuously, so an image that will never pull and a rollout thirty seconds

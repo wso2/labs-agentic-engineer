@@ -124,6 +124,9 @@ type consumerDep struct {
 	declaredBy map[string]bool
 	// byComponent is k8s component name -> that component's own callback.
 	byComponent map[string]string
+	// origins is k8s component name -> that component's resolved origin, the
+	// address its sign-out returns to.
+	origins map[string]string
 	// callbacks is the project's whole resolved set, sorted and deduplicated.
 	callbacks []string
 }
@@ -149,6 +152,9 @@ type idpAppPass struct {
 	// IDPApplication CR it names both live there.
 	environment string
 	deps        []consumerDep
+	// signIn is Sign-in setup's state when the environment IdP is its admin's;
+	// nil otherwise (idp_setup_wait.go).
+	signIn *signInSetup
 }
 
 // newIDPAppPass resolves the project's consumer-URL wiring for one read.
@@ -209,6 +215,7 @@ func (s *DeploymentService) newIDPAppPass(ctx context.Context, orgID, projectID,
 					marker:      marker,
 					declaredBy:  map[string]bool{},
 					byComponent: map[string]string{},
+					origins:     map[string]string{},
 				}
 				byName[dep.Name] = cd
 				order = append(order, dep.Name)
@@ -222,11 +229,16 @@ func (s *DeploymentService) newIDPAppPass(ctx context.Context, orgID, projectID,
 
 	// One external-URL read per web app, however many dependencies it declares.
 	origins := map[string]string{}
+	var originErr error
 	originOf := func(component string) string {
 		if o, ok := origins[component]; ok {
 			return o
 		}
-		o := strings.TrimRight(s.componentExternalURL(ctx, orgID, projectID, component), "/")
+		url, err := s.componentExternalURL(ctx, orgID, projectID, component)
+		if err != nil && originErr == nil {
+			originErr = fmt.Errorf("deployment: sign-in wait: read the external URL of %q: %w", component, err)
+		}
+		o := strings.TrimRight(url, "/")
 		origins[component] = o
 		return o
 	}
@@ -240,9 +252,16 @@ func (s *DeploymentService) newIDPAppPass(ctx context.Context, orgID, projectID,
 				continue
 			}
 			cd.byComponent[component] = origin + cd.marker.Path
+			cd.origins[component] = origin
 		}
-		cd.callbacks = sortedCallbacks(cd.byComponent)
+		cd.callbacks = sortedCallbacks(cd.byComponent, s.tryItCallbackURL)
 		pass.deps = append(pass.deps, *cd)
+	}
+	// Under an IdP its admin runs, the pass records the web apps' addresses:
+	// a web app whose URL could not be read must fail the read, not drop out
+	// of the record as if it had none.
+	if originErr != nil && s.idpAddresses != nil {
+		return nil, originErr
 	}
 	return pass, nil
 }
@@ -256,12 +275,23 @@ func (s *DeploymentService) newIDPAppPass(ctx context.Context, orgID, projectID,
 // make every deploy poll issue a real write — the write storm this change
 // exists to stop. Deduplicated because two web apps served at one origin would
 // otherwise register the same callback twice.
-func sortedCallbacks(byComponent map[string]string) []string {
+//
+// `fixed` is the platform's own callbacks (Try it's), which the runtime config
+// writes into the same field (runtimeconfig.consumerCallbackSet): both writers
+// must produce the same set, or each rewrites the other's on every pass. They
+// join only once a web app has resolved, so a set with none is still left alone.
+func sortedCallbacks(byComponent map[string]string, fixed ...string) []string {
 	if len(byComponent) == 0 {
 		return nil
 	}
-	seen := make(map[string]bool, len(byComponent))
-	out := make([]string, 0, len(byComponent))
+	seen := make(map[string]bool, len(byComponent)+len(fixed))
+	out := make([]string, 0, len(byComponent)+len(fixed))
+	for _, callback := range fixed {
+		if callback = strings.TrimSpace(callback); callback != "" && !seen[callback] {
+			seen[callback] = true
+			out = append(out, callback)
+		}
+	}
 	for _, callback := range byComponent {
 		if seen[callback] {
 			continue
@@ -291,8 +321,8 @@ func (s *DeploymentService) registerConsumerCallbacks(ctx context.Context, orgID
 			continue
 		}
 		bindingName := ocname.ExternalResourceBindingName(projectID, dep.name, pass.environment)
-		if err := s.resourceClient.PatchBindingEnvironmentConfigs(ctx, orgID, bindingName,
-			map[string]string{dep.marker.EnvConfig: strings.Join(dep.callbacks, ",")}); err != nil {
+		configs := pass.withClientID(dep.name, map[string]string{dep.marker.EnvConfig: strings.Join(dep.callbacks, ",")})
+		if err := s.resourceClient.PatchBindingEnvironmentConfigs(ctx, orgID, bindingName, configs); err != nil {
 			return fmt.Errorf("deployment: sign-in wait: register callbacks for %q: %w", dep.name, err)
 		}
 	}
@@ -347,8 +377,11 @@ func (s *DeploymentService) applyIDPAppWait(ctx context.Context, orgID, projectI
 			return fmt.Errorf("deployment: sign-in wait: find IDPApplication %q: %w", dep.name, gerr)
 		}
 		if !idpAppCRSatisfies(cr, callback) && hold == "" {
-			hold = "waiting: dependency " + strconv.Quote(dep.name) +
-				" has not registered this component's sign-in callback " + callback + " yet"
+			hold = pass.holdForClientID(dep.name)
+			if hold == "" {
+				hold = "waiting: dependency " + strconv.Quote(dep.name) +
+					" has not registered this component's sign-in callback " + callback + " yet"
+			}
 		}
 	}
 	if hold != "" {
@@ -411,18 +444,25 @@ func canonicalWebURL(raw string) string {
 // componentExternalURL returns the first non-empty EndpointURL OC has
 // resolved for the named component, or "" when none is materialised yet.
 // Same source as runtimeconfig.componentExternalURL.
-func (s *DeploymentService) componentExternalURL(ctx context.Context, orgID, projectID, componentName string) string {
+//
+// A failed read answers "" with its error: the sign-in wait treats it as not
+// resolved yet, while Sign-in setup's address record must not take it for a
+// web app with no address (readIdpSetup).
+func (s *DeploymentService) componentExternalURL(ctx context.Context, orgID, projectID, componentName string) (string, error) {
 	if s.components == nil {
-		return ""
+		return "", nil
 	}
 	list, err := s.components.ListDeployments(ctx, orgID, projectID, k8sname.ToK8sName(componentName))
-	if err != nil || list == nil {
-		return ""
+	if err != nil {
+		return "", err
+	}
+	if list == nil {
+		return "", nil
 	}
 	for _, d := range list.Items {
 		if d.EndpointURL != "" {
-			return d.EndpointURL
+			return d.EndpointURL, nil
 		}
 	}
-	return ""
+	return "", nil
 }

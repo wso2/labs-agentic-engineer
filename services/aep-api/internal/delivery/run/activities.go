@@ -57,6 +57,7 @@ type Activities struct {
 	gates      Gates
 	planner    Planner
 	deployGate DeployGate
+	idpWaits   IdpWaits
 }
 
 // Deps carries the activity adapters. runs/cycles/milestones are required; the
@@ -79,6 +80,7 @@ type Deps struct {
 	Gates        Gates
 	Planner      Planner
 	DeployGate   DeployGate
+	IdpWaits     IdpWaits
 }
 
 // NewActivities wires the activity adapters.
@@ -101,6 +103,7 @@ func NewActivities(d Deps) *Activities {
 		gates:      d.Gates,
 		planner:    d.Planner,
 		deployGate: d.DeployGate,
+		idpWaits:   d.IdpWaits,
 	}
 }
 
@@ -123,7 +126,9 @@ func (a *Activities) SetRunState(ctx context.Context, in SetRunStateInput) error
 	if a.runs == nil {
 		return errNotConfigured
 	}
-	if in.State == delivery.RunStateWaiting && in.WaitingReason != "" {
+	if in.State == delivery.RunStateWaiting {
+		// Every waiting write carries its reason, an empty one included, so a
+		// reason never outlives the wait it named.
 		return a.runs.SetWaiting(ctx, in.RunID, in.WaitingReason, in.BlockingDependencies)
 	}
 	return a.runs.SetState(ctx, in.RunID, in.State)
@@ -439,10 +444,30 @@ func (a *Activities) PollMilestone(ctx context.Context, in MilestoneRef) (Milest
 		DevWork:           counts.OpenDevWork(),
 		TaskWork:          counts.OpenTaskWork(),
 		Gates:             counts.OpenProvision,
+		GateWait:          a.gateWait(ctx, in, counts.OpenProvision),
 		Total:             counts.OpenTotal,
 		ValidationRepairs: counts.OpenValidationRepairs,
 		OpenBuildItems:    items,
 	}, nil
+}
+
+// gateWait is why the open gates hold the run, when it is a person's to end:
+// asked only when a gate is open, and a failed read gives no reason rather than
+// a failed poll, since the reason only explains the hold.
+func (a *Activities) gateWait(ctx context.Context, in MilestoneRef, gates int) string {
+	if gates == 0 || a.idpWaits == nil {
+		return ""
+	}
+	awaiting, err := a.idpWaits.AwaitingIdpObjects(ctx, in.OrgID, in.ProjectID)
+	if err != nil {
+		slog.WarnContext(ctx, "run: could not read whether the gates wait for sign-in setup",
+			"project", in.ProjectID, "error", err)
+		return ""
+	}
+	if awaiting {
+		return delivery.RunWaitingOnIdpObjects
+	}
+	return ""
 }
 
 // openBuildItems is how many checklist items the version's open build issue

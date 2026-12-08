@@ -211,6 +211,9 @@ func (s *TeardownService) Teardown(ctx context.Context, orgID, projectID string)
 	if err := s.store.DeleteResourceServer(ctx, report.Scope, projectID); err != nil {
 		report.fail(ctx, "forget the project's resource server row", err)
 	}
+	if err := s.store.ForgetProjectSignIn(ctx, report.Scope, projectID); err != nil {
+		report.fail(ctx, "forget the project's sign-in setup and test user references", err)
+	}
 
 	slog.InfoContext(ctx, "identity teardown complete",
 		"scope", report.Scope.String(), "project", projectID, "result", report.Summary())

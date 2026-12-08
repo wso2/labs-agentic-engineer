@@ -454,7 +454,7 @@ func (l *loop) work(ctx workflow.Context, ends bookends) (RunResult, error) {
 		if !Dispatchable(snap, work) {
 			// An open gate is a deliberate human brake. Park in the unbounded wait
 			// — cancel is its only expiry — and re-derive when anything happens.
-			cancelled, perr := l.park(ctx)
+			cancelled, perr := l.park(ctx, snap.GateWait)
 			if perr != nil {
 				return l.result(), perr
 			}
@@ -548,7 +548,7 @@ func (l *loop) work(ctx workflow.Context, ends bookends) (RunResult, error) {
 func (l *loop) onEmptyWorkingSet(ctx workflow.Context, ends bookends) (settled bool, res RunResult, err error) {
 	if l.st.CyclesTotal == 0 {
 		if !l.plansItsOwnMilestone() {
-			cancelled, perr := l.park(ctx)
+			cancelled, perr := l.park(ctx, "")
 			if perr != nil {
 				return true, l.result(), perr
 			}
@@ -782,11 +782,13 @@ func (l *loop) result() RunResult {
 // Both of the loop's holds go through it, because they are the same state seen
 // from two sides: a gate holding the next dispatch, and a milestone that has
 // not produced any work yet. Neither is a run that is finished.
-func (l *loop) park(ctx workflow.Context) (cancelled bool, err error) {
-	if serr := l.setState(ctx, delivery.RunStateWaiting); serr != nil {
+//
+// reason is why, when the hold is a person's to end (the gates wait for
+// Sign-in setup); empty for an ordinary hold.
+func (l *loop) park(ctx workflow.Context, reason string) (cancelled bool, err error) {
+	if serr := l.setWaiting(ctx, reason, nil); serr != nil {
 		return false, serr
 	}
-	l.st.Phase = delivery.RunPhaseWaiting
 	l.st.CycleKind = ""
 	return l.await(ctx), nil
 }

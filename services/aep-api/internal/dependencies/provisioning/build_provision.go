@@ -111,6 +111,18 @@ func (s *Service) ProvisionForBuild(ctx context.Context, orgID, ocOrgID, project
 	// eventually-consistent label list (which lags a just-created gate and strands
 	// the provision run — issue #164). Empty when no inputs were carried; a missing
 	// dep resolves to 0 (a safe no-op gate).
+	var failures []ProvisionFailure
+
+	// Under an IdP its admin runs, the list of what the admin creates is
+	// recorded first, whether or not the design has roles: a sign-in client
+	// needs its id even without them, and the gates minted below quote it
+	// (idp_setup.go).
+	if envErr == nil {
+		if f := s.recordIdpObjects(ctx, orgID, projectID, env, tag); f != nil {
+			failures = append(failures, *f)
+		}
+	}
+
 	var gateByDep map[string]int
 	if len(inputs) > 0 {
 		var err error
@@ -119,8 +131,6 @@ func (s *Service) ProvisionForBuild(ctx context.Context, orgID, ocOrgID, project
 			return nil, err
 		}
 	}
-
-	var failures []ProvisionFailure
 
 	// The roles gate is driven by the DESIGN at the tag, not by the drawer
 	// inputs, so it runs on EVERY build that declares roles — including a

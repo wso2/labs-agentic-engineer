@@ -794,7 +794,7 @@ func TestMilestoneRunRepository_ParkNamesItsBlockers(t *testing.T) {
 	}
 }
 
-// TestMilestoneRunRepository_RunsWaitingOnValues pins the fan-out behind the
+// TestMilestoneRunRepository_RunsWaitingOn pins the fan-out behind the
 // deploy gate's wake-up: saving one external value has to reach EVERY run parked
 // on it, not merely the newest.
 //
@@ -804,7 +804,7 @@ func TestMilestoneRunRepository_ParkNamesItsBlockers(t *testing.T) {
 // runs on different milestones are live at once by design. So a wake that
 // reached only the newest would leave an older parked sibling asleep for a full
 // poll interval after the developer had already done the thing it waits for.
-func TestMilestoneRunRepository_RunsWaitingOnValues(t *testing.T) {
+func TestMilestoneRunRepository_RunsWaitingOn(t *testing.T) {
 	t.Parallel()
 	db := dbtest.New(t)
 	repo := delivery.NewMilestoneRunRepository(db)
@@ -842,16 +842,16 @@ func TestMilestoneRunRepository_RunsWaitingOnValues(t *testing.T) {
 	// to the project whose values were saved.
 	elsewhere := park(devRun("orgwake", "other", 1, "v1"), "stripe")
 
-	rows, err := repo.RunsWaitingOnValues(ctx, "orgwake", "proj")
+	rows, err := repo.RunsWaitingOn(ctx, "orgwake", "proj", delivery.RunWaitingOnExternalValues)
 	if err != nil {
-		t.Fatalf("RunsWaitingOnValues: %v", err)
+		t.Fatalf("RunsWaitingOn: %v", err)
 	}
 	got := map[string]bool{}
 	for _, row := range rows {
 		got[row.ID] = true
 	}
 	if len(rows) != 2 || !got[older] || !got[newer] {
-		t.Fatalf("RunsWaitingOnValues returned %d rows (%v), want exactly the two parked on values (%s, %s)",
+		t.Fatalf("RunsWaitingOn returned %d rows (%v), want exactly the two parked on values (%s, %s)",
 			len(rows), got, older, newer)
 	}
 	if got[betweenCycles.ID] {
@@ -867,12 +867,12 @@ func TestMilestoneRunRepository_RunsWaitingOnValues(t *testing.T) {
 	if _, err := repo.SetState(ctx, newer, delivery.RunStateRunning); err != nil {
 		t.Fatalf("SetState(running): %v", err)
 	}
-	rows, err = repo.RunsWaitingOnValues(ctx, "orgwake", "proj")
+	rows, err = repo.RunsWaitingOn(ctx, "orgwake", "proj", delivery.RunWaitingOnExternalValues)
 	if err != nil {
-		t.Fatalf("RunsWaitingOnValues after resume: %v", err)
+		t.Fatalf("RunsWaitingOn after resume: %v", err)
 	}
 	if len(rows) != 1 || rows[0].ID != older {
-		t.Fatalf("after resuming the newer run, RunsWaitingOnValues = %d rows, want only the still-parked %s",
+		t.Fatalf("after resuming the newer run, RunsWaitingOn = %d rows, want only the still-parked %s",
 			len(rows), older)
 	}
 }

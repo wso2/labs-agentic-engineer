@@ -16,10 +16,7 @@
 
 package config
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 const importedIssuer = "https://api.asgardeo.io/t/acme-dev/oauth2/token"
 
@@ -40,18 +37,13 @@ func TestEnvironmentIDP_UnsetIsThunderAndValid(t *testing.T) {
 	}
 }
 
-// imported is refused until its admin flow exists, by a message that says
-// why, so an install never comes up in a mode where no app can sign in.
-func TestEnvironmentIDP_ImportedIsRefusedForNow(t *testing.T) {
-	v := idpConfig(with(with(thunderKeys, "environment.idp.objects", ObjectsImported), "environment.idp.issuer", importedIssuer))
-	errs := validateViper(v)
-	if !hasErrorNaming(errs, "environment.idp.objects") {
-		t.Fatalf("errors = %v, want one naming environment.idp.objects", errs)
-	}
-	for _, e := range errs {
-		if strings.HasPrefix(e, "environment.idp.objects:") && !strings.Contains(e, "not available in this aectl yet") {
-			t.Errorf("the refusal does not say why: %q", e)
-		}
+// imported is a valid install: its admin flow is Sign-in setup, where a person
+// hands AE what the IdP's admin created and a build waits until they do.
+func TestEnvironmentIDP_ImportedIsAccepted(t *testing.T) {
+	v := idpConfig(with(with(with(thunderKeys, "environment.idp.objects", ObjectsImported), "environment.idp.issuer", importedIssuer),
+		"environment.idp.audience_rule", AudienceRuleClientID))
+	if errs := validateViper(v); hasErrorNaming(errs, "environment.idp.objects") {
+		t.Fatalf("errors = %v, want none naming environment.idp.objects", errs)
 	}
 }
 
@@ -72,9 +64,8 @@ func TestEnvironmentIDPRules_Thunder(t *testing.T) {
 	}
 }
 
-// The rules for imported are checked on their own, apart from the refusal
-// above: an https issuer is required, and the client-id rule and a scope
-// prefix are allowed.
+// The rules for imported: an https issuer is required, the client-id rule is
+// required, and a scope prefix is allowed.
 func TestEnvironmentIDPRules_Imported(t *testing.T) {
 	imported := with(thunderKeys, "environment.idp.objects", ObjectsImported)
 	valid := with(with(with(imported, "environment.idp.issuer", importedIssuer),
@@ -89,6 +80,23 @@ func TestEnvironmentIDPRules_Imported(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if errs := environmentIDPRules(idpConfig(cfg)); !hasErrorNaming(errs, "environment.idp.issuer") {
 				t.Errorf("errors = %v, want one naming environment.idp.issuer", errs)
+			}
+		})
+	}
+}
+
+// The resource rule is refused with imported, unset (its default) or set: the
+// admin's IdP would need an API resource with the project's identifier, which
+// nothing asks the admin to create.
+func TestEnvironmentIDPRules_ImportedNeedsTheClientIDRule(t *testing.T) {
+	withIssuer := with(with(thunderKeys, "environment.idp.objects", ObjectsImported), "environment.idp.issuer", importedIssuer)
+	for name, cfg := range map[string]map[string]string{
+		"unset":    withIssuer,
+		"resource": with(withIssuer, "environment.idp.audience_rule", AudienceRuleResource),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if errs := environmentIDPRules(idpConfig(cfg)); !hasErrorNaming(errs, "environment.idp.audience_rule") {
+				t.Errorf("errors = %v, want one naming environment.idp.audience_rule", errs)
 			}
 		})
 	}

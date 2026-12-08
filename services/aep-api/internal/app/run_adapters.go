@@ -506,24 +506,74 @@ func (n valuesSavedNotifier) ValuesSaved(ctx context.Context, orgID, projectID s
 	// EVERY parked run, any kind — not just the newest. A task or validation run
 	// parks on this gate exactly like a dev run, and they can be live at the same
 	// time on their own milestones. One saved value can unblock several at once.
-	rows, err := n.runs.RunsWaitingOnValues(ctx, orgID, projectID)
+	// Values saved with no parked run is the ordinary case — a developer
+	// configuring ahead of the next build. Nothing to wake.
+	return signalWaiting(ctx, n.runs, n.supervisor, orgID, projectID,
+		delivery.RunWaitingOnExternalValues, delivery.SigRunValuesSaved)
+}
+
+// signalWaiting signals every run of the project waiting with reason.
+func signalWaiting(ctx context.Context, runs delivery.MilestoneRunRepository, supervisor *run.Supervisor, orgID, projectID, reason, signal string) error {
+	rows, err := runs.RunsWaitingOn(ctx, orgID, projectID, reason)
 	if err != nil {
 		return err
 	}
-	// Values saved with no parked run is the ordinary case — a developer
-	// configuring ahead of the next build. Nothing to wake.
 	var errs []error
 	for i := range rows {
 		// Keep going after a failure: one run whose workflow has already gone
 		// (settled between the read and the signal) must not strand its siblings.
 		// The supervisor's own not-found handling decides what is benign; anything
 		// it still reports is joined and returned.
-		if err := n.supervisor.SignalRun(ctx, &rows[i],
-			delivery.SigRunValuesSaved, delivery.RunSignal{Signal: delivery.SigRunValuesSaved}); err != nil {
+		if err := supervisor.SignalRun(ctx, &rows[i], signal, delivery.RunSignal{Signal: signal}); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// idpSetupWaker bridges Sign-in setup (#1007) onto provisioning and the run
+// supervisor. A person's confirmation of the list sets the entered client ids
+// on the sign-in bindings and publishes the logins on the roles gate
+// (provisioning.ReleaseObjects); then the runs waiting on it are woken, since
+// an issue AE closes itself sends no webhook that would wake them.
+//
+// provisioning is late-bound: it is built after identity, which holds this
+// waker. The wake is SigRunWorkable: the run re-derives whether it can
+// dispatch or deploy, and parks again if not.
+type idpSetupWaker struct {
+	provisioning *provisioning.Service
+	runs         delivery.MilestoneRunRepository
+	supervisor   *run.Supervisor
+}
+
+func (w *idpSetupWaker) ObjectsConfirmed(ctx context.Context, orgID, projectID string) error {
+	if w.provisioning != nil {
+		if err := w.provisioning.ReleaseObjects(ctx, orgID, projectID); err != nil {
+			return err
+		}
+	}
+	return w.WakeIdpObjects(ctx, orgID, projectID)
+}
+
+// WakeIdpObjects wakes the runs a closed sign-in gate may let go on: those
+// still waiting for the list, and those parked behind the gate with no reason
+// any more, because the list was confirmed before the gate closed.
+func (w *idpSetupWaker) WakeIdpObjects(ctx context.Context, orgID, projectID string) error {
+	if w.supervisor == nil {
+		return nil
+	}
+	return errors.Join(
+		signalWaiting(ctx, w.runs, w.supervisor, orgID, projectID, delivery.RunWaitingOnIdpObjects, delivery.SigRunWorkable),
+		signalWaiting(ctx, w.runs, w.supervisor, orgID, projectID, "", delivery.SigRunWorkable),
+	)
+}
+
+func (w *idpSetupWaker) AddressesConfirmed(ctx context.Context, orgID, projectID string) error {
+	if w.supervisor == nil {
+		return nil
+	}
+	return signalWaiting(ctx, w.runs, w.supervisor, orgID, projectID,
+		delivery.RunWaitingOnIdpAddresses, delivery.SigRunWorkable)
 }
 
 // agentDeathNotifier bridges the coding agent's pod-truth watcher onto the run

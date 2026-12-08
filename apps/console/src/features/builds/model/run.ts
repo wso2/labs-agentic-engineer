@@ -96,6 +96,24 @@ export function externalValuesPark(run: MilestoneRunView | undefined): string[] 
   return run.blockingDependencies ?? [];
 }
 
+/**
+ * A wait for a person other than the deploy gate (ADR-0006): the two waits of
+ * an environment IdP that is the admin's (#1007), or a reason this console
+ * does not know yet, which still says the run waits. Null when there is none.
+ */
+export type WaitingReason = NonNullable<MilestoneRunView["waitingReason"]>;
+export type PersonWait = Exclude<WaitingReason, "external-values"> | "unknown";
+
+// Every person wait the contract names; a Record, so a new enum value fails
+// the typecheck until it is listed here (ADR-0006, decision 6).
+const KNOWN_WAITS: Record<Exclude<PersonWait, "unknown">, true> = { "idp-objects": true, "idp-addresses": true };
+
+export function personWait(run: MilestoneRunView | undefined): PersonWait | null {
+  if (!run || run.state !== "waiting" || !run.waitingReason || run.waitingReason === "external-values") return null;
+  const reason = run.waitingReason;
+  return Object.hasOwn(KNOWN_WAITS, reason) ? reason : "unknown";
+}
+
 export type ComponentBuildState = "running" | "succeeded" | "failed" | "other";
 
 const SUCCEEDED = new Set(["WorkflowSucceeded", "Succeeded"]);

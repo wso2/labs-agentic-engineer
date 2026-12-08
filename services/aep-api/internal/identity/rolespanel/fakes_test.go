@@ -67,6 +67,10 @@ func (f *fakeTargets) Scope(_ context.Context, orgID, _ string) (identity.Scope,
 	return scopeOf(orgID), nil
 }
 
+func (f *fakeTargets) Issuer(context.Context, identity.Scope) (string, error) {
+	return "http://default-idp.amp.localhost:8080", nil
+}
+
 func (f *fakeTargets) Resolve(_ context.Context, scope identity.Scope) (identity.Target, error) {
 	if f.err != nil {
 		return identity.Target{}, f.err
@@ -267,6 +271,12 @@ func (s *fakeStore) DeleteTestUser(_ context.Context, scope identity.Scope, user
 		s.refs[k] = kept
 	}
 	return nil
+}
+
+func (s *fakeStore) ForgetProjectSignIn(context.Context, identity.Scope, string) error { return nil }
+
+func (s *fakeStore) ForgetEnteredLogin(context.Context, identity.Scope, string) ([]identity.TestUserRef, error) {
+	return nil, nil
 }
 
 func (s *fakeStore) ReplaceProjectRefs(_ context.Context, scope identity.Scope, projectID string, refs []identity.TestUserRef) error {

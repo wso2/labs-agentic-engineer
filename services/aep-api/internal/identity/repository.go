@@ -85,6 +85,14 @@ type Store interface {
 	RevealTestUserPassword(ctx context.Context, scope Scope, username string) (string, error)
 	// DeleteTestUser forgets an account and every reference to it.
 	DeleteTestUser(ctx context.Context, scope Scope, username string) error
+	// ForgetProjectSignIn forgets a deleted project's Sign-in setup and
+	// references, and every login a person entered that no project references
+	// any more.
+	ForgetProjectSignIn(ctx context.Context, scope Scope, projectID string) error
+	// ForgetEnteredLogin forgets a login a person entered and clears the
+	// confirmation of each list it was entered for, in one transaction. It
+	// answers the projects that referenced it.
+	ForgetEnteredLogin(ctx context.Context, scope Scope, username string) ([]TestUserRef, error)
 
 	// -- project references ----------------------------------------------
 

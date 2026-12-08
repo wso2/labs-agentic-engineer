@@ -106,6 +106,15 @@ type Service struct {
 	// scopePrefix is what the IdP of generated apps puts before each
 	// permission scope of a project (see Deps.ScopePrefix).
 	scopePrefix config.ScopePrefix
+	// idpSetups is Sign-in setup's record (idp_setup.go). Set only when the
+	// environment IdP is its admin's (`imported`); nil means AE administers it.
+	idpSetups IdpSetupStore
+	// patcher sets the entered client ids on the sign-in bindings. Used only
+	// with idpSetups.
+	patcher BindingConfigPatcher
+	// idpWaker wakes a project's runs when the watcher closes a sign-in gate
+	// under an imported IdP. Nil leaves them to their wait-poll.
+	idpWaker IdpRunWaker
 }
 
 // OrgPublishMarker persists a provider component's deliberate publish decision.
@@ -176,6 +185,14 @@ type Deps struct {
 	// The end-user-auth overlay writes the sign-in client's scope list with
 	// it. The zero value is no prefix, which is an install on a ThunderID.
 	ScopePrefix config.ScopePrefix
+	// IdpSetups is Sign-in setup's record. Set it only when the environment
+	// IdP is its admin's (ENVIRONMENT_IDP_OBJECTS=imported).
+	IdpSetups IdpSetupStore
+	// BindingPatcher sets the entered client ids on the sign-in bindings.
+	BindingPatcher BindingConfigPatcher
+	// IdpWaker wakes a project's runs when the watcher closes a sign-in gate
+	// under an imported IdP. Optional.
+	IdpWaker IdpRunWaker
 }
 
 // NewService wires the provisioning service from its collaborator set.
@@ -206,6 +223,9 @@ func NewService(d Deps) *Service {
 		projectNames:      d.ProjectNames,
 		tryItCallbackURL:  strings.TrimSpace(d.TryItCallbackURL),
 		scopePrefix:       d.ScopePrefix,
+		idpSetups:         d.IdpSetups,
+		patcher:           d.BindingPatcher,
+		idpWaker:          d.IdpWaker,
 	}
 }
 

@@ -97,6 +97,27 @@ describe("what the Build card says above its tasks", () => {
     });
   });
 
+  it("sends a run waiting on the admin's IdP to Sign-in setup, at the section it waits on", () => {
+    const objects = run({ state: "waiting", waitingReason: "idp-objects" });
+    expect(buildExplanation({ run: objects, tasks: [], claims: noClaims, environment: development })).toMatchObject({
+      tone: "warning",
+      title: "Waiting for sign-in setup",
+      next: { label: "Open Sign-in setup", to: "/projects/$projectName/deploy/$env/sign-in", env: "development" },
+    });
+    const addresses = run({ state: "waiting", waitingReason: "idp-addresses" });
+    expect(buildExplanation({ run: addresses, tasks: [], claims: noClaims, environment: development })).toMatchObject({
+      title: "Waiting for the sign-in addresses",
+      next: { to: "/projects/$projectName/deploy/$env/sign-in", env: "development", section: "addresses" },
+    });
+  });
+
+  it("still says a run waits when its reason is one this console does not know, with no link", () => {
+    const later = run({ state: "waiting", waitingReason: "a-later-reason" as never });
+    const said = buildExplanation({ run: later, tasks: [], claims: noClaims, environment: development });
+    expect(said).toMatchObject({ tone: "warning", title: "Waiting" });
+    expect(said?.next).toBeUndefined();
+  });
+
   it("explains the first blocked task in its own words when the run is not at fault", () => {
     const blocked = {
       issueNumber: 14,

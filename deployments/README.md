@@ -577,10 +577,11 @@ administers nothing on the organization.
 - The AE Studio pod reaches the IdP at its public address: no IdP namespace
   is opened in its egress, since its NetworkPolicy already allows public
   HTTPS.
-- The environment ThunderIDs (the generated apps' own IdPs) stay ThunderID
-  and are not told to trust the platform IdP: that trust serves Agent
-  Manager, which installs only where `aectl` registers clients on a
-  ThunderID.
+- The generated apps' IdPs are not told to trust the platform IdP: that trust
+  serves Agent Manager, which installs only where `aectl` registers clients on
+  a ThunderID. They are ThunderIDs AE installs (`environment.idp.objects:
+  thunder`, the default) unless the install sets `imported` (see "The
+  generated apps' IdP, run by its admin").
 - `aectl sre install` refuses: it relies on OpenChoreo's observer and RCA
   clients on the platform IdP, which `aectl` registers only on a ThunderID.
 
@@ -663,6 +664,61 @@ A claim value belongs in the config file. `aectl` stops when an
 `AEP_PLATFORM_IDP_CLAIMS_*` environment variable is set: such a value would
 hold for one run, and the next update without it would send the config's value back
 to every reader. Install and update print every claim value with its source.
+
+## The generated apps' IdP, run by its admin (`environment.idp.objects: imported`)
+
+By default each environment gets a ThunderID that AE installs and
+administers: a build creates the scopes, roles, test users and sign-in client
+its design needs there. With `environment.idp.objects: imported`, the
+generated apps sign in at an IdP its own admin runs (an Asgardeo
+organization, for example), and AE holds no admin rights on it. The admin
+creates the objects; a person hands AE what was created, in the console.
+
+**Config.** One profile for the install:
+
+```yaml
+environment:
+  idp:
+    objects: "imported"
+    issuer: "https://<the IdP's issuer>"   # https, required
+    audience_rule: "client-id"             # required: `aud` is the sign-in client's id
+    scope_prefix: "{project}:"             # optional: what the IdP puts before each scope
+```
+
+`audience_rule` must be `client-id`: under `resource` an API behind sign-in
+would accept only a token whose `aud` is the project's resource-server
+identifier, and nothing asks the admin to create an API resource with it, so
+aectl and aep-api refuse the pair.
+
+`platform install` reads the issuer's discovery document before it changes
+the cluster, installs no ThunderID, and writes the environment's IdP record
+with no credential (`deployments/design/two-tier-thunder.md`). The choice is
+made on a new cluster: changing `objects` on an installed one is not
+supported.
+
+**What a build does.** Each version waits for a person twice; the console's
+Build card names each wait and links to the screen that ends it, **Deploy →
+the environment → Sign-in setup**:
+
+1. **Before coding**, for the objects. The build lists what the version's
+   design needs on the IdP: each sign-in client and the scopes it asks for,
+   the scopes (with the install's prefix), the roles with their scopes and
+   groups, and one test user per role. The list is on Sign-in setup and on
+   the version's GitHub gate issues: the roles gate, and each sign-in
+   client's gate, which names the scopes the client asks for. The admin creates them; a person enters
+   each client id and one username and password per role, and submits. The
+   logins are then published on the gate issue for validation, as the logins
+   AE creates are. A later version with the same list does not wait again.
+2. **After a web app's first deploy**, for its addresses. Sign-in setup lists
+   each web app's sign-in callback, its bare origin (for sign-out) and the Try
+   it callback. The admin adds them to the client; a person can check with
+   **Try signing in** (AE does not require it) and confirms. Each web app is
+   confirmed on its own: a new web app or a changed address waits again, and
+   one still rolling out does not hold another.
+
+A test user's new password is entered on Sign-in setup, not rotated from the
+Security panel; deleting one there forgets AE's record only, and the next
+build waits for a login again.
 
 ## Credentials
 
