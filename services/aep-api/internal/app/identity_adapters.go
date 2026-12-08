@@ -613,3 +613,31 @@ func (r idpWaitsReader) AwaitingIdpObjects(ctx context.Context, orgID, projectID
 	}
 	return setup.AwaitsObjects(), nil
 }
+
+// idpAddressBook maps identity's Sign-in setup store onto the deploy pass's
+// port. The pass runs on every deployment poll, so the addresses are written
+// only when they change.
+type idpAddressBook struct{ store identity.SetupStore }
+
+func (b idpAddressBook) ClientIDs(ctx context.Context, orgID, projectID, environment string) (map[string]string, error) {
+	setup, err := b.store.GetSetup(ctx, identity.SetupKey{OrgID: orgID, ProjectID: projectID, Environment: environment})
+	if err != nil || setup == nil {
+		return nil, err
+	}
+	return setup.ClientIDs, nil
+}
+
+func (b idpAddressBook) RecordAddresses(ctx context.Context, orgID, projectID, environment string, addresses idpobjects.Addresses) (bool, error) {
+	key := identity.SetupKey{OrgID: orgID, ProjectID: projectID, Environment: environment}
+	setup, err := b.store.GetSetup(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	revision := idpobjects.AddressesRevision(addresses)
+	if setup == nil || setup.AddressesRevision != revision {
+		if err := b.store.RecordAddresses(ctx, key, addresses); err != nil {
+			return false, err
+		}
+	}
+	return setup != nil && setup.ConfirmedAddressesRevision == revision, nil
+}

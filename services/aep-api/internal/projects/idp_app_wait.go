@@ -149,6 +149,9 @@ type idpAppPass struct {
 	// IDPApplication CR it names both live there.
 	environment string
 	deps        []consumerDep
+	// idp is Sign-in setup's state when the environment IdP is its admin's;
+	// nil otherwise (idp_setup_wait.go).
+	idp *idpSetupState
 }
 
 // newIDPAppPass resolves the project's consumer-URL wiring for one read.
@@ -302,8 +305,8 @@ func (s *DeploymentService) registerConsumerCallbacks(ctx context.Context, orgID
 			continue
 		}
 		bindingName := ocname.ExternalResourceBindingName(projectID, dep.name, pass.environment)
-		if err := s.resourceClient.PatchBindingEnvironmentConfigs(ctx, orgID, bindingName,
-			map[string]string{dep.marker.EnvConfig: strings.Join(dep.callbacks, ",")}); err != nil {
+		configs := pass.withClientID(dep.name, map[string]string{dep.marker.EnvConfig: strings.Join(dep.callbacks, ",")})
+		if err := s.resourceClient.PatchBindingEnvironmentConfigs(ctx, orgID, bindingName, configs); err != nil {
 			return fmt.Errorf("deployment: sign-in wait: register callbacks for %q: %w", dep.name, err)
 		}
 	}
@@ -337,11 +340,13 @@ func (s *DeploymentService) applyIDPAppWait(ctx context.Context, orgID, projectI
 	}
 
 	hold := ""
+	declares := false
 	for i := range pass.deps {
 		dep := &pass.deps[i]
 		if !dep.declaredBy[componentName] {
 			continue
 		}
+		declares = true
 		callback := dep.byComponent[componentName]
 		if callback == "" {
 			if hold == "" {
@@ -358,9 +363,16 @@ func (s *DeploymentService) applyIDPAppWait(ctx context.Context, orgID, projectI
 			return fmt.Errorf("deployment: sign-in wait: find IDPApplication %q: %w", dep.name, gerr)
 		}
 		if !idpAppCRSatisfies(cr, callback) && hold == "" {
-			hold = "waiting: dependency " + strconv.Quote(dep.name) +
-				" has not registered this component's sign-in callback " + callback + " yet"
+			hold = pass.holdForClientID(dep.name)
+			if hold == "" {
+				hold = "waiting: dependency " + strconv.Quote(dep.name) +
+					" has not registered this component's sign-in callback " + callback + " yet"
+			}
 		}
+	}
+	if hold == "" && declares {
+		pass.awaitAddresses(ctx, componentName, st)
+		return nil
 	}
 	if hold != "" {
 		// Pending until the CR matches; forever-pending expires via deploy-budget

@@ -1173,6 +1173,9 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	})
 	testUserCoords.svc = provisioningSvc
 	idpWaker.provisioning = provisioningSvc
+	if idpImported {
+		deploymentService.SetIdpAddressBook(idpAddressBook{store: idpSetups})
+	}
 	// Which audiences an API behind sign-in is pinned to. The config has
 	// refused any rule this build does not know; under `client-id` the ids
 	// come from the bindings of the project's sign-in resources, which

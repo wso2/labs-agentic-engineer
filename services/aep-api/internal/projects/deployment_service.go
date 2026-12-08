@@ -66,6 +66,9 @@ type DeploymentService struct {
 	// tryItCallbackURL is the platform's Try it callback, registered on every
 	// sign-in client beside the web apps' own. Empty registers none.
 	tryItCallbackURL string
+	// idpAddresses is Sign-in setup's record (idp_setup_wait.go). Nil means AE
+	// administers the environment IdP.
+	idpAddresses IdpAddressBook
 	// envVars reads the user's component config — the canonical record for
 	// `workloadOverrides.container.env`. Optional: nil leaves that field
 	// unmanaged rather than writing an empty list over the user's values.
@@ -676,6 +679,9 @@ func (s *DeploymentService) DeploymentState(ctx context.Context, orgID, projectI
 	// component replace the last (see idpAppPass).
 	pass, err := s.newIDPAppPass(ctx, orgID, projectID, env, withdrawing)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.readIdpSetup(ctx, orgID, projectID, pass); err != nil {
 		return nil, err
 	}
 	if err := s.registerConsumerCallbacks(ctx, orgID, projectID, pass); err != nil {
