@@ -967,7 +967,6 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	idpSetups := identity.NewSetupStore(db, in.ColumnCipher)
 	idpImported := cfg.EnvironmentIDP.Objects == config.EnvironmentObjectsImported
 	idpWaker := &idpSetupWaker{runs: milestoneRunRepo, supervisor: runSupervisor}
-	identityPanel.SetSetupStore(idpSetups)
 	identityHandlers, err := identityhttpapi.New(identity.Deps{
 		Panel: identityPanel,
 		Setup: identity.NewSetupService(idpSetups, identityStore, writeTargets, idpImported, cfg.TryItCallbackURL, idpWaker),

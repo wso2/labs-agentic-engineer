@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/wso2/aep/aep-api/internal/identity"
 	"github.com/wso2/aep/aep-api/internal/platform/dbtest"
 	"github.com/wso2/aep/aep-api/internal/platform/idpobjects"
@@ -34,9 +36,15 @@ var setupA = identity.SetupKey{OrgID: orgA, ProjectID: projectA, Environment: "d
 
 func newSetupStores(t *testing.T) (identity.SetupStore, identity.Store) {
 	t.Helper()
+	setups, users, _ := newSetupStoresDB(t)
+	return setups, users
+}
+
+func newSetupStoresDB(t *testing.T) (identity.SetupStore, identity.Store, *gorm.DB) {
+	t.Helper()
 	db := dbtest.New(t)
 	cipher := newCipher(t, newKey(t))
-	return identity.NewSetupStore(db, cipher), identity.NewStore(db, cipher)
+	return identity.NewSetupStore(db, cipher), identity.NewStore(db, cipher), db
 }
 
 func listWith(roles ...string) idpobjects.List {
@@ -277,7 +285,7 @@ func TestSetupStore_AChangedClientIDNeedsTheAddressesConfirmedAgain(t *testing.T
 	}
 }
 
-func TestStore_ADeletedProjectForgetsItsEnteredLogins(t *testing.T) {
+func TestStore_ADeletedProjectForgetsItsSignInSetupAndEnteredLogins(t *testing.T) {
 	ctx := context.Background()
 	setups, users := newSetupStores(t)
 	setupB := identity.SetupKey{OrgID: orgA, ProjectID: projectB, Environment: "default"}
@@ -291,8 +299,11 @@ func TestStore_ADeletedProjectForgetsItsEnteredLogins(t *testing.T) {
 		Logins: []identity.Login{{Role: "Deputy", Username: "deputy"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := users.ForgetProjectLogins(ctx, devA, projectA); err != nil {
+	if err := users.ForgetProjectSignIn(ctx, devA, projectA); err != nil {
 		t.Fatal(err)
+	}
+	if got, _ := setups.GetSetup(ctx, setupA); got != nil {
+		t.Errorf("setup = %+v, want the deleted project's sign-in setup gone", got)
 	}
 	if u, _ := users.GetTestUser(ctx, devA, "viewer"); u != nil {
 		t.Error("the deleted project's own login was kept")
@@ -302,5 +313,60 @@ func TestStore_ADeletedProjectForgetsItsEnteredLogins(t *testing.T) {
 	}
 	if refs, _ := users.ListProjectRefs(ctx, devA, projectA); len(refs) != 0 {
 		t.Errorf("refs = %+v, want none left for the deleted project", refs)
+	}
+}
+
+func TestStore_ForgettingAnEnteredLoginClearsTheConfirmationsItServed(t *testing.T) {
+	ctx := context.Background()
+	setups, users := newSetupStores(t)
+	rev := record(t, setups, setupA, listWith("Viewer"))
+	if err := setups.SubmitObjects(ctx, setupA, identity.ObjectsSubmission{Revision: rev, At: time.Now().UTC(),
+		Logins: []identity.Login{{Role: "Viewer", Username: "viewer", Password: "pw"}}}); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := users.ForgetEnteredLogin(ctx, devA, "viewer")
+	if err != nil || len(refs) != 1 {
+		t.Fatalf("ForgetEnteredLogin = %v, %v; want the one reference it had", refs, err)
+	}
+	if u, _ := users.GetTestUser(ctx, devA, "viewer"); u != nil {
+		t.Error("the login was kept")
+	}
+	if got, _ := setups.GetSetup(ctx, setupA); got.ObjectsConfirmed() {
+		t.Error("the list it was entered for is still confirmed")
+	}
+}
+
+// The writes that add or drop a reference to an entered login are serialized
+// per (org, environment): a submit waits while another transaction holds the
+// lock, so a login cannot be dropped as unreferenced while a reference to it
+// is being written.
+func TestStore_EnteredLoginWritesAreSerializedPerEnvironment(t *testing.T) {
+	ctx := context.Background()
+	setups, _, db := newSetupStoresDB(t)
+	rev := record(t, setups, setupA, listWith("Viewer"))
+
+	holder := db.Begin()
+	if err := holder.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "entered-logins|"+orgA+"|default").Error; err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- setups.SubmitObjects(ctx, setupA, identity.ObjectsSubmission{Revision: rev, At: time.Now().UTC(),
+			Logins: []identity.Login{{Role: "Viewer", Username: "viewer", Password: "pw"}}})
+	}()
+	select {
+	case err := <-done:
+		holder.Rollback()
+		t.Fatalf("the submit ran while the lock was held (err %v)", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	holder.Rollback()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("SubmitObjects after the lock was released: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the submit never ran after the lock was released")
 	}
 }

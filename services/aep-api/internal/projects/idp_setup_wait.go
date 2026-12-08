@@ -69,9 +69,16 @@ type signInSetup struct {
 // what was entered and confirmed. A web app still without an address is
 // recorded once it has one: each is confirmed on its own, so one still rolling
 // out does not hold another.
-func (s *DeploymentService) readIdpSetup(ctx context.Context, orgID, projectID string, pass *idpAppPass) error {
-	if s.idpAddresses == nil || pass == nil {
+//
+// With no sign-in web app left (pass is nil: the last one was withdrawn), the
+// empty list is recorded, so the card leaves it.
+func (s *DeploymentService) readIdpSetup(ctx context.Context, orgID, projectID, environment string, pass *idpAppPass) error {
+	if s.idpAddresses == nil {
 		return nil
+	}
+	if pass == nil {
+		_, err := s.idpAddresses.RecordAddresses(ctx, orgID, projectID, environment, idpobjects.Addresses{TryItCallback: s.tryItCallbackURL})
+		return err
 	}
 	ids, err := s.idpAddresses.ClientIDs(ctx, orgID, projectID, pass.environment)
 	if err != nil {

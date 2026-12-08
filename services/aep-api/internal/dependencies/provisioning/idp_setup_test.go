@@ -254,3 +254,35 @@ func TestIdpSetup_ReleaseFailsWhenTheGateCannotClose(t *testing.T) {
 		t.Fatal("a gate that did not close reported success: the person would not know to submit again")
 	}
 }
+
+func TestIdpSetup_TheEnteredClientIDIsPublishedOverTheBindings(t *testing.T) {
+	roles := &fakeRolesEnsurer{declared: true, outcome: RolesEnsureOutcome{
+		Credentials: []RolesCredential{{Username: "jane@acme.example", Password: "pw", Roles: []string{"Trainer"}}},
+	}}
+	issues := newFakeIssues(nil)
+	setups := &fakeIdpSetups{state: IdpObjectsState{Version: "v1", Confirmed: true,
+		ClientIDs: map[string]string{"user-auth": "new-client"}, List: importedList()}}
+	binding := ocname.ExternalResourceBindingName("workouts", "user-auth", testWriteTarget)
+	svc := NewService(Deps{
+		Issues: issues, Roles: roles, IdpSetups: setups, Markers: endUserAuthMarkers(),
+		WriteTargets: staticWriteTarget{env: testWriteTarget},
+		Design: fakeProjectDesign{byProject: map[string][]spec.DesignComponent{
+			"workouts": {{Name: "web", Dependencies: []spec.Dependency{
+				{Kind: spec.DependencyKindPlatformResource, Name: "user-auth", ResourceType: "idp-app"},
+			}}},
+		}},
+		// The binding still publishes the previous id: the new one is being set.
+		Bindings: &fakeBindings{byName: map[string]*openchoreo.ResourceReleaseBinding{
+			binding: {Status: &openchoreo.ResourceReleaseBindingStatus{
+				Outputs: []openchoreo.ResolvedOutput{{Name: "client_id", Value: "old-client"}},
+			}},
+		}},
+	})
+	if f := svc.ensureRolesGate(context.Background(), "acme", "workouts", "v1", 7); f != nil {
+		t.Fatalf("failure: %+v", f)
+	}
+	logins := allComments(issues)[0]
+	if !strings.Contains(logins, "new-client") || strings.Contains(logins, "old-client") {
+		t.Fatalf("published = %q, want the entered client id, not the binding's previous one", logins)
+	}
+}

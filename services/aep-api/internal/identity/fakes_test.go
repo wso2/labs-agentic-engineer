@@ -1217,6 +1217,8 @@ func (f *fakeTargets) Resolve(_ context.Context, scope Scope) (Target, error) {
 // sealed column — because the seal is the repository's job and is pinned by the
 // DB tier; here the point is only WHICH password reached the store, and when.
 type fakeStore struct {
+	// cleared is the references whose confirmations ForgetEnteredLogin cleared.
+	cleared []TestUserRef
 	// roles is keyed by scope + lowercased name, matching the real store's
 	// composite key and its case-insensitive GetRole. Every map here carries the
 	// scope in its key for the same reason the table does: two environments'
@@ -1248,6 +1250,15 @@ type fakeStore struct {
 	upsertUserCalls int
 
 	failOn map[string]error
+}
+
+// clearedProjects is the projects whose confirmations ForgetEnteredLogin cleared.
+func (s *fakeStore) clearedProjects() []string {
+	var out []string
+	for _, r := range s.cleared {
+		out = append(out, r.ProjectID)
+	}
+	return out
 }
 
 func newFakeStore() *fakeStore {
@@ -1411,12 +1422,21 @@ func (s *fakeStore) DeleteTestUser(_ context.Context, scope Scope, username stri
 	return nil
 }
 
-func (s *fakeStore) ForgetProjectLogins(_ context.Context, scope Scope, projectID string) error {
-	if err := s.failOn["ForgetProjectLogins"]; err != nil {
+func (s *fakeStore) ForgetProjectSignIn(_ context.Context, scope Scope, projectID string) error {
+	if err := s.failOn["ForgetProjectSignIn"]; err != nil {
 		return err
 	}
 	delete(s.refs, refKey(scope, projectID))
 	return nil
+}
+
+func (s *fakeStore) ForgetEnteredLogin(ctx context.Context, scope Scope, username string) ([]TestUserRef, error) {
+	refs, err := s.ProjectsReferencing(ctx, scope, username)
+	if err != nil {
+		return nil, err
+	}
+	s.cleared = append(s.cleared, refs...)
+	return refs, s.DeleteTestUser(ctx, scope, username)
 }
 
 func (s *fakeStore) ReplaceProjectRefs(_ context.Context, scope Scope, projectID string, refs []TestUserRef) error {

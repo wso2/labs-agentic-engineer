@@ -125,6 +125,9 @@ func (s *setupStore) RecordObjects(ctx context.Context, key SetupKey, version st
 func (s *setupStore) SubmitObjects(ctx context.Context, key SetupKey, in ObjectsSubmission) error {
 	scope := key.scope()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockEnteredLogins(tx, scope); err != nil {
+			return err
+		}
 		var previous map[string]string
 		var row IdpSetup
 		if err := tx.Where("org_id = ? AND project_id = ? AND environment = ?", key.OrgID, key.ProjectID, key.Environment).
@@ -231,11 +234,19 @@ func (s *store) dropUnreferencedLogin(ctx context.Context, scope Scope, username
 	return nil
 }
 
-// ForgetProjectLogins forgets a deleted project's references and every login
-// a person entered that no other project references any more. Accounts AE
-// created on a directory are left: they are shared and additive.
-func (s *store) ForgetProjectLogins(ctx context.Context, scope Scope, projectID string) error {
+// ForgetProjectSignIn forgets a deleted project's Sign-in setup, its
+// references, and every login a person entered that no other project
+// references any more. Accounts AE created on a directory are left: they are
+// shared and additive.
+func (s *store) ForgetProjectSignIn(ctx context.Context, scope Scope, projectID string) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockEnteredLogins(tx, scope); err != nil {
+			return err
+		}
+		if err := tx.Where("org_id = ? AND project_id = ? AND environment = ?", scope.OrgID, projectID, scope.Environment).
+			Delete(&IdpSetup{}).Error; err != nil {
+			return fmt.Errorf("forget the sign-in setup of %s/%s: %w", scope, projectID, err)
+		}
 		st := &store{db: tx, cipher: s.cipher}
 		var refs []TestUserRef
 		if err := tx.Where("org_id = ? AND environment = ? AND project_id = ?", scope.OrgID, scope.Environment, projectID).
@@ -317,4 +328,42 @@ func clientIDsChanged(previous, next map[string]string) bool {
 		}
 	}
 	return false
+}
+
+// ForgetEnteredLogin forgets a login a person entered, its references, and the
+// confirmation of each list it was entered for, in one transaction: the next
+// build of each of those projects waits for a person to enter a login again.
+// It answers the projects that referenced it.
+func (s *store) ForgetEnteredLogin(ctx context.Context, scope Scope, username string) ([]TestUserRef, error) {
+	var refs []TestUserRef
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockEnteredLogins(tx, scope); err != nil {
+			return err
+		}
+		if err := tx.Where("org_id = ? AND environment = ? AND username = ?", scope.OrgID, scope.Environment, username).
+			Find(&refs).Error; err != nil {
+			return fmt.Errorf("read refs of %q on %s: %w", username, scope, err)
+		}
+		for _, ref := range refs {
+			if err := tx.Model(&IdpSetup{}).
+				Where("org_id = ? AND project_id = ? AND environment = ?", scope.OrgID, ref.ProjectID, scope.Environment).
+				Update("confirmed_objects_revision", "").Error; err != nil {
+				return fmt.Errorf("clear the confirmation of %s/%s: %w", scope, ref.ProjectID, err)
+			}
+		}
+		return (&store{db: tx, cipher: s.cipher}).DeleteTestUser(ctx, scope, username)
+	})
+	return refs, err
+}
+
+// lockEnteredLogins serializes, per (org, environment), every write that adds
+// or drops a reference to a login a person entered: a submit, a project's
+// teardown and the panel's delete. Without it a login could be dropped as
+// unreferenced while another transaction is adding a reference to it. The lock
+// is held until the transaction ends.
+func lockEnteredLogins(tx *gorm.DB, scope Scope) error {
+	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "entered-logins|"+scope.OrgID+"|"+scope.Environment).Error; err != nil {
+		return fmt.Errorf("lock the entered logins of %s: %w", scope, err)
+	}
+	return nil
 }

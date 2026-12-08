@@ -681,7 +681,7 @@ func (s *DeploymentService) DeploymentState(ctx context.Context, orgID, projectI
 	if err != nil {
 		return nil, err
 	}
-	if err := s.readIdpSetup(ctx, orgID, projectID, pass); err != nil {
+	if err := s.readIdpSetup(ctx, orgID, projectID, env, pass); err != nil {
 		return nil, err
 	}
 	if err := s.registerConsumerCallbacks(ctx, orgID, projectID, pass); err != nil {

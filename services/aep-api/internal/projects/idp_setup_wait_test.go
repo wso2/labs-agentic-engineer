@@ -21,8 +21,11 @@ package projects
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/wso2/aep/aep-api/internal/gen"
 
 	"github.com/wso2/aep/aep-api/internal/platform/idpobjects"
 )
@@ -129,5 +132,32 @@ func TestDeploymentState_ImportedConfirmsEachWebAppOnItsOwn(t *testing.T) {
 	}
 	if len(book.recorded) != 1 || len(book.recorded[0].WebApps) != 1 || book.recorded[0].WebApps[0] != adminApp {
 		t.Fatalf("recorded = %+v, want the web app that has an address", book.recorded)
+	}
+}
+
+func TestDeploymentState_ImportedFailsTheReadWhenAWebAppsURLCannotBeRead(t *testing.T) {
+	t.Parallel()
+	book := &fakeAddressBook{clientIDs: map[string]string{idpAppWaitDep: "8f2c1a0e"}}
+	h := importedHarness(t, book, crWith(sharedBothCB))
+	h.oc.ListDeploymentsFunc = func(context.Context, string, string, string) (*gen.DeploymentList, error) {
+		return nil, errors.New("openchoreo unavailable")
+	}
+	if _, err := h.svc.DeploymentState(context.Background(), idpAppWaitOrg, idpAppWaitProject, []string{sharedAdmin}); err == nil {
+		t.Fatal("a URL that could not be read was taken for a web app with no address")
+	}
+	if len(book.recorded) != 0 {
+		t.Fatalf("recorded = %+v, want nothing from a failed read", book.recorded)
+	}
+}
+
+func TestDeploymentState_ImportedWithNoSignInWebAppRecordsAnEmptyList(t *testing.T) {
+	t.Parallel()
+	book := &fakeAddressBook{}
+	h := newSharedDepHarness(t, map[string]string{sharedAdmin: plainWebApp(sharedAdmin)}, bothOrigins(), nil)
+	h.svc.SetIdpAddressBook(book)
+
+	h.state(t, sharedAdmin)
+	if len(book.recorded) != 1 || len(book.recorded[0].WebApps) != 0 {
+		t.Fatalf("recorded = %+v, want one empty list, so a withdrawn web app leaves the card", book.recorded)
 	}
 }

@@ -229,11 +229,16 @@ func (s *DeploymentService) newIDPAppPass(ctx context.Context, orgID, projectID,
 
 	// One external-URL read per web app, however many dependencies it declares.
 	origins := map[string]string{}
+	var originErr error
 	originOf := func(component string) string {
 		if o, ok := origins[component]; ok {
 			return o
 		}
-		o := strings.TrimRight(s.componentExternalURL(ctx, orgID, projectID, component), "/")
+		url, err := s.componentExternalURL(ctx, orgID, projectID, component)
+		if err != nil && originErr == nil {
+			originErr = fmt.Errorf("deployment: sign-in wait: read the external URL of %q: %w", component, err)
+		}
+		o := strings.TrimRight(url, "/")
 		origins[component] = o
 		return o
 	}
@@ -251,6 +256,12 @@ func (s *DeploymentService) newIDPAppPass(ctx context.Context, orgID, projectID,
 		}
 		cd.callbacks = sortedCallbacks(cd.byComponent, s.tryItCallbackURL)
 		pass.deps = append(pass.deps, *cd)
+	}
+	// Under an IdP its admin runs, the pass records the web apps' addresses:
+	// a web app whose URL could not be read must fail the read, not drop out
+	// of the record as if it had none.
+	if originErr != nil && s.idpAddresses != nil {
+		return nil, originErr
 	}
 	return pass, nil
 }
@@ -433,18 +444,25 @@ func canonicalWebURL(raw string) string {
 // componentExternalURL returns the first non-empty EndpointURL OC has
 // resolved for the named component, or "" when none is materialised yet.
 // Same source as runtimeconfig.componentExternalURL.
-func (s *DeploymentService) componentExternalURL(ctx context.Context, orgID, projectID, componentName string) string {
+//
+// A failed read answers "" with its error: the sign-in wait treats it as not
+// resolved yet, while Sign-in setup's address record must not take it for a
+// web app with no address (readIdpSetup).
+func (s *DeploymentService) componentExternalURL(ctx context.Context, orgID, projectID, componentName string) (string, error) {
 	if s.components == nil {
-		return ""
+		return "", nil
 	}
 	list, err := s.components.ListDeployments(ctx, orgID, projectID, k8sname.ToK8sName(componentName))
-	if err != nil || list == nil {
-		return ""
+	if err != nil {
+		return "", err
+	}
+	if list == nil {
+		return "", nil
 	}
 	for _, d := range list.Items {
 		if d.EndpointURL != "" {
-			return d.EndpointURL
+			return d.EndpointURL, nil
 		}
 	}
-	return ""
+	return "", nil
 }

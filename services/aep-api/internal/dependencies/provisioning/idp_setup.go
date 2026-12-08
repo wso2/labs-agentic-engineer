@@ -282,3 +282,18 @@ func signInNote(list idpobjects.List, dep provisionDep) string {
 	}
 	return ""
 }
+
+// enteredClientID is the client id a person entered for the project's first
+// sign-in client, under an IdP its admin runs. It comes before the binding's
+// published one: the binding may still hold the previous id while a changed one
+// is being set on it. Empty otherwise.
+func (s *Service) enteredClientID(ctx context.Context, orgID, projectID string) string {
+	if !s.imported() {
+		return ""
+	}
+	state, _, err := s.idpObjectsState(ctx, orgID, projectID)
+	if err != nil || len(state.List.Clients) == 0 {
+		return ""
+	}
+	return state.ClientIDs[state.List.Clients[0].Dependency]
+}

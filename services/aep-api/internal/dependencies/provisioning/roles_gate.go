@@ -181,12 +181,9 @@ func (s *Service) resolveRolesGate(ctx context.Context, orgID, projectID, tag st
 	// ensure because it costs a binding read and is pointless if the ensure
 	// failed, and best-effort because a missing client makes the ticket less
 	// useful, never wrong — the trailer just omits the line.
-	outcome.ClientID = s.SignInCoordinates(ctx, orgID, projectID).ClientID
-	if outcome.ClientID == "" && s.imported() {
-		// The binding may not publish it yet: the person entered it.
-		if state, _, err := s.idpObjectsState(ctx, orgID, projectID); err == nil && len(state.List.Clients) > 0 {
-			outcome.ClientID = state.ClientIDs[state.List.Clients[0].Dependency]
-		}
+	outcome.ClientID = s.enteredClientID(ctx, orgID, projectID)
+	if outcome.ClientID == "" {
+		outcome.ClientID = s.SignInCoordinates(ctx, orgID, projectID).ClientID
 	}
 	outcome.CallbackURL = s.tryItCallbackURL
 

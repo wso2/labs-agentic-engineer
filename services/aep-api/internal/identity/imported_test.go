@@ -79,21 +79,9 @@ func TestPanel_AnEnteredLoginIsRotatedOnSignInSetupNotHere(t *testing.T) {
 	}
 }
 
-type recordingSetups struct {
-	SetupStore
-	cleared []SetupKey
-}
-
-func (r *recordingSetups) ClearObjectsConfirmation(_ context.Context, key SetupKey) error {
-	r.cleared = append(r.cleared, key)
-	return nil
-}
-
 func TestPanel_DeletingAnEnteredLoginForgetsItAndItsConfirmation(t *testing.T) {
 	h := enteredHarness(t, []string{"Employee"}, map[string]string{"Employee": "jane@acme.example"})
 	p := NewPanelService(h.targets, h.store)
-	setups := &recordingSetups{}
-	p.SetSetupStore(setups)
 
 	if _, err := p.Delete(context.Background(), testOrg, testProject, "jane@acme.example"); err != nil {
 		t.Fatalf("Delete: %v", err)
@@ -101,7 +89,7 @@ func TestPanel_DeletingAnEnteredLoginForgetsItAndItsConfirmation(t *testing.T) {
 	if _, ok := h.store.user(Scope{OrgID: testOrg, Environment: testEnvironment}, "jane@acme.example"); ok {
 		t.Error("the entered login was kept")
 	}
-	if len(setups.cleared) != 1 || setups.cleared[0].ProjectID != testProject {
-		t.Errorf("cleared = %+v, want this project's confirmation cleared", setups.cleared)
+	if got := h.store.clearedProjects(); len(got) != 1 || got[0] != testProject {
+		t.Errorf("cleared = %v, want this project's confirmation cleared", got)
 	}
 }
