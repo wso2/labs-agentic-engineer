@@ -79,6 +79,10 @@ func BaseModels() []any {
 		&identity.IdPRole{},
 		&identity.TestUser{},
 		&identity.TestUserRef{},
+		// A project's Sign-in setup on an environment whose IdP is its admin's
+		// (#1007): the list a build made, what a person confirmed and entered,
+		// and the web apps' addresses. A plain table AutoMigrate expresses.
+		&identity.IdpSetup{},
 		// The project-OWNED half of the same record: the OAuth resource server
 		// one project's build created, and that project's own roles with the
 		// groups they were assigned to. Plain tables with composite primary keys
