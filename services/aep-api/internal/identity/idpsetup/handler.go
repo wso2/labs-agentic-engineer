@@ -44,15 +44,26 @@ func (h *Handler) unavailable() error {
 
 func (h *Handler) enabled() bool { return h != nil && h.setup.Enabled() }
 
-func key(ctx context.Context, project, environment string) identity.SetupKey {
-	return identity.SetupKey{OrgID: tenant.BoundOrgFromContext(ctx), ProjectID: project, Environment: environment}
+// key names the setup a request reads or writes. An environment the request
+// does not name is the project's first one (its write target).
+func (h *Handler) key(ctx context.Context, project, environment string) (identity.SetupKey, error) {
+	org := tenant.BoundOrgFromContext(ctx)
+	env, err := h.setup.Environment(ctx, org, project, environment)
+	if err != nil {
+		return identity.SetupKey{}, apierr.WithCause(apierr.Internal("could not read the project's environments"), err)
+	}
+	return identity.SetupKey{OrgID: org, ProjectID: project, Environment: env}, nil
 }
 
 func (h *Handler) GetIdpSetup(ctx context.Context, request gen.GetIdpSetupRequestObject) (gen.GetIdpSetupResponseObject, error) {
 	if !h.enabled() {
 		return nil, h.unavailable()
 	}
-	view, err := h.view(ctx, key(ctx, request.ProjectName, request.Params.Environment))
+	k, err := h.key(ctx, request.ProjectName, request.Params.Environment)
+	if err != nil {
+		return nil, err
+	}
+	view, err := h.view(ctx, k)
 	if err != nil {
 		return nil, err
 	}
@@ -63,13 +74,16 @@ func (h *Handler) PutIdpSetupObjects(ctx context.Context, request gen.PutIdpSetu
 	if !h.enabled() {
 		return nil, h.unavailable()
 	}
-	if !h.setup.Applies() {
+	if !h.setup.IdpImported() {
 		return nil, apierr.Conflict("AE runs this environment's identity provider: there is nothing to set up")
 	}
 	if request.Body == nil {
 		return nil, apierr.BadRequest("a body is required")
 	}
-	k := key(ctx, request.ProjectName, request.Params.Environment)
+	k, err := h.key(ctx, request.ProjectName, request.Params.Environment)
+	if err != nil {
+		return nil, err
+	}
 	in := identity.SubmitObjectsInput{
 		Revision:  request.Body.Revision,
 		ClientIDs: make(map[string]string, len(request.Body.ClientIds)),
@@ -95,13 +109,16 @@ func (h *Handler) ConfirmIdpSetupAddresses(ctx context.Context, request gen.Conf
 	if !h.enabled() {
 		return nil, h.unavailable()
 	}
-	if !h.setup.Applies() {
+	if !h.setup.IdpImported() {
 		return nil, apierr.Conflict("AE runs this environment's identity provider: there is nothing to confirm")
 	}
 	if request.Body == nil {
 		return nil, apierr.BadRequest("a body is required")
 	}
-	k := key(ctx, request.ProjectName, request.Params.Environment)
+	k, err := h.key(ctx, request.ProjectName, request.Params.Environment)
+	if err != nil {
+		return nil, err
+	}
 	if err := h.setup.ConfirmAddresses(ctx, k, request.Body.Revision, confirmedBy(ctx)); err != nil {
 		return nil, mapErr(ctx, err, "Couldn't confirm the addresses")
 	}
@@ -113,7 +130,7 @@ func (h *Handler) ConfirmIdpSetupAddresses(ctx context.Context, request gen.Conf
 }
 
 func (h *Handler) view(ctx context.Context, k identity.SetupKey) (gen.IdpSetupView, error) {
-	if !h.setup.Applies() {
+	if !h.setup.IdpImported() {
 		return gen.IdpSetupView{Applies: false, Environment: k.Environment}, nil
 	}
 	v, err := h.setup.View(ctx, k)

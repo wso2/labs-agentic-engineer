@@ -75,6 +75,7 @@ func (s *Service) EnsureProvisionIssues(ctx context.Context, orgID, projectID, d
 		gateByDep[key] = num
 	}
 
+	signIn := s.importedSignIn(ctx)
 	var created int
 	for key, dep := range distinct {
 		// TWO reasons to skip, and the second is the one that stops a retried
@@ -90,7 +91,7 @@ func (s *Service) EnsureProvisionIssues(ctx context.Context, orgID, projectID, d
 		title := provisionIssueTitle(dep)
 		req := sourcecontrol.CreateIssueRequest{
 			Title:  title,
-			Body:   provisionIssueRationale(dep) + "\n\n" + provisionIssueScope(dep),
+			Body:   provisionIssueRationale(dep) + "\n\n" + provisionIssueScope(dep) + signInNote(signIn, dep),
 			Labels: gateLabels(dep.name),
 			// Idempotent across a crashed re-run: the same dependency in the same
 			// version mints the same key, and the host dedupes on it.

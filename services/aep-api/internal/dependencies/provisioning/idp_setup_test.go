@@ -83,7 +83,7 @@ func importedService(roles RolesEnsurer, issues *fakeIssues, setups *fakeIdpSetu
 func TestIdpSetup_TheRolesGateWaitsOpenAndSaysWhatTheAdminCreates(t *testing.T) {
 	roles := &fakeRolesEnsurer{declared: true}
 	issues := newFakeIssues(nil)
-	setups := &fakeIdpSetups{state: IdpObjectsState{Version: "v1", Clients: []string{"user-auth"}, List: importedList()}}
+	setups := &fakeIdpSetups{state: IdpObjectsState{Version: "v1", List: importedList()}}
 
 	if f := importedService(roles, issues, setups, nil).ensureRolesGate(context.Background(), "acme", "workouts", "v1", 7); f != nil {
 		t.Fatalf("an unconfirmed list failed the build: %+v", f)
@@ -111,7 +111,7 @@ func TestIdpSetup_AConfirmedListPublishesTheEnteredLoginsAndCloses(t *testing.T)
 		Credentials: []RolesCredential{{Username: "jane@acme.example", Password: "pw", Roles: []string{"Trainer"}}},
 	}}
 	issues := newFakeIssues(nil)
-	setups := &fakeIdpSetups{state: IdpObjectsState{Version: "v1", Confirmed: true, Clients: []string{"user-auth"},
+	setups := &fakeIdpSetups{state: IdpObjectsState{Version: "v1", Confirmed: true,
 		ClientIDs: map[string]string{"user-auth": "8f2c1a0e"}, List: importedList()}}
 
 	if f := importedService(roles, issues, setups, nil).ensureRolesGate(context.Background(), "acme", "workouts", "v1", 7); f != nil {
@@ -151,8 +151,8 @@ func TestIdpSetup_ReleaseSetsTheClientIDsAndClosesTheGate(t *testing.T) {
 	gate := sourcecontrol.IssueInfo{Number: 41, State: "open",
 		Labels: withGateVersion(platformGateLabels(rolesGate), "v1")}
 	issues := newFakeIssues([]sourcecontrol.IssueInfo{gate})
-	setups := &fakeIdpSetups{state: IdpObjectsState{Version: "v1", Confirmed: true, Clients: []string{"user-auth"},
-		ClientIDs: map[string]string{"user-auth": "8f2c1a0e"}}}
+	setups := &fakeIdpSetups{state: IdpObjectsState{Version: "v1", Confirmed: true,
+		ClientIDs: map[string]string{"user-auth": "8f2c1a0e"}, List: importedList()}}
 	patcher := &recordingPatcher{}
 
 	if err := importedService(roles, issues, setups, patcher).ReleaseObjects(context.Background(), "acme", "workouts"); err != nil {
@@ -176,7 +176,7 @@ func TestResourceWatcher_ASignInBindingWaitingForItsClientIDIsNeverStale(t *test
 	if err := svc.Provision(context.Background(), "org", "proj", "orders-db", nil, nil); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
-	setups := &fakeIdpSetups{state: IdpObjectsState{Clients: []string{"orders-db"}}}
+	setups := &fakeIdpSetups{state: IdpObjectsState{List: idpobjects.List{Clients: []idpobjects.Client{{Dependency: "orders-db"}}}}}
 	patcher := &recordingPatcher{}
 	waker := &countingWaker{}
 	svc.idpSetups, svc.patcher, svc.idpWaker = setups, patcher, waker
@@ -201,5 +201,25 @@ func TestResourceWatcher_ASignInBindingWaitingForItsClientIDIsNeverStale(t *test
 	}
 	if r := latestProvisionRow(execs); r.Status != string(taskmeta.ExecSucceeded) || waker.woken != 1 {
 		t.Fatalf("status %s, woken %d; want the row finished and the runs woken", r.Status, waker.woken)
+	}
+}
+
+func TestIdpSetup_ANewPasswordOnAClosedGateIsPublishedWithoutClosingAgain(t *testing.T) {
+	roles := &fakeRolesEnsurer{declared: true, outcome: RolesEnsureOutcome{
+		Credentials: []RolesCredential{{Username: "jane@acme.example", Password: "new-pw", Roles: []string{"Trainer"}}},
+	}}
+	gate := sourcecontrol.IssueInfo{Number: 41, State: "closed",
+		Labels: withGateVersion(platformGateLabels(rolesGate), "v1")}
+	issues := newFakeIssues([]sourcecontrol.IssueInfo{gate})
+	setups := &fakeIdpSetups{state: IdpObjectsState{Version: "v1", Confirmed: true, List: importedList()}}
+
+	if err := importedService(roles, issues, setups, nil).ReleaseObjects(context.Background(), "acme", "workouts"); err != nil {
+		t.Fatalf("ReleaseObjects: %v", err)
+	}
+	if comments := issues.comments[41]; len(comments) != 1 || !strings.Contains(comments[0], "new-pw") {
+		t.Fatalf("comments on the gate = %q, want the logins published again", comments)
+	}
+	if _, closed := issues.closed[41]; closed {
+		t.Fatal("a closed gate was closed a second time")
 	}
 }

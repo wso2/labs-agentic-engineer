@@ -123,6 +123,10 @@ type TestUser struct {
 
 func (TestUser) TableName() string { return "test_users" }
 
+// Entered reports a login a person entered on Sign-in setup for an IdP its
+// admin runs: AE holds its password but no account on any directory.
+func (u TestUser) Entered() bool { return u.ThunderUserID == "" }
+
 // scope is the identity provider this account lives on.
 func (u TestUser) scope() Scope { return Scope{OrgID: u.OrgID, Environment: u.Environment} }
 

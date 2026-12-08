@@ -970,7 +970,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	identityPanel.SetSetupStore(idpSetups)
 	identityHandlers, err := identityhttpapi.New(identity.Deps{
 		Panel: identityPanel,
-		Setup: identity.NewSetupService(idpSetups, identityStore, idpImported, cfg.TryItCallbackURL, idpWaker),
+		Setup: identity.NewSetupService(idpSetups, identityStore, writeTargets, idpImported, cfg.TryItCallbackURL, idpWaker),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("assemble identity domain: %w", err)

@@ -786,14 +786,9 @@ func (l *loop) result() RunResult {
 // reason is why, when the hold is a person's to end (the gates wait for
 // Sign-in setup); empty for an ordinary hold.
 func (l *loop) park(ctx workflow.Context, reason string) (cancelled bool, err error) {
-	if serr := workflow.ExecuteActivity(activityCtx(ctx), (*Activities).SetRunState,
-		SetRunStateInput{RunID: l.in.RunID, State: delivery.RunStateWaiting, WaitingReason: reason}).Get(ctx, nil); serr != nil {
+	if serr := l.setWaiting(ctx, reason, nil); serr != nil {
 		return false, serr
 	}
-	l.st.State = delivery.RunStateWaiting
-	l.st.WaitingReason = reason
-	l.st.BlockingDependencies = nil
-	l.st.Phase = delivery.RunPhaseWaiting
 	l.st.CycleKind = ""
 	return l.await(ctx), nil
 }

@@ -636,7 +636,7 @@ func (s *PanelService) Rotate(ctx context.Context, orgID, projectID, username st
 	if err != nil {
 		return PasswordDisclosure{}, err
 	}
-	if owned.ThunderUserID == "" {
+	if owned.Entered() {
 		return PasswordDisclosure{}, ErrEnteredLogin
 	}
 	target, err := s.mutableDirectory(ctx, scope)
@@ -705,7 +705,7 @@ func (s *PanelService) Delete(ctx context.Context, orgID, projectID, username st
 	if err != nil {
 		return DeleteResult{}, err
 	}
-	if owned.ThunderUserID == "" {
+	if owned.Entered() {
 		return s.deleteEnteredLogin(ctx, scope, projectID, owned)
 	}
 	target, err := s.mutableDirectory(ctx, scope)

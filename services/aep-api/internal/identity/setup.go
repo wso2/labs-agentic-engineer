@@ -34,6 +34,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -56,6 +57,9 @@ type SetupWaker interface {
 type SetupService struct {
 	setups SetupStore
 	users  Store
+	// targets names a project's write target: the environment a build lists
+	// for, and the one a request that names none means.
+	targets WriteTargets
 	// imported is the install's `environment.idp.objects: imported`. Under
 	// `thunder` AE administers the IdP and there is nothing to set up.
 	imported bool
@@ -65,16 +69,31 @@ type SetupService struct {
 	now           func() time.Time
 }
 
+// WriteTargets names a project's write target environment.
+type WriteTargets interface {
+	Resolve(ctx context.Context, orgID, projectID string) (string, error)
+}
+
 // NewSetupService builds the service.
-func NewSetupService(setups SetupStore, users Store, imported bool, tryItCallback string, waker SetupWaker) *SetupService {
-	return &SetupService{setups: setups, users: users, imported: imported, tryItCallback: tryItCallback, waker: waker, now: time.Now}
+func NewSetupService(setups SetupStore, users Store, targets WriteTargets, imported bool, tryItCallback string, waker SetupWaker) *SetupService {
+	return &SetupService{setups: setups, users: users, targets: targets, imported: imported, tryItCallback: tryItCallback, waker: waker, now: time.Now}
+}
+
+// Environment is the environment a request means: the one it names, or the
+// project's write target (its first environment, the one a build lists for).
+func (s *SetupService) Environment(ctx context.Context, orgID, projectID, named string) (string, error) {
+	if named = strings.TrimSpace(named); named != "" || s.targets == nil {
+		return named, nil
+	}
+	return s.targets.Resolve(ctx, orgID, projectID)
 }
 
 // Enabled reports whether the service can be served at all.
 func (s *SetupService) Enabled() bool { return s != nil && s.setups != nil && s.users != nil }
 
-// Applies reports whether this install's environment IdP is its admin's.
-func (s *SetupService) Applies() bool { return s.imported }
+// IdpImported reports whether this install's environment IdP is its admin's,
+// which is the only install Sign-in setup applies to.
+func (s *SetupService) IdpImported() bool { return s.imported }
 
 // TryItCallback is the Try it app's callback.
 func (s *SetupService) TryItCallback() string { return s.tryItCallback }
@@ -207,14 +226,14 @@ func (s *SetupService) check(ctx context.Context, key SetupKey, list idpobjects.
 		switch {
 		case id == "":
 			refuse(field, "Enter the client id.")
-		case !cellSafe(id, false):
-			refuse(field, "A client id has no spaces, backticks or pipes.")
+		case !clientIDPattern.MatchString(id):
+			refuse(field, "A client id is letters, digits and . _ - : / @, up to 256 of them.")
 		default:
 			clientIDs[c.Dependency] = id
 		}
 	}
 	for dep := range in.ClientIDs {
-		if !hasClient(list, dep) {
+		if !list.HasClient(dep) {
 			refuse("clientIds."+dep, "The list has no client for this dependency.")
 		}
 	}
@@ -255,7 +274,7 @@ func (s *SetupService) check(ctx context.Context, key SetupKey, list idpobjects.
 			refuse(field+".username", "Could not read the stored login.")
 			continue
 		}
-		if existing != nil && existing.ThunderUserID != "" {
+		if existing != nil && !existing.Entered() {
 			refuse(field+".username", "This is an account AE created on a directory; enter another.")
 			continue
 		}
@@ -286,14 +305,9 @@ func (s *SetupService) keepsStoredPassword(current map[string]LoginState, userna
 	return false
 }
 
-func hasClient(list idpobjects.List, dep string) bool {
-	for _, c := range list.Clients {
-		if c.Dependency == dep {
-			return true
-		}
-	}
-	return false
-}
+// clientIDPattern is what a client id may hold: it is written into the sign-in
+// binding's configuration and published in the logins' trailer.
+var clientIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,256}$`)
 
 // cellSafe reports a value that can sit in a cell of the published logins
 // table (provisioning renderTestUserLogins), whose reader is an agent: no

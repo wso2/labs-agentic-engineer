@@ -20,7 +20,7 @@
 //
 // Triggers: get-idp-setup, put-idp-setup-objects, confirm-idp-setup-addresses.
 //
-// The org is taken from the tenant fence (tenant.BoundOrgFromContext), the
-// project from the path and the environment from the query, as the rolespanel
-// slice does.
+// The org is taken from the tenant fence (tenant.BoundOrgFromContext), as the
+// rolespanel slice takes it, the project from the path, and the environment from
+// the query; a request that names none means the project's first environment.
 package idpsetup

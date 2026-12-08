@@ -68,6 +68,12 @@ func (s IdpSetup) ObjectsConfirmed() bool {
 	return s.ObjectsRevision != "" && s.ObjectsRevision == s.ConfirmedObjectsRevision
 }
 
+// AwaitsObjects reports a list that waits for a person: one was made and it
+// was not confirmed as it stands.
+func (s IdpSetup) AwaitsObjects() bool {
+	return s.ObjectsRevision != "" && !s.ObjectsConfirmed()
+}
+
 // AddressesConfirmed reports whether the addresses as they stand were
 // confirmed.
 func (s IdpSetup) AddressesConfirmed() bool {

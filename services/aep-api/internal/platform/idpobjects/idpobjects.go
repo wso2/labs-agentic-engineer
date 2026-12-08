@@ -70,6 +70,16 @@ type TestUser struct {
 	SuggestedUsername string `json:"suggestedUsername"`
 }
 
+// HasClient reports whether the list has a sign-in client for dependency.
+func (l List) HasClient(dependency string) bool {
+	for _, c := range l.Clients {
+		if c.Dependency == dependency {
+			return true
+		}
+	}
+	return false
+}
+
 // Empty reports a list with nothing for the admin to create.
 func (l List) Empty() bool {
 	return len(l.Clients)+len(l.Scopes)+len(l.Roles)+len(l.TestUsers) == 0

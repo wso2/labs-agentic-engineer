@@ -541,7 +541,13 @@ func errProvisioningTimedOut(resources []string) error {
 // say what it is waiting for is indistinguishable from a hung run — and runs
 // pile up behind it while nobody knows there is something to do.
 func (l *loop) setWaitingOnValues(ctx workflow.Context, deps []string) error {
-	reason := delivery.RunWaitingOnExternalValues
+	return l.setWaiting(ctx, delivery.RunWaitingOnExternalValues, deps)
+}
+
+// setWaiting parks the row, with why (a RunWaitingOn* reason, or none for an
+// ordinary hold) and what it is blocked on, and mirrors it onto the status the
+// run's query answers from. Every park writes through here.
+func (l *loop) setWaiting(ctx workflow.Context, reason string, deps []string) error {
 	if err := workflow.ExecuteActivity(activityCtx(ctx), (*Activities).SetRunState,
 		SetRunStateInput{
 			RunID:                l.in.RunID,

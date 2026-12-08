@@ -570,14 +570,9 @@ func (r idpSetupRecorder) ObjectsState(ctx context.Context, orgID, projectID, en
 	if err != nil || setup == nil {
 		return provisioning.IdpObjectsState{}, err
 	}
-	clients := make([]string, 0, len(setup.Objects.Clients))
-	for _, c := range setup.Objects.Clients {
-		clients = append(clients, c.Dependency)
-	}
 	return provisioning.IdpObjectsState{
 		Version:   setup.ObjectsVersion,
 		Confirmed: setup.ObjectsConfirmed(),
-		Clients:   clients,
 		ClientIDs: setup.ClientIDs,
 		List:      setup.Objects,
 	}, nil
@@ -616,5 +611,5 @@ func (r idpWaitsReader) AwaitingIdpObjects(ctx context.Context, orgID, projectID
 	if err != nil || setup == nil {
 		return false, err
 	}
-	return setup.ObjectsRevision != "" && !setup.ObjectsConfirmed(), nil
+	return setup.AwaitsObjects(), nil
 }

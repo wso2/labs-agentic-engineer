@@ -77,7 +77,7 @@ func newFixture(t *testing.T, imported bool) *fixture {
 	f := &fixture{setups: identity.NewSetupStore(db, cipher), users: identity.NewStore(db, cipher), waker: &fakeWaker{}}
 	handlers, err := identityhttpapi.New(identity.Deps{
 		Panel: identity.NewPanelService(nil, f.users),
-		Setup: identity.NewSetupService(f.setups, f.users, imported, tryIt, f.waker),
+		Setup: identity.NewSetupService(f.setups, f.users, writeTarget{}, imported, tryIt, f.waker),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -296,5 +296,28 @@ func TestPut_SavedButNotPassedOnIsABadGateway(t *testing.T) {
 	f.waker.err = nil
 	if resp := f.as().Put(base+"/objects?environment="+env, submission(rev, "")); resp.Code != 200 {
 		t.Fatalf("retry = %d %s", resp.Code, resp.Body)
+	}
+}
+
+// writeTarget answers every project's write target as the fixture's env.
+type writeTarget struct{}
+
+func (writeTarget) Resolve(context.Context, string, string) (string, error) { return env, nil }
+
+func TestGet_NoEnvironmentMeansTheProjectsFirst(t *testing.T) {
+	f := newFixture(t, true)
+	f.record(t, list())
+	v := view(t, f.as().Get(base).Body.String())
+	if v.Environment != env || v.Objects == nil {
+		t.Fatalf("view = %+v, want the write target's list", v)
+	}
+}
+
+func TestPut_RefusesAClientIDThatCannotBeConfigured(t *testing.T) {
+	f := newFixture(t, true)
+	rev := f.record(t, list())
+	body := strings.Replace(submission(rev, "pw"), `"clientId":"8f2c1a0e"`, `"clientId":"8f2c<1a0e>"`, 1)
+	if resp := f.as().Put(base+"/objects?environment="+env, body); resp.Code != 400 || !strings.Contains(resp.Body.String(), "clientIds.company-sso") {
+		t.Fatalf("PUT = %d %s, want 400 on the client id", resp.Code, resp.Body)
 	}
 }

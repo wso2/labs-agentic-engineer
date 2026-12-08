@@ -55,21 +55,10 @@ type IdpObjectsState struct {
 	Version string
 	// Confirmed says a person confirmed the list as it stands.
 	Confirmed bool
-	// Clients are the sign-in dependencies the list has a client for.
-	Clients []string
 	// ClientIDs is the client id entered per sign-in dependency.
 	ClientIDs map[string]string
 	// List is what the admin creates, for the gate's comment.
 	List idpobjects.List
-}
-
-func (st IdpObjectsState) hasClient(dependency string) bool {
-	for _, c := range st.Clients {
-		if c == dependency {
-			return true
-		}
-	}
-	return false
 }
 
 // BindingConfigPatcher writes environment configs onto a resource binding.
@@ -93,8 +82,7 @@ const clientIDConfig = "clientId"
 func (s *Service) imported() bool { return s.idpSetups != nil }
 
 // recordIdpObjects lists what the design at tag needs on the admin's IdP and
-// records it, for the console to show and the gate to wait on. A design with
-// nothing to set up records nothing.
+// records it, for the console to show and the gate to wait on.
 func (s *Service) recordIdpObjects(ctx context.Context, orgID, projectID, environment, tag string) *ProvisionFailure {
 	if !s.imported() || s.design == nil || s.markers == nil || s.securityJSON == nil {
 		return nil
@@ -124,9 +112,8 @@ func (s *Service) recordIdpObjects(ctx context.Context, orgID, projectID, enviro
 	}
 	list := idpobjects.Build(doc, s.scopePrefix.For(projectID), signIn,
 		func(role string) string { return identity.RoleName(projectID, role) })
-	if list.Empty() {
-		return nil
-	}
+	// An empty list is recorded too: it replaces an earlier one, so a version
+	// that needs nothing on the IdP any more waits for nobody.
 	if err := s.idpSetups.RecordObjects(ctx, orgID, projectID, environment, tag, list); err != nil {
 		return fail(err)
 	}
@@ -161,12 +148,14 @@ func (s *Service) ReleaseObjects(ctx context.Context, orgID, projectID string) e
 	if s.roles == nil || !s.roles.Enabled() || state.Version == "" {
 		return nil
 	}
-	number := s.existingRolesGate(ctx, orgID, projectID, state.Version)
+	number, open := s.existingRolesGate(ctx, orgID, projectID, state.Version)
 	if number <= 0 {
 		// The version declares no roles: there is no gate, only the client.
 		return nil
 	}
-	if f := s.resolveRolesGate(ctx, orgID, projectID, state.Version, number); f != nil {
+	// A closed gate is a version already past this wait: a new password is
+	// published on it again, and it is not closed a second time.
+	if f := s.resolveRolesGate(ctx, orgID, projectID, state.Version, number, open); f != nil {
 		return errors.New(f.Reason)
 	}
 	return nil
@@ -190,12 +179,12 @@ func (s *Service) patchClientIDs(ctx context.Context, orgID, projectID, environm
 	}
 }
 
-// awaitsClientID is the readiness watcher's question for a provision row under
-// an imported IdP: is this a sign-in binding? Its binding is Ready only once
-// the entered client id is on it, which waits for a person, so such a row is
-// never failed as stale. Once the id is entered it is (re)set on the binding,
-// which also repairs a re-provision that rewrote the binding's configs.
-func (s *Service) awaitsClientID(ctx context.Context, orgID, projectID, dependency string) (signIn bool) {
+// syncSignInClientID is the readiness watcher's step for a provision row under
+// an imported IdP. It answers whether the row is a sign-in binding: one that is
+// Ready only once the entered client id is on it, which waits for a person, so
+// it is never failed as stale. Once the id is entered it is (re)set on the
+// binding, which also repairs a re-provision that rewrote the binding's configs.
+func (s *Service) syncSignInClientID(ctx context.Context, orgID, projectID, dependency string) (signIn bool) {
 	if !s.imported() {
 		return false
 	}
@@ -204,7 +193,7 @@ func (s *Service) awaitsClientID(ctx context.Context, orgID, projectID, dependen
 		slog.WarnContext(ctx, "provisioning: could not read the sign-in setup", "project", projectID, "error", err)
 		return false
 	}
-	if !state.hasClient(dependency) {
+	if !state.List.HasClient(dependency) {
 		return false
 	}
 	if id := state.ClientIDs[dependency]; id != "" {
@@ -257,4 +246,36 @@ func orNone(s string) string {
 		return "none"
 	}
 	return s
+}
+
+// importedSignIn names the design's sign-in resource types when the IdP is its
+// admin's, so a sign-in dependency's gate can say who it waits for; nil
+// otherwise, or when the markers cannot be read.
+func (s *Service) importedSignIn(ctx context.Context) map[string]bool {
+	if !s.imported() || s.markers == nil {
+		return nil
+	}
+	byName, err := s.markers.MarkersByName(ctx)
+	if err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for name, m := range byName {
+		if m.EndUserAuth {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+// signInNote is what a sign-in dependency's gate adds under an imported IdP:
+// the client is the admin's to create, and the gate waits for its id.
+func signInNote(signIn map[string]bool, dep provisionDep) string {
+	if !signIn[dep.resourceType] {
+		return ""
+	}
+	return "\n\n**This environment's identity provider is run by its admin.** The admin creates this " +
+		"sign-in client; a person then enters its client id in the console, under **Deploy → the " +
+		"environment → Sign-in setup**, where the scopes it asks for are listed. This gate closes once the " +
+		"client id is set and the client is ready."
 }

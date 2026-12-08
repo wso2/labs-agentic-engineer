@@ -161,9 +161,10 @@ func TestSetupStore_ARemovedRolesLoginIsDroppedUnlessAnotherProjectUsesIt(t *tes
 	if user, _ := users.GetTestUser(ctx, devA, "deputy"); user == nil {
 		t.Fatal("the login project B still uses was dropped")
 	}
-	// B drops it too: now nothing uses it, and it goes.
-	revB2 := record(t, setups, setupB, idpobjects.List{})
-	if err := setups.SubmitObjects(ctx, setupB, identity.ObjectsSubmission{Revision: revB2, At: time.Now().UTC()}); err != nil {
+	// B drops it too, for another role: now nothing uses it, and it goes.
+	revB2 := record(t, setups, setupB, listWith("Viewer"))
+	if err := setups.SubmitObjects(ctx, setupB, identity.ObjectsSubmission{Revision: revB2, At: time.Now().UTC(),
+		Logins: []identity.Login{login("Viewer", "viewer-b")}}); err != nil {
 		t.Fatal(err)
 	}
 	if user, _ := users.GetTestUser(ctx, devA, "deputy"); user != nil {
@@ -229,5 +230,20 @@ func TestSetupStore_AddressesConfirmOnlyAtTheirRevision(t *testing.T) {
 	}
 	if got, _ := setups.GetSetup(ctx, setupA); got.AddressesConfirmed() {
 		t.Fatal("a new web app's addresses read as confirmed")
+	}
+}
+
+func TestSetupStore_AnEmptyListWaitsForNobody(t *testing.T) {
+	ctx := context.Background()
+	setups, _ := newSetupStores(t)
+	record(t, setups, setupA, listWith("Viewer"))
+	if got, _ := setups.GetSetup(ctx, setupA); !got.AwaitsObjects() {
+		t.Fatal("an unconfirmed list does not wait")
+	}
+	if err := setups.RecordObjects(ctx, setupA, "v2", idpobjects.List{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := setups.GetSetup(ctx, setupA); got.AwaitsObjects() || got.ObjectsRevision != "" {
+		t.Fatalf("setup = %+v, want an empty list that waits for nobody", got)
 	}
 }

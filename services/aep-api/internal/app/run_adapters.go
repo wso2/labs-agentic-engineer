@@ -555,12 +555,17 @@ func (w *idpSetupWaker) ObjectsConfirmed(ctx context.Context, orgID, projectID s
 	return w.WakeIdpObjects(ctx, orgID, projectID)
 }
 
+// WakeIdpObjects wakes the runs a closed sign-in gate may let go on: those
+// still waiting for the list, and those parked behind the gate with no reason
+// any more, because the list was confirmed before the gate closed.
 func (w *idpSetupWaker) WakeIdpObjects(ctx context.Context, orgID, projectID string) error {
 	if w.supervisor == nil {
 		return nil
 	}
-	return signalWaiting(ctx, w.runs, w.supervisor, orgID, projectID,
-		delivery.RunWaitingOnIdpObjects, delivery.SigRunWorkable)
+	return errors.Join(
+		signalWaiting(ctx, w.runs, w.supervisor, orgID, projectID, delivery.RunWaitingOnIdpObjects, delivery.SigRunWorkable),
+		signalWaiting(ctx, w.runs, w.supervisor, orgID, projectID, "", delivery.SigRunWorkable),
+	)
 }
 
 func (w *idpSetupWaker) AddressesConfirmed(ctx context.Context, orgID, projectID string) error {

@@ -155,13 +155,14 @@ func (s *Service) ensureRolesGate(ctx context.Context, orgID, projectID, tag str
 			return nil
 		}
 	}
-	return s.resolveRolesGate(ctx, orgID, projectID, tag, number)
+	return s.resolveRolesGate(ctx, orgID, projectID, tag, number, true)
 }
 
 // resolveRolesGate runs the ensure for the gate's version, publishes the logins
-// and closes the gate: the work half of ensureRolesGate, and what a person's
-// confirmation sets going under an imported IdP (ReleaseObjects).
-func (s *Service) resolveRolesGate(ctx context.Context, orgID, projectID, tag string, number int) *ProvisionFailure {
+// and closes the gate when it is open: the work half of ensureRolesGate, and
+// what a person's confirmation sets going under an imported IdP
+// (ReleaseObjects).
+func (s *Service) resolveRolesGate(ctx context.Context, orgID, projectID, tag string, number int, open bool) *ProvisionFailure {
 	outcome, err := s.roles.EnsureRolesForBuild(ctx, orgID, projectID, tag)
 	if err != nil {
 		slog.ErrorContext(ctx, "provisioning: roles ensure failed — gate left open, run will settle",
@@ -177,8 +178,8 @@ func (s *Service) resolveRolesGate(ctx context.Context, orgID, projectID, tag st
 	outcome.ClientID = s.SignInCoordinates(ctx, orgID, projectID).ClientID
 	if outcome.ClientID == "" && s.imported() {
 		// The binding may not publish it yet: the person entered it.
-		if state, _, err := s.idpObjectsState(ctx, orgID, projectID); err == nil && len(state.Clients) > 0 {
-			outcome.ClientID = state.ClientIDs[state.Clients[0]]
+		if state, _, err := s.idpObjectsState(ctx, orgID, projectID); err == nil && len(state.List.Clients) > 0 {
+			outcome.ClientID = state.ClientIDs[state.List.Clients[0].Dependency]
 		}
 	}
 	outcome.CallbackURL = s.tryItCallbackURL
@@ -187,6 +188,9 @@ func (s *Service) resolveRolesGate(ctx context.Context, orgID, projectID, tag st
 		return perr
 	}
 
+	if !open {
+		return nil
+	}
 	if cerr := s.issues.CloseIssue(ctx, orgID, projectID, number, rolesGateClosingComment(outcome)); cerr != nil {
 		// The accounts exist and their logins are published; only the close
 		// failed. Leaving the gate open holds the next dispatch, and the next
@@ -212,23 +216,23 @@ func (s *Service) resolveRolesGate(ctx context.Context, orgID, projectID, tag st
 // a duplicate ticket is noise a human can see and close, while wrongly believing
 // a ticket exists would leave the accounts provisioned and their logins published
 // nowhere — the silent degradation this gate exists to prevent.
-func (s *Service) existingRolesGate(ctx context.Context, orgID, projectID, tag string) int {
+func (s *Service) existingRolesGate(ctx context.Context, orgID, projectID, tag string) (number int, open bool) {
 	want := PlatformGateLabelPrefix + depSlug(rolesGate)
 	issues, err := s.issues.ListIssues(ctx, orgID, projectID, []string{delivery.KindProvision})
 	if err != nil {
 		slog.WarnContext(ctx, "provisioning: list issues for the roles gate failed — minting",
 			"project", projectID, "tag", tag, "error", err)
-		return 0
+		return 0, false
 	}
 	for _, issue := range issues {
 		if !gateIsForVersion(issue.Labels, tag) {
 			continue
 		}
 		if delivery.HasLabel(issue.Labels, want) {
-			return issue.Number
+			return issue.Number, !strings.EqualFold(issue.State, "closed")
 		}
 	}
-	return 0
+	return 0, false
 }
 
 // commentGateFailure records why the ensure could not finish, on the gate that
@@ -264,7 +268,7 @@ func (s *Service) commentGateFailure(ctx context.Context, orgID, projectID strin
 // created says THIS call filed it, so what is said once per gate (the list an
 // imported IdP's admin creates) is said once.
 func (s *Service) mintRolesGate(ctx context.Context, orgID, projectID, tag string, milestoneNumber int) (number int, ok, created bool) {
-	if n := s.existingRolesGate(ctx, orgID, projectID, tag); n > 0 {
+	if n, _ := s.existingRolesGate(ctx, orgID, projectID, tag); n > 0 {
 		// Not minted BY THIS CALL, but the caller's question is "is there a ticket
 		// to publish onto", so this answers yes with the one that exists.
 		return n, true, false
