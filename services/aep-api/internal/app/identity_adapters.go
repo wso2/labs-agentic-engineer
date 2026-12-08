@@ -637,7 +637,7 @@ func (b idpAddressBook) RecordAddresses(ctx context.Context, orgID, projectID, e
 		// A project with no sign-in web app and no setup: nothing to record.
 		return nil, nil
 	}
-	if setup == nil || setup.AddressesRevision != idpobjects.AddressesRevision(addresses) {
+	if setup == nil || setup.AddressesRevision != idpobjects.AddressesRevision(addresses, setup.ClientIDs) {
 		if err := b.store.RecordAddresses(ctx, key, addresses); err != nil {
 			return nil, err
 		}

@@ -221,7 +221,7 @@ func TestSetupStore_AddressesConfirmOnlyAtTheirRevision(t *testing.T) {
 	if err := setups.RecordAddresses(ctx, setupA, first); err != nil {
 		t.Fatal(err)
 	}
-	rev := idpobjects.AddressesRevision(first)
+	rev := idpobjects.AddressesRevision(first, nil)
 	if err := setups.ConfirmAddresses(ctx, setupA, "other", "Sam Lee", time.Now().UTC()); !errors.Is(err, identity.ErrStaleRevision) {
 		t.Fatalf("ConfirmAddresses(stale) = %v, want ErrStaleRevision", err)
 	}
@@ -272,7 +272,8 @@ func TestSetupStore_AChangedClientIDNeedsTheAddressesConfirmedAgain(t *testing.T
 	if err := setups.RecordAddresses(ctx, setupA, web); err != nil {
 		t.Fatal(err)
 	}
-	if err := setups.ConfirmAddresses(ctx, setupA, idpobjects.AddressesRevision(web), "Sam Lee", time.Now().UTC()); err != nil {
+	before, _ := setups.GetSetup(ctx, setupA)
+	if err := setups.ConfirmAddresses(ctx, setupA, before.AddressesRevision, "Sam Lee", time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	submit("client-1")
@@ -282,6 +283,10 @@ func TestSetupStore_AChangedClientIDNeedsTheAddressesConfirmedAgain(t *testing.T
 	submit("client-2")
 	if got, _ := setups.GetSetup(ctx, setupA); got.AddressesConfirmed() || got.ConfirmedAddresses != nil {
 		t.Fatalf("setup = %+v, want the addresses unconfirmed on the new client", got)
+	}
+	// A confirmation read before the client changed no longer matches.
+	if err := setups.ConfirmAddresses(ctx, setupA, before.AddressesRevision, "Sam Lee", time.Now().UTC()); !errors.Is(err, identity.ErrStaleRevision) {
+		t.Fatalf("confirming the old client's revision = %v, want ErrStaleRevision", err)
 	}
 }
 
@@ -346,7 +351,7 @@ func TestStore_EnteredLoginWritesAreSerializedPerEnvironment(t *testing.T) {
 	rev := record(t, setups, setupA, listWith("Viewer"))
 
 	holder := db.Begin()
-	if err := holder.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "entered-logins|"+orgA+"|default").Error; err != nil {
+	if err := holder.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "sign-in-setup|"+orgA+"|default").Error; err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -368,5 +373,51 @@ func TestStore_EnteredLoginWritesAreSerializedPerEnvironment(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the submit never ran after the lock was released")
+	}
+}
+
+// The ordering the lock exists for: one project drops a login while another
+// writes a reference to it. Whichever runs first, the login a project still
+// references survives.
+func TestStore_ALoginAnotherProjectIsTakingUpSurvivesATeardown(t *testing.T) {
+	ctx := context.Background()
+	setups, users, db := newSetupStoresDB(t)
+	setupB := identity.SetupKey{OrgID: orgA, ProjectID: projectB, Environment: "default"}
+	revA := record(t, setups, setupA, listWith("Viewer"))
+	revB := record(t, setups, setupB, listWith("Viewer"))
+	if err := setups.SubmitObjects(ctx, setupA, identity.ObjectsSubmission{Revision: revA, At: time.Now().UTC(),
+		Logins: []identity.Login{{Role: "Viewer", Username: "shared", Password: "pw"}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both start while the lock is held, so neither has run when it is released.
+	holder := db.Begin()
+	if err := holder.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "sign-in-setup|"+orgA+"|default").Error; err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 2)
+	go func() { errs <- users.ForgetProjectSignIn(ctx, devA, projectA) }()
+	go func() {
+		errs <- setups.SubmitObjects(ctx, setupB, identity.ObjectsSubmission{Revision: revB, At: time.Now().UTC(),
+			Logins: []identity.Login{{Role: "Viewer", Username: "shared", Password: "pw-b"}}})
+	}()
+	time.Sleep(200 * time.Millisecond)
+	holder.Rollback()
+	for range 2 {
+		select {
+		case err := <-errs:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a write never ran after the lock was released")
+		}
+	}
+
+	if u, _ := users.GetTestUser(ctx, devA, "shared"); u == nil {
+		t.Fatal("the login project B references was dropped")
+	}
+	if refs, _ := users.ListProjectRefs(ctx, devA, projectB); len(refs) != 1 || refs[0].Username != "shared" {
+		t.Fatalf("project B's refs = %+v, want its login", refs)
 	}
 }

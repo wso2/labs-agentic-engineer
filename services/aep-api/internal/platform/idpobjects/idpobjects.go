@@ -193,9 +193,15 @@ func (a *Addresses) Confirmed(w WebApp, tryItCallback string) bool {
 	return false
 }
 
-// AddressesRevision is the addresses' fingerprint, so a new address (another
-// web app, a changed origin) is one the person has not confirmed yet.
-func AddressesRevision(a Addresses) string { return fingerprint(a) }
+// AddressesRevision is the addresses' fingerprint on the clients they are
+// added to: a new address (another web app, a changed origin) or another
+// client id is one the person has not confirmed yet.
+func AddressesRevision(a Addresses, clientIDs map[string]string) string {
+	return fingerprint(struct {
+		Addresses Addresses         `json:"addresses"`
+		ClientIDs map[string]string `json:"clientIds"`
+	}{a, clientIDs})
+}
 
 // DiffAddresses marks each web app against the confirmed addresses, keyed by
 // WebApp.Key; empty when nothing was confirmed.

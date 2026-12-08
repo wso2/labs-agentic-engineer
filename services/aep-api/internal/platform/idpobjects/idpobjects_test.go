@@ -158,8 +158,11 @@ func TestAddresses_ANewWebAppIsANewRevisionMarkedNew(t *testing.T) {
 	confirmed := Addresses{WebApps: []WebApp{web}, TryItCallback: "https://tryit/cb"}
 	current := Addresses{WebApps: []WebApp{web, {Component: "admin", Dependency: "sso", Callback: "https://admin/callback", SignOut: "https://admin"}}, TryItCallback: "https://tryit/cb"}
 
-	if AddressesRevision(current) == AddressesRevision(confirmed) {
+	if AddressesRevision(current, nil) == AddressesRevision(confirmed, nil) {
 		t.Fatal("addresses with another web app have the same revision")
+	}
+	if AddressesRevision(confirmed, map[string]string{"sso": "a"}) == AddressesRevision(confirmed, map[string]string{"sso": "b"}) {
+		t.Fatal("the same addresses on another client have the same revision")
 	}
 	marks := DiffAddresses(current, &confirmed)
 	if marks["web/sso"] != Unchanged || marks["admin/sso"] != New {

@@ -125,7 +125,7 @@ func (s *setupStore) RecordObjects(ctx context.Context, key SetupKey, version st
 func (s *setupStore) SubmitObjects(ctx context.Context, key SetupKey, in ObjectsSubmission) error {
 	scope := key.scope()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockEnteredLogins(tx, scope); err != nil {
+		if err := lockSignInSetup(tx, scope); err != nil {
 			return err
 		}
 		var previous map[string]string
@@ -152,13 +152,22 @@ func (s *setupStore) SubmitObjects(ctx context.Context, key SetupKey, in Objects
 		if res.RowsAffected == 0 {
 			return ErrStaleRevision
 		}
-		// A changed client id is another client: the web apps' addresses are
-		// confirmed on it again.
+		// The addresses' revision covers the client ids, so a confirmation read
+		// before a client changed no longer matches. A changed client id is
+		// another client: the web apps' addresses are confirmed on it again.
+		addressUpdates := map[string]any{}
+		if row.Addresses != nil {
+			addressUpdates["addresses_revision"] = idpobjects.AddressesRevision(*row.Addresses, in.ClientIDs)
+		}
 		if clientIDsChanged(previous, in.ClientIDs) {
+			addressUpdates["confirmed_addresses_revision"] = ""
+			addressUpdates["confirmed_addresses"] = gorm.Expr("NULL")
+		}
+		if len(addressUpdates) > 0 {
 			if err := tx.Model(&IdpSetup{}).
 				Where("org_id = ? AND project_id = ? AND environment = ?", key.OrgID, key.ProjectID, key.Environment).
-				Updates(map[string]any{"confirmed_addresses_revision": "", "confirmed_addresses": gorm.Expr("NULL")}).Error; err != nil {
-				return fmt.Errorf("forget the confirmed addresses %s: %w", key, err)
+				Updates(addressUpdates).Error; err != nil {
+				return fmt.Errorf("update the addresses' revision %s: %w", key, err)
 			}
 		}
 
@@ -240,7 +249,7 @@ func (s *store) dropUnreferencedLogin(ctx context.Context, scope Scope, username
 // shared and additive.
 func (s *store) ForgetProjectSignIn(ctx context.Context, scope Scope, projectID string) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockEnteredLogins(tx, scope); err != nil {
+		if err := lockSignInSetup(tx, scope); err != nil {
 			return err
 		}
 		if err := tx.Where("org_id = ? AND project_id = ? AND environment = ?", scope.OrgID, projectID, scope.Environment).
@@ -277,19 +286,31 @@ func (s *setupStore) ClearObjectsConfirmation(ctx context.Context, key SetupKey)
 }
 
 func (s *setupStore) RecordAddresses(ctx context.Context, key SetupKey, addresses idpobjects.Addresses) error {
-	row := IdpSetup{
-		OrgID: key.OrgID, ProjectID: key.ProjectID, Environment: key.Environment,
-		AddressesRevision: idpobjects.AddressesRevision(addresses), Addresses: &addresses,
-		UpdatedAt: time.Now().UTC(),
-	}
-	err := s.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "org_id"}, {Name: "project_id"}, {Name: "environment"}},
-		DoUpdates: clause.AssignmentColumns([]string{"addresses_revision", "addresses", "updated_at"}),
-	}).Create(&row).Error
-	if err != nil {
-		return fmt.Errorf("record sign-in addresses %s: %w", key, err)
-	}
-	return nil
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Under the lock a submit takes, so the revision is computed on the
+		// client ids as they stand.
+		if err := lockSignInSetup(tx, key.scope()); err != nil {
+			return err
+		}
+		var current IdpSetup
+		if err := tx.Where("org_id = ? AND project_id = ? AND environment = ?", key.OrgID, key.ProjectID, key.Environment).
+			Limit(1).Find(&current).Error; err != nil {
+			return fmt.Errorf("read sign-in setup %s: %w", key, err)
+		}
+		row := IdpSetup{
+			OrgID: key.OrgID, ProjectID: key.ProjectID, Environment: key.Environment,
+			AddressesRevision: idpobjects.AddressesRevision(addresses, current.ClientIDs), Addresses: &addresses,
+			UpdatedAt: time.Now().UTC(),
+		}
+		err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "org_id"}, {Name: "project_id"}, {Name: "environment"}},
+			DoUpdates: clause.AssignmentColumns([]string{"addresses_revision", "addresses", "updated_at"}),
+		}).Create(&row).Error
+		if err != nil {
+			return fmt.Errorf("record sign-in addresses %s: %w", key, err)
+		}
+		return nil
+	})
 }
 
 func (s *setupStore) ConfirmAddresses(ctx context.Context, key SetupKey, revision, by string, at time.Time) error {
@@ -337,7 +358,7 @@ func clientIDsChanged(previous, next map[string]string) bool {
 func (s *store) ForgetEnteredLogin(ctx context.Context, scope Scope, username string) ([]TestUserRef, error) {
 	var refs []TestUserRef
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockEnteredLogins(tx, scope); err != nil {
+		if err := lockSignInSetup(tx, scope); err != nil {
 			return err
 		}
 		if err := tx.Where("org_id = ? AND environment = ? AND username = ?", scope.OrgID, scope.Environment, username).
@@ -356,14 +377,16 @@ func (s *store) ForgetEnteredLogin(ctx context.Context, scope Scope, username st
 	return refs, err
 }
 
-// lockEnteredLogins serializes, per (org, environment), every write that adds
-// or drops a reference to a login a person entered: a submit, a project's
-// teardown and the panel's delete. Without it a login could be dropped as
-// unreferenced while another transaction is adding a reference to it. The lock
-// is held until the transaction ends.
-func lockEnteredLogins(tx *gorm.DB, scope Scope) error {
-	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "entered-logins|"+scope.OrgID+"|"+scope.Environment).Error; err != nil {
-		return fmt.Errorf("lock the entered logins of %s: %w", scope, err)
+// lockSignInSetup serializes, per (org, environment), the Sign-in setup
+// writes that must see each other: a submit, a project's teardown and the
+// panel's delete (which add or drop references to entered logins), and the
+// recording of addresses (whose revision covers the client ids a submit
+// changes). Without it a login could be dropped as unreferenced while another
+// transaction adds a reference to it. The lock is held until the transaction
+// ends.
+func lockSignInSetup(tx *gorm.DB, scope Scope) error {
+	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "sign-in-setup|"+scope.OrgID+"|"+scope.Environment).Error; err != nil {
+		return fmt.Errorf("lock the sign-in setup of %s: %w", scope, err)
 	}
 	return nil
 }
