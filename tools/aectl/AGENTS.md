@@ -67,8 +67,9 @@ for the install (`environmentIDPProfileFromConfig`, `cmd/environment_idp.go`):
 (`resource`, the default, or `client-id`) and `scope_prefix`.
 `environmentIDPRules` (`internal/config/config.go`) refuses on `thunder` the
 `client-id` rule, a scope prefix and an issuer, and requires an https issuer
-on `imported`. `refuseImportedUntilAdminFlow` refuses `imported`: the admin
-flow it needs is not in this aectl. `environmentIDPOverrides` writes the chart's
+on `imported`. With `imported`, a build waits for a person to enter on the
+console's Sign-in setup what the IdP's admin created; aectl has no part in
+it. `environmentIDPOverrides` writes the chart's
 `environmentIdp.*` values on `platform install` and `platform update`, with
 the prefix's braces escaped for `--set-string`. With `imported`,
 `platform install` reads the issuer's discovery document before it changes
