@@ -147,7 +147,9 @@ func (e *InvalidSubmission) Error() string {
 // waiting build. Submitting the same values again retries it.
 type ReleaseError struct{ Err error }
 
-func (e *ReleaseError) Error() string { return "identity: sign-in setup saved, but not passed on: " + e.Err.Error() }
+func (e *ReleaseError) Error() string {
+	return "identity: sign-in setup saved, but not passed on: " + e.Err.Error()
+}
 func (e *ReleaseError) Unwrap() error { return e.Err }
 
 // SubmitObjectsInput is what a person submits for the objects.
