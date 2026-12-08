@@ -144,15 +144,22 @@ func (s *Service) ReleaseObjects(ctx context.Context, orgID, projectID string) e
 	if s.roles == nil || !s.roles.Enabled() || state.Version == "" {
 		return nil
 	}
-	number, open := s.existingRolesGate(ctx, orgID, projectID, state.Version)
+	number, open, err := s.existingRolesGate(ctx, orgID, projectID, state.Version)
+	if err != nil {
+		return fmt.Errorf("find the roles gate of %s: %w", state.Version, err)
+	}
 	if number <= 0 {
 		// The version declares no roles: there is no gate, only the client.
 		return nil
 	}
 	// A closed gate is a version already past this wait: a new password is
 	// published on it again, and it is not closed a second time.
-	if f := s.resolveRolesGate(ctx, orgID, projectID, state.Version, number, open); f != nil {
+	f, closeErr := s.resolveRolesGate(ctx, orgID, projectID, state.Version, number, open)
+	if f != nil {
 		return errors.New(f.Reason)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("the logins are published, but the roles gate did not close: %w", closeErr)
 	}
 	return nil
 }
@@ -180,22 +187,24 @@ func (s *Service) patchClientIDs(ctx context.Context, orgID, projectID, environm
 // Ready only once the entered client id is on it, which waits for a person, so
 // it is never failed as stale. Once the id is entered it is (re)set on the
 // binding, which also repairs a re-provision that rewrote the binding's configs.
-func (s *Service) syncSignInClientID(ctx context.Context, orgID, projectID, dependency string) (signIn bool) {
+//
+// An error means the question could not be answered, and the watcher leaves
+// the row for its next sweep rather than judge it stale.
+func (s *Service) syncSignInClientID(ctx context.Context, orgID, projectID, dependency string) (signIn bool, err error) {
 	if !s.imported() {
-		return false
+		return false, nil
 	}
 	state, env, err := s.idpObjectsState(ctx, orgID, projectID)
 	if err != nil {
-		slog.WarnContext(ctx, "provisioning: could not read the sign-in setup", "project", projectID, "error", err)
-		return false
+		return false, err
 	}
 	if !state.List.HasClient(dependency) {
-		return false
+		return false, nil
 	}
 	if id := state.ClientIDs[dependency]; id != "" {
 		s.patchClientIDs(ctx, orgID, projectID, env, IdpObjectsState{ClientIDs: map[string]string{dependency: id}})
 	}
-	return true
+	return true, nil
 }
 
 // renderIdpObjectsWait is the gate comment that says the build waits for the

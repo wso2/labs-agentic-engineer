@@ -78,10 +78,9 @@ func (s *DeploymentService) readIdpSetup(ctx context.Context, orgID, projectID s
 		return err
 	}
 	pass.signIn = &signInSetup{clientIDs: ids, tryItCallback: s.tryItCallbackURL}
+	// Recorded even with no web app: one that was withdrawn must leave the
+	// card, which then reads "not deployed".
 	addresses := pass.addresses(s.tryItCallbackURL)
-	if len(addresses.WebApps) == 0 {
-		return nil
-	}
 	confirmed, err := s.idpAddresses.RecordAddresses(ctx, orgID, projectID, pass.environment, addresses)
 	if err != nil {
 		return err

@@ -646,6 +646,9 @@ func (l *loop) awaitDeployments(ctx workflow.Context, components []string, versi
 					return cycleNone, false, err
 				}
 				parked = true
+				// Read once more before waiting: a confirmation that landed
+				// between the poll and the park found no waiting run to wake.
+				continue
 			}
 			if cancelled := l.await(ctx); cancelled {
 				return cycleCancelled, false, nil

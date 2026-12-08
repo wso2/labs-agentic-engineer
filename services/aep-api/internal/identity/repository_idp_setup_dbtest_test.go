@@ -247,3 +247,60 @@ func TestSetupStore_AnEmptyListWaitsForNobody(t *testing.T) {
 		t.Fatalf("setup = %+v, want an empty list that waits for nobody", got)
 	}
 }
+
+func TestSetupStore_AChangedClientIDNeedsTheAddressesConfirmedAgain(t *testing.T) {
+	ctx := context.Background()
+	setups, _ := newSetupStores(t)
+	rev := record(t, setups, setupA, listWith())
+	submit := func(id string) {
+		t.Helper()
+		if err := setups.SubmitObjects(ctx, setupA, identity.ObjectsSubmission{Revision: rev, At: time.Now().UTC(),
+			ClientIDs: map[string]string{"sso": id}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	submit("client-1")
+	web := idpobjects.Addresses{WebApps: []idpobjects.WebApp{{Component: "web", Dependency: "sso", Callback: "https://web/callback", SignOut: "https://web"}}}
+	if err := setups.RecordAddresses(ctx, setupA, web); err != nil {
+		t.Fatal(err)
+	}
+	if err := setups.ConfirmAddresses(ctx, setupA, idpobjects.AddressesRevision(web), "Sam Lee", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	submit("client-1")
+	if got, _ := setups.GetSetup(ctx, setupA); !got.AddressesConfirmed() {
+		t.Fatal("the same client id unconfirmed the addresses")
+	}
+	submit("client-2")
+	if got, _ := setups.GetSetup(ctx, setupA); got.AddressesConfirmed() || got.ConfirmedAddresses != nil {
+		t.Fatalf("setup = %+v, want the addresses unconfirmed on the new client", got)
+	}
+}
+
+func TestStore_ADeletedProjectForgetsItsEnteredLogins(t *testing.T) {
+	ctx := context.Background()
+	setups, users := newSetupStores(t)
+	setupB := identity.SetupKey{OrgID: orgA, ProjectID: projectB, Environment: "default"}
+	revA := record(t, setups, setupA, listWith("Viewer", "Deputy"))
+	revB := record(t, setups, setupB, listWith("Deputy"))
+	if err := setups.SubmitObjects(ctx, setupA, identity.ObjectsSubmission{Revision: revA, At: time.Now().UTC(),
+		Logins: []identity.Login{{Role: "Viewer", Username: "viewer", Password: "pw"}, {Role: "Deputy", Username: "deputy", Password: "pw"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := setups.SubmitObjects(ctx, setupB, identity.ObjectsSubmission{Revision: revB, At: time.Now().UTC(),
+		Logins: []identity.Login{{Role: "Deputy", Username: "deputy"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := users.ForgetProjectLogins(ctx, devA, projectA); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := users.GetTestUser(ctx, devA, "viewer"); u != nil {
+		t.Error("the deleted project's own login was kept")
+	}
+	if u, _ := users.GetTestUser(ctx, devA, "deputy"); u == nil {
+		t.Error("a login another project uses was dropped")
+	}
+	if refs, _ := users.ListProjectRefs(ctx, devA, projectA); len(refs) != 0 {
+		t.Errorf("refs = %+v, want none left for the deleted project", refs)
+	}
+}

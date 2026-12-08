@@ -155,20 +155,26 @@ func (s *Service) ensureRolesGate(ctx context.Context, orgID, projectID, tag str
 			return nil
 		}
 	}
-	return s.resolveRolesGate(ctx, orgID, projectID, tag, number, true)
+	f, _ := s.resolveRolesGate(ctx, orgID, projectID, tag, number, true)
+	return f
 }
 
 // resolveRolesGate runs the ensure for the gate's version, publishes the logins
 // and closes the gate when it is open: the work half of ensureRolesGate, and
 // what a person's confirmation sets going under an imported IdP
 // (ReleaseObjects).
-func (s *Service) resolveRolesGate(ctx context.Context, orgID, projectID, tag string, number int, open bool) *ProvisionFailure {
+//
+// closeErr is a close that failed after the logins were published. A build
+// tolerates it (the open gate holds the next dispatch, and the next build's
+// ensure closes it); a person's confirmation does not, since nothing else
+// would come back to close it.
+func (s *Service) resolveRolesGate(ctx context.Context, orgID, projectID, tag string, number int, open bool) (failure *ProvisionFailure, closeErr error) {
 	outcome, err := s.roles.EnsureRolesForBuild(ctx, orgID, projectID, tag)
 	if err != nil {
 		slog.ErrorContext(ctx, "provisioning: roles ensure failed — gate left open, run will settle",
 			"project", projectID, "tag", tag, "gate", number, "error", err)
 		s.commentGateFailure(ctx, orgID, projectID, number, err)
-		return &ProvisionFailure{Dependency: rolesGate, Reason: err.Error()}
+		return &ProvisionFailure{Dependency: rolesGate, Reason: err.Error()}, nil
 	}
 
 	// The logins are published WITH the client they sign in at. Read after the
@@ -185,11 +191,11 @@ func (s *Service) resolveRolesGate(ctx context.Context, orgID, projectID, tag st
 	outcome.CallbackURL = s.tryItCallbackURL
 
 	if perr := s.publishTestUserLogins(ctx, orgID, projectID, number, outcome); perr != nil {
-		return perr
+		return perr, nil
 	}
 
 	if !open {
-		return nil
+		return nil, nil
 	}
 	if cerr := s.issues.CloseIssue(ctx, orgID, projectID, number, rolesGateClosingComment(outcome)); cerr != nil {
 		// The accounts exist and their logins are published; only the close
@@ -198,12 +204,13 @@ func (s *Service) resolveRolesGate(ctx context.Context, orgID, projectID, tag st
 		// fail one whose credentials are already readable.
 		slog.WarnContext(ctx, "provisioning: close roles gate failed",
 			"project", projectID, "gate", number, "error", cerr)
+		closeErr = cerr
 	}
 	if outcome.Refusals {
 		slog.WarnContext(ctx, "provisioning: roles ensure refused something a human must look at",
 			"project", projectID, "tag", tag, "summary", outcome.Summary)
 	}
-	return nil
+	return nil, closeErr
 }
 
 // existingRolesGate finds this version's roles gate in ANY state, or 0.
@@ -216,23 +223,21 @@ func (s *Service) resolveRolesGate(ctx context.Context, orgID, projectID, tag st
 // a duplicate ticket is noise a human can see and close, while wrongly believing
 // a ticket exists would leave the accounts provisioned and their logins published
 // nowhere — the silent degradation this gate exists to prevent.
-func (s *Service) existingRolesGate(ctx context.Context, orgID, projectID, tag string) (number int, open bool) {
+func (s *Service) existingRolesGate(ctx context.Context, orgID, projectID, tag string) (number int, open bool, err error) {
 	want := PlatformGateLabelPrefix + depSlug(rolesGate)
 	issues, err := s.issues.ListIssues(ctx, orgID, projectID, []string{delivery.KindProvision})
 	if err != nil {
-		slog.WarnContext(ctx, "provisioning: list issues for the roles gate failed — minting",
-			"project", projectID, "tag", tag, "error", err)
-		return 0, false
+		return 0, false, err
 	}
 	for _, issue := range issues {
 		if !gateIsForVersion(issue.Labels, tag) {
 			continue
 		}
 		if delivery.HasLabel(issue.Labels, want) {
-			return issue.Number, !strings.EqualFold(issue.State, "closed")
+			return issue.Number, !strings.EqualFold(issue.State, "closed"), nil
 		}
 	}
-	return 0, false
+	return 0, false, nil
 }
 
 // commentGateFailure records why the ensure could not finish, on the gate that
@@ -268,7 +273,12 @@ func (s *Service) commentGateFailure(ctx context.Context, orgID, projectID strin
 // created says THIS call filed it, so what is said once per gate (the list an
 // imported IdP's admin creates) is said once.
 func (s *Service) mintRolesGate(ctx context.Context, orgID, projectID, tag string, milestoneNumber int) (number int, ok, created bool) {
-	if n, _ := s.existingRolesGate(ctx, orgID, projectID, tag); n > 0 {
+	n, _, err := s.existingRolesGate(ctx, orgID, projectID, tag)
+	if err != nil {
+		slog.WarnContext(ctx, "provisioning: list issues for the roles gate failed — minting",
+			"project", projectID, "tag", tag, "error", err)
+	}
+	if n > 0 {
 		// Not minted BY THIS CALL, but the caller's question is "is there a ticket
 		// to publish onto", so this answers yes with the one that exists.
 		return n, true, false
@@ -286,8 +296,8 @@ func (s *Service) mintRolesGate(ctx context.Context, orgID, projectID, tag strin
 	}
 	// Always set: ensureRolesGate refuses a build with no milestone, because a
 	// gate outside one is a gate the validation agent's query cannot find.
-	n := milestoneNumber
-	req.Milestone = &n
+	milestone := milestoneNumber
+	req.Milestone = &milestone
 	res, err := s.issues.CreateIssue(ctx, orgID, projectID, req)
 	if err != nil {
 		slog.WarnContext(ctx, "provisioning: create roles gate failed",

@@ -1934,7 +1934,7 @@ paths:
         the admin's (`environment.idp.objects` is `imported`). The admin creates the sign-in clients,
         scopes, roles and test users on the IdP, and adds each web app's addresses to its client;
         a person hands AE the results here. `applies` is false on an install whose environment IdP
-        is one AE administers, and nothing else is set. `objects` is absent until a version was
+        is one AE administers, and then only `environment` is set. `objects` is absent until a version was
         built, because the list comes from that version's design. Never returns a password.
       operationId: get-idp-setup
       parameters:

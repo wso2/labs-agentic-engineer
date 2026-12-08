@@ -125,6 +125,13 @@ func (s *setupStore) RecordObjects(ctx context.Context, key SetupKey, version st
 func (s *setupStore) SubmitObjects(ctx context.Context, key SetupKey, in ObjectsSubmission) error {
 	scope := key.scope()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var previous map[string]string
+		var row IdpSetup
+		if err := tx.Where("org_id = ? AND project_id = ? AND environment = ?", key.OrgID, key.ProjectID, key.Environment).
+			Limit(1).Find(&row).Error; err != nil {
+			return fmt.Errorf("read sign-in setup %s: %w", key, err)
+		}
+		previous = row.ClientIDs
 		res := tx.Model(&IdpSetup{}).
 			Where("org_id = ? AND project_id = ? AND environment = ? AND objects_revision = ?",
 				key.OrgID, key.ProjectID, key.Environment, in.Revision).
@@ -141,6 +148,15 @@ func (s *setupStore) SubmitObjects(ctx context.Context, key SetupKey, in Objects
 		}
 		if res.RowsAffected == 0 {
 			return ErrStaleRevision
+		}
+		// A changed client id is another client: the web apps' addresses are
+		// confirmed on it again.
+		if clientIDsChanged(previous, in.ClientIDs) {
+			if err := tx.Model(&IdpSetup{}).
+				Where("org_id = ? AND project_id = ? AND environment = ?", key.OrgID, key.ProjectID, key.Environment).
+				Updates(map[string]any{"confirmed_addresses_revision": "", "confirmed_addresses": gorm.Expr("NULL")}).Error; err != nil {
+				return fmt.Errorf("forget the confirmed addresses %s: %w", key, err)
+			}
 		}
 
 		var before []TestUserRef
@@ -200,19 +216,42 @@ func (s *store) writeLogin(ctx context.Context, scope Scope, login Login) error 
 // dropUnreferencedLogin forgets an entered login no project references any
 // more. A login AE created on a directory (it has a directory id) is never
 // touched here.
+//
+// One statement, so a reference another submission commits between a count and
+// a delete cannot lose its login.
 func (s *store) dropUnreferencedLogin(ctx context.Context, scope Scope, username string) error {
-	var refs int64
-	if err := s.scoped(ctx, scope).Model(&TestUserRef{}).Where("username = ?", username).Count(&refs).Error; err != nil {
-		return fmt.Errorf("count refs of %q on %s: %w", username, scope, err)
-	}
-	if refs > 0 {
-		return nil
-	}
-	if err := s.scoped(ctx, scope).Where("username = ? AND thunder_user_id = ''", username).
-		Delete(&TestUser{}).Error; err != nil {
+	err := s.scoped(ctx, scope).
+		Where("username = ? AND thunder_user_id = ''", username).
+		Where("NOT EXISTS (SELECT 1 FROM test_user_refs r WHERE r.org_id = test_users.org_id " +
+			"AND r.environment = test_users.environment AND r.username = test_users.username)").
+		Delete(&TestUser{}).Error
+	if err != nil {
 		return fmt.Errorf("drop login %q on %s: %w", username, scope, err)
 	}
 	return nil
+}
+
+// ForgetProjectLogins forgets a deleted project's references and every login
+// a person entered that no other project references any more. Accounts AE
+// created on a directory are left: they are shared and additive.
+func (s *store) ForgetProjectLogins(ctx context.Context, scope Scope, projectID string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		st := &store{db: tx, cipher: s.cipher}
+		var refs []TestUserRef
+		if err := tx.Where("org_id = ? AND environment = ? AND project_id = ?", scope.OrgID, scope.Environment, projectID).
+			Find(&refs).Error; err != nil {
+			return fmt.Errorf("read refs of %s/%s: %w", scope, projectID, err)
+		}
+		if err := st.ReplaceProjectRefs(ctx, scope, projectID, nil); err != nil {
+			return err
+		}
+		for _, ref := range refs {
+			if err := st.dropUnreferencedLogin(ctx, scope, ref.Username); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *setupStore) ClearObjectsConfirmation(ctx context.Context, key SetupKey) error {
@@ -267,4 +306,15 @@ func clientIDsJSON(ids map[string]string) any {
 	}
 	raw, _ := json.Marshal(ids) // a map of strings always marshals
 	return gorm.Expr("?::jsonb", string(raw))
+}
+
+// clientIDsChanged reports a client id replaced or removed: a client id
+// entered for the first time changes no client the addresses were confirmed on.
+func clientIDsChanged(previous, next map[string]string) bool {
+	for dep, id := range previous {
+		if id != "" && next[dep] != id {
+			return true
+		}
+	}
+	return false
 }

@@ -95,7 +95,12 @@ func (w *ResourceWatcher) reconcile(ctx context.Context, row *delivery.Execution
 	// A sign-in binding on an IdP its admin runs is Ready only once a person
 	// entered its client id, which may take hours: never stale, and the id is
 	// (re)set on the binding on every pass (idp_setup.go).
-	signIn := w.svc.syncSignInClientID(ctx, row.OrgID, row.ProjectID, row.Component)
+	signIn, err := w.svc.syncSignInClientID(ctx, row.OrgID, row.ProjectID, row.Component)
+	if err != nil {
+		slog.WarnContext(ctx, "resource watcher: could not read the sign-in setup — retrying next sweep",
+			"project", row.ProjectID, "error", err)
+		return
+	}
 	// Stale bound: a run that has been running past the stale window is failed
 	// terminally so the gate does not hang forever on a resource that will not
 	// come up.

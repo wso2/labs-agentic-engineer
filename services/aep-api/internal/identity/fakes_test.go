@@ -1411,6 +1411,14 @@ func (s *fakeStore) DeleteTestUser(_ context.Context, scope Scope, username stri
 	return nil
 }
 
+func (s *fakeStore) ForgetProjectLogins(_ context.Context, scope Scope, projectID string) error {
+	if err := s.failOn["ForgetProjectLogins"]; err != nil {
+		return err
+	}
+	delete(s.refs, refKey(scope, projectID))
+	return nil
+}
+
 func (s *fakeStore) ReplaceProjectRefs(_ context.Context, scope Scope, projectID string, refs []TestUserRef) error {
 	if err := s.failOn["ReplaceProjectRefs"]; err != nil {
 		return err

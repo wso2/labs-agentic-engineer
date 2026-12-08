@@ -47,7 +47,9 @@ function readSaved(): Record<string, number> {
 
 export function markValuesSaved(environment: string, now = Date.now()): void {
   const saved = readSaved();
-  if (saved[environment] !== undefined) return;
+  // A first save over Development's defaults keeps their time (0): it
+  // changes no run's past either.
+  if (valuesSavedAt(environment) !== undefined) return;
   try {
     sessionStorage.setItem(KEY, JSON.stringify({ ...saved, [environment]: now }));
   } catch {

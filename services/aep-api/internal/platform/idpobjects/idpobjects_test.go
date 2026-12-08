@@ -169,3 +169,25 @@ func TestAddresses_ANewWebAppIsANewRevisionMarkedNew(t *testing.T) {
 		t.Fatal("with nothing confirmed, nothing is marked")
 	}
 }
+
+func TestBuild_ATestUserMayNameItsRoleInAnotherCase(t *testing.T) {
+	raw, err := os.ReadFile("../securityspec/testdata/expense-tracker.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	// The design declares Employee; its test user references it as employee.
+	doc["testUsers"].([]any)[0].(map[string]any)["roles"] = []any{"employee"}
+	raw, _ = json.Marshal(doc)
+	parsed, err := securityspec.Parse(raw)
+	if err != nil {
+		t.Fatalf("a lower-case role reference is refused: %v", err)
+	}
+	list := Build(parsed, "", nil, roleName)
+	if len(list.TestUsers) == 0 || list.TestUsers[0].Role != "Employee" || list.TestUsers[0].SuggestedUsername != "test-employee" {
+		t.Fatalf("test users = %+v, want Employee's own login, declared name kept", list.TestUsers)
+	}
+}

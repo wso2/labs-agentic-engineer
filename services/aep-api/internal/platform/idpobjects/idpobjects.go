@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/wso2/aep/aep-api/internal/platform/securityspec"
 )
@@ -132,8 +133,12 @@ func Build(doc *securityspec.Document, scopePrefix string, signInDeps []string, 
 // design's own test users first, then the ones the platform supplies.
 func firstHolder(users []securityspec.PlannedUser, role string) string {
 	for _, u := range users {
-		if slices.Contains(u.Roles, role) {
-			return u.Username
+		for _, r := range u.Roles {
+			// A design may reference a role in another case than it declares
+			// it, as securityspec.Plan allows.
+			if strings.EqualFold(r, role) {
+				return u.Username
+			}
 		}
 	}
 	return ""

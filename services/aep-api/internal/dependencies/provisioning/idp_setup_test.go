@@ -20,6 +20,7 @@ package provisioning
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -231,5 +232,25 @@ func TestIdpSetup_ASignInGateSaysWhatTheAdminCreatesForIt(t *testing.T) {
 	}
 	if signInNote(importedList(), provisionDep{name: "orders-db"}) != "" {
 		t.Fatal("a dependency with no sign-in client got the note")
+	}
+}
+
+type failingClose struct{ *fakeIssues }
+
+func (failingClose) CloseIssue(context.Context, string, string, int, string) error {
+	return errors.New("github unavailable")
+}
+
+func TestIdpSetup_ReleaseFailsWhenTheGateCannotClose(t *testing.T) {
+	roles := &fakeRolesEnsurer{declared: true, outcome: RolesEnsureOutcome{
+		Credentials: []RolesCredential{{Username: "jane@acme.example", Password: "pw", Roles: []string{"Trainer"}}},
+	}}
+	gate := sourcecontrol.IssueInfo{Number: 41, State: "open", Labels: withGateVersion(platformGateLabels(rolesGate), "v1")}
+	issues := newFakeIssues([]sourcecontrol.IssueInfo{gate})
+	setups := &fakeIdpSetups{state: IdpObjectsState{Version: "v1", Confirmed: true, List: importedList()}}
+	svc := NewService(Deps{Issues: failingClose{issues}, Roles: roles, IdpSetups: setups, WriteTargets: staticWriteTarget{env: testWriteTarget}})
+
+	if err := svc.ReleaseObjects(context.Background(), "acme", "workouts"); err == nil {
+		t.Fatal("a gate that did not close reported success: the person would not know to submit again")
 	}
 }

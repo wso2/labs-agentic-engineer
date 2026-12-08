@@ -758,14 +758,16 @@ func (s *PanelService) deleteEnteredLogin(ctx context.Context, scope Scope, proj
 	if err != nil {
 		return DeleteResult{}, err
 	}
-	if err := s.store.DeleteTestUser(ctx, scope, owned.Username); err != nil {
-		return DeleteResult{}, err
-	}
+	// Confirmations first: a failure leaves the login in place to retry on,
+	// and a cleared confirmation only makes the next build wait for a person.
 	for _, ref := range others {
 		key := SetupKey{OrgID: scope.OrgID, ProjectID: ref.ProjectID, Environment: scope.Environment}
 		if err := s.setups.ClearObjectsConfirmation(ctx, key); err != nil {
 			return DeleteResult{}, err
 		}
+	}
+	if err := s.store.DeleteTestUser(ctx, scope, owned.Username); err != nil {
+		return DeleteResult{}, err
 	}
 	return DeleteResult{Username: owned.Username, RemainingReferences: max(len(others)-1, 0)}, nil
 }

@@ -273,6 +273,8 @@ func (s *fakeStore) DeleteTestUser(_ context.Context, scope identity.Scope, user
 	return nil
 }
 
+func (s *fakeStore) ForgetProjectLogins(context.Context, identity.Scope, string) error { return nil }
+
 func (s *fakeStore) ReplaceProjectRefs(_ context.Context, scope identity.Scope, projectID string, refs []identity.TestUserRef) error {
 	s.refs[refKey(scope, projectID)] = refs
 	return nil
