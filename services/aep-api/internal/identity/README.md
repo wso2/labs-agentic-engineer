@@ -54,7 +54,9 @@ flowchart LR
 | `teardown.go` | The project delete's counterpart to the ensure: remove this project's `<project>/<Role>` roles (assignments first), its resource server and the whole catalog under it, and its own rows. Shared objects — org groups, accounts — are never deleted, and every step is best-effort and reported rather than fatal. |
 | `resource_server.go` | The two names a project's authorization objects are known by — `ResourceServerIdentifier` (the token's `aud`) and `RoleName`/`RoleNamePrefix` — derived from `(org, project)` alone, because the parties that agree on them never speak to each other. |
 | `entities.go` | The stored rows — `IdPRole`, `TestUser`, `TestUserRef`, `IdPResourceServer`, `IdPRoleBinding` — and the `Scope` fences on them. |
-| `rolespanel/` · `httpapi/` | The panel's HTTP slice and the aggregator the edge embeds. |
+| `setup.go` | Sign-in setup (#1007), for an environment IdP its admin runs (`ENVIRONMENT_IDP_OBJECTS=imported`): the view of what a build listed for the admin to create, the submit of the client ids and one login per role (refused field by field when a value could not sit in the published logins table; a blank password keeps a stored one only for a login this project already uses), and the confirmation of the web apps' addresses. The `SetupWaker` lets the waiting build go on. |
+| `entity_idp_setup.go` · `repository_idp_setup.go` | `idp_setups`, keyed by `(org, project, environment)`: the list a build made and the list as confirmed, the entered client ids, the web apps' addresses and their confirmation. A submit or confirmation lands only at the revision it read (`ErrStaleRevision`), and a submit stores the logins in the same transaction. |
+| `rolespanel/` · `idpsetup/` · `httpapi/` | The panel's and Sign-in setup's HTTP slices, and the aggregator the edge embeds. |
 
 ## Ports
 
@@ -64,12 +66,16 @@ flowchart LR
 | `Directory` | `clients/thundersvc`, one client per `(org, environment)` — groups and users, plus resource servers, resources, actions, roles and assignments | `app/identity_adapters.go` |
 | `DesignReader` | `spec.ArtifactService.GetDesignAtTag` | `app/identity_adapters.go` |
 | `SignInCoordinates` | `provisioning.Service.SignInCoordinates` — the sign-in resource's binding outputs | `app/sign_in_coords_adapter.go` (late-bound: provisioning is built after the panel) |
+| `SetupWaker` | `provisioning.Service.ReleaseObjects` (client ids onto the sign-in bindings, logins published on the roles gate) + the run supervisor (`SigRunWorkable` to the waiting runs) | `app/run_adapters.go` (`idpSetupWaker`; provisioning late-bound) |
+| `WriteTargets` | `openchoreo.WriteTargets` — the environment a Sign-in setup request means when it names none | `app/app.go` |
 
-`TargetResolver` has two methods split by what they read.
+`TargetResolver` has three methods split by what they read.
 `Scope(ctx, orgID, projectID)` names the environment: the project's **write
 target**, read from its own pipeline, or with no project (the org's group
 catalog) the org default pipeline's root. `Resolve(ctx, scope)` reads that
-environment's binding and admin credential and returns the bound `Directory`.
+environment's binding and admin credential and returns the bound `Directory`;
+under `imported` it answers `ErrObjectsImported`, and `Issuer(ctx, scope)`,
+which reads the binding and no credential, still names the IdP.
 The panel needs the split to read the platform's own rows for an environment
 whose directory is unreachable. A `Scope` failure degrades the panel's read to
 an empty unavailable view, fails every write (ensure, rotate, delete), and
@@ -163,6 +169,13 @@ rules follow, and they are the whole safety story:
 - *The platform modifies only accounts it owns.* A username that exists with no
   `test_users` row is refused, never adopted: otherwise a design naming a real
   person would reset their password and hand it to a validation runner.
+
+Under `imported` a `test_users` row with no directory id (`TestUser.Entered`)
+is a login a person entered on Sign-in setup: AE holds its password and no
+account. Nothing here touches the IdP for it — the panel refuses to rotate it
+and deleting it forgets AE's record only (and the confirmation it was entered
+for) — and such a row is dropped once no project references it (ADR-0022,
+amended).
 
 **A test login always holds every role the ticket publishes it under.** There
 are two ways it can, and pass 1 picks one per role:

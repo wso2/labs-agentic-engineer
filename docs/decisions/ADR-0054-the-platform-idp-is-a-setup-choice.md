@@ -5,9 +5,11 @@
 from `idp.*` to `platform.idp.*` 2026-11-28 (the chart's values keep
 `idp.*`) · decision 7 still holds on every install, and is being opened
 2026-11-28: aep-api no longer assumes how the IdP of generated apps fills a
-token's `aud` (`ENVIRONMENT_IDP_AUDIENCE_RULE`), though nothing installs
-another IdP there yet. The ADR for that work, written when it ships, replaces
-decision 7. The first version
+token's `aud` (`ENVIRONMENT_IDP_AUDIENCE_RULE`), and since 2026-12-08 an
+install may set `environment.idp.objects: imported`: the generated apps sign
+in at an IdP its own admin runs, which a person sets up on the console's
+Sign-in setup (`deployments/README.md`). The ADR for that work, written when
+it ships, replaces decision 7. The first version
 chose the IdP by a kind (`idp.kind`: `thunder` or `asgardeo`) that code
 branched on
 **Amends:** [ADR-0027](ADR-0027-one-cluster-one-platform-idp.md) ("installed

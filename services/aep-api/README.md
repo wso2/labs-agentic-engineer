@@ -66,6 +66,8 @@ datastore · `(["/prefix"])` = an inbound route group.
   gates, reading the platform IdP's claims through `auth/dialect`;
   [README](internal/platform/auth/README.md)), `secrets`, `tenant`,
   `database`, `designspec`, `orgconfig`, `modelconn`, `netguard`, `patch`, `validate`, `httpkit`, `k8sname`, `obs`,
+  `securityspec` and `idpobjects` (the pure reading of a design's security document, and the list an
+  environment IdP its admin runs needs from it),
   plus the test kits (`componenttest`, `dbtest`, …). It carries no business logic and
   **imports no domain** — the dependency arrow only ever points *into* it.
 - **`edge/`** — the **composition root**: the single package that wires every domain

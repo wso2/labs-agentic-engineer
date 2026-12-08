@@ -126,9 +126,13 @@ writes one. That does not make a change of `objects` on an installed cluster
 work: the gateway is rendered only when its release is first installed, so it
 keeps its first key manager. A change of `objects` is made on a new cluster.
 
-aectl refuses `imported`: the admin flow it needs (the roles gate's form, and
-the console screen for the sign-in client id and the test logins) is not in
-this aectl.
+With `imported`, a build waits for a person to hand AE what the admin
+created: the console's Sign-in setup (#1007) takes the sign-in client ids and
+one test login per role, and later the confirmation that a web app's
+addresses are on the client. aep-api keeps them in `idp_setups` and
+`test_users` and sets each client id on its sign-in binding as `clientId`,
+which the operator's imported backing waits for (`deployments/README.md`,
+"The generated apps' IdP, run by its admin").
 
 Consumers in the code: `idp-app-operator`'s target resolution in
 `single-cluster/resource-types/idp-app/operator/`; `aep-api`'s in

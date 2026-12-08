@@ -3,7 +3,8 @@
 Status: accepted. Revisited: one `security.json` instead of a two-file split;
 the identity model is unchanged. **Scope amended 2026-09-05, and the role half
 superseded by [ADR-0030](ADR-0030-scopes-are-the-authorization-authority-for-a-generated-app.md)**
-— see below.
+— see below. Amended 2026-12-08 for an environment IdP its admin runs (see
+the last amendment).
 
 > **The role half is superseded by
 > [ADR-0030](ADR-0030-scopes-are-the-authorization-authority-for-a-generated-app.md)
@@ -276,3 +277,24 @@ dropped, and the publisher client's secret is the org secret
 ([ADR-0047](ADR-0047-an-org-secrets-value-lives-only-in-vault.md)). Test-user
 passwords are still sealed with `secrets.ColumnCipher` under
 `credential-encryption-key`; they are the one sealed column left.
+
+## Amendment 2026-12-08 — an environment IdP its admin runs
+
+With `ENVIRONMENT_IDP_OBJECTS=imported` the environment's IdP is run by its
+own admin, and AE holds no admin rights on it (Sign-in setup, #1007). Two
+statements above do not hold there:
+
+- **A `test_users` row is not always an account AE created.** A row with no
+  directory id is a login a person entered on Sign-in setup: AE holds its
+  sealed password and no account. Nothing touches the IdP for it — the
+  Security panel refuses to rotate it (the new password is entered on Sign-in
+  setup) and deleting it forgets AE's record only — and such a row is dropped
+  once no project references it, since AE created nothing it could orphan.
+  Rows with a directory id keep every rule above, the "no auto-delete" one
+  included.
+- **The roles gate is a hold that waits for a person, not a failure.** Each
+  build lists what the design needs on the IdP; until a person confirms the
+  list and enters a login per role, the gate stays open and holds the next
+  dispatch, and the run waits with `idp-objects`. The ensure then publishes
+  the entered logins as it publishes AE's own. A failed ensure still fails the
+  build, as above.
