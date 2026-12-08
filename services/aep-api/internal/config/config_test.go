@@ -412,8 +412,11 @@ func TestLoad_EnvironmentIDPAudienceRule(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			setMinimalEnv(t)
-			// imported: the client-id rule is refused on a ThunderID.
-			t.Setenv("ENVIRONMENT_IDP_OBJECTS", "imported")
+			// The client-id rule needs imported (a ThunderID refuses it), and
+			// imported needs the client-id rule.
+			if tc.want == AudienceRuleClientID {
+				t.Setenv("ENVIRONMENT_IDP_OBJECTS", "imported")
+			}
 			t.Setenv("ENVIRONMENT_IDP_AUDIENCE_RULE", tc.env)
 			cfg, err := Load()
 			if err != nil {
@@ -424,6 +427,16 @@ func TestLoad_EnvironmentIDPAudienceRule(t *testing.T) {
 			}
 		})
 	}
+	// imported with the resource rule would pin every API behind sign-in to
+	// an identifier the admin's IdP has no API resource for.
+	t.Run("imported refuses the resource rule", func(t *testing.T) {
+		setMinimalEnv(t)
+		t.Setenv("ENVIRONMENT_IDP_OBJECTS", "imported")
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_IDP_AUDIENCE_RULE=resource") {
+			t.Fatalf("Load error = %v, want one naming the resource rule", err)
+		}
+	})
 	t.Run("an unknown rule is refused by name", func(t *testing.T) {
 		setMinimalEnv(t)
 		t.Setenv("ENVIRONMENT_IDP_AUDIENCE_RULE", "client_id")
@@ -461,6 +474,9 @@ func TestLoad_EnvironmentIDPObjects(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			setMinimalEnv(t)
 			t.Setenv("ENVIRONMENT_IDP_OBJECTS", tc.env)
+			if tc.want == EnvironmentObjectsImported {
+				t.Setenv("ENVIRONMENT_IDP_AUDIENCE_RULE", "client-id")
+			}
 			cfg, err := Load()
 			if err != nil {
 				t.Fatalf("Load: %v", err)
@@ -525,6 +541,7 @@ func TestLoad_EnvironmentIDPScopePrefix(t *testing.T) {
 			setMinimalEnv(t)
 			// imported: a prefix is refused on a ThunderID.
 			t.Setenv("ENVIRONMENT_IDP_OBJECTS", "imported")
+			t.Setenv("ENVIRONMENT_IDP_AUDIENCE_RULE", "client-id")
 			t.Setenv("ENVIRONMENT_IDP_SCOPE_PREFIX", tc.env)
 			cfg, err := Load()
 			if err != nil {

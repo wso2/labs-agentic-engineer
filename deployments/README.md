@@ -681,9 +681,14 @@ environment:
   idp:
     objects: "imported"
     issuer: "https://<the IdP's issuer>"   # https, required
-    audience_rule: "client-id"             # or "resource" (the default) if the IdP honours `resource`
+    audience_rule: "client-id"             # required: `aud` is the sign-in client's id
     scope_prefix: "{project}:"             # optional: what the IdP puts before each scope
 ```
+
+`audience_rule` must be `client-id`: under `resource` an API behind sign-in
+would accept only a token whose `aud` is the project's resource-server
+identifier, and nothing asks the admin to create an API resource with it, so
+aectl and aep-api refuse the pair.
 
 `platform install` reads the issuer's discovery document before it changes
 the cluster, installs no ThunderID, and writes the environment's IdP record

@@ -455,6 +455,14 @@ func (e EnvironmentIDPConfig) errors() []string {
 				"a ThunderID cannot issue a prefixed scope", EnvironmentObjectsThunder))
 		}
 	case EnvironmentObjectsImported:
+		// The resource rule needs an API resource on the admin's IdP with the
+		// project's identifier, and Sign-in setup's list does not ask the admin
+		// to create one: every call to an API behind sign-in would be refused.
+		if e.AudienceRule == AudienceRuleResource {
+			errs = append(errs, fmt.Sprintf("ENVIRONMENT_IDP_AUDIENCE_RULE=%s is not possible when ENVIRONMENT_IDP_OBJECTS is %s: "+
+				"the list the IdP's admin works from has no API resource for it; set %s",
+				AudienceRuleResource, EnvironmentObjectsImported, AudienceRuleClientID))
+		}
 	default:
 		errs = append(errs, fmt.Sprintf("ENVIRONMENT_IDP_OBJECTS must be %q or %q, got %q",
 			EnvironmentObjectsThunder, EnvironmentObjectsImported, e.Objects))

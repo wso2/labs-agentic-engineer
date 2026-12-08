@@ -429,6 +429,13 @@ func environmentIDPRules(v *viper.Viper) []string {
 			errs = append(errs, fmt.Sprintf(
 				"environment.idp.issuer: must be an https:// URL when environment.idp.objects is imported: %q", issuer))
 		}
+		// The resource rule needs an API resource on the admin's IdP with the
+		// project's identifier, and Sign-in setup's list does not ask the admin
+		// for one: every call to an API behind sign-in would be refused.
+		if rule := v.GetString("environment.idp.audience_rule"); rule != AudienceRuleClientID {
+			errs = append(errs, "environment.idp.audience_rule: must be client-id when environment.idp.objects is imported: "+
+				"the list the IdP's admin works from has no API resource for the resource rule; set client-id")
+		}
 	}
 	return errs
 }
