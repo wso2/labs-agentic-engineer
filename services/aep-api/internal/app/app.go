@@ -1171,6 +1171,7 @@ func Assemble(cfg config.Config, in Infra, seam Seam) (*App, error) {
 	// copy (the runtime config, below). No prefix is the default, a
 	// ThunderID's.
 	deploymentService.SetScopePrefix(cfg.EnvironmentIDP.ScopePrefix)
+	deploymentService.SetTryItCallbackURL(cfg.TryItCallbackURL)
 	scopePrefixed, ok := componentService.(projects.ScopePrefixSetter)
 	if !ok {
 		return nil, fmt.Errorf("component service does not take the scope prefix (projects.ScopePrefixSetter)")

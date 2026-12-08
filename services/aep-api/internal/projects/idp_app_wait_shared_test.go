@@ -257,3 +257,21 @@ func indexOf(haystack, needle string) int {
 	}
 	return -1
 }
+
+// The Try it callback is part of the set, as the runtime config writes it
+// (dependencies/runtimeconfig consumerCallbackSet). Two writers of one field
+// that disagree rewrite it on every pass, and each rewrite bumps the CR's
+// generation and drops the Try it callback from the IdP's client.
+func TestDeploymentState_SharedDependencyRegistersTheTryItCallback(t *testing.T) {
+	t.Parallel()
+	const tryIt = "https://tryit.example.com/callback"
+	h := newSharedDepHarness(t, twoWebAppsOneDep(),
+		map[string]string{sharedAdmin: sharedAdminOrigin}, crWith(sharedAdminCB))
+	h.svc.SetTryItCallbackURL(tryIt)
+
+	h.state(t, sharedAdmin, sharedGuest)
+
+	if got, want := h.registered(t, 0), sharedAdminCB+","+tryIt; got != want {
+		t.Fatalf("registered redirectUris = %q, want %q (sorted, with the Try it callback)", got, want)
+	}
+}

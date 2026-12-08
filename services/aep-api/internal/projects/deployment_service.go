@@ -63,6 +63,9 @@ type DeploymentService struct {
 	// scopePrefix is what the IdP of generated apps has before each
 	// permission scope of a project. The zero value is no prefix.
 	scopePrefix config.ScopePrefix
+	// tryItCallbackURL is the platform's Try it callback, registered on every
+	// sign-in client beside the web apps' own. Empty registers none.
+	tryItCallbackURL string
 	// envVars reads the user's component config — the canonical record for
 	// `workloadOverrides.container.env`. Optional: nil leaves that field
 	// unmanaged rather than writing an empty list over the user's values.
@@ -277,6 +280,15 @@ type ComponentEnsurer interface {
 func (s *DeploymentService) SetComponentEnsurer(c ComponentEnsurer) {
 	if s != nil {
 		s.ensurer = c
+	}
+}
+
+// SetTryItCallbackURL sets the platform's Try it callback, which joins the
+// web apps' callbacks on each sign-in client. It must agree with the runtime
+// config's (runtimeconfig.SetTryItCallbackURL), which writes the same field.
+func (s *DeploymentService) SetTryItCallbackURL(url string) {
+	if s != nil {
+		s.tryItCallbackURL = url
 	}
 }
 

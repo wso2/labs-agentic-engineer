@@ -241,7 +241,7 @@ func (s *DeploymentService) newIDPAppPass(ctx context.Context, orgID, projectID,
 			}
 			cd.byComponent[component] = origin + cd.marker.Path
 		}
-		cd.callbacks = sortedCallbacks(cd.byComponent)
+		cd.callbacks = sortedCallbacks(cd.byComponent, s.tryItCallbackURL)
 		pass.deps = append(pass.deps, *cd)
 	}
 	return pass, nil
@@ -256,12 +256,23 @@ func (s *DeploymentService) newIDPAppPass(ctx context.Context, orgID, projectID,
 // make every deploy poll issue a real write — the write storm this change
 // exists to stop. Deduplicated because two web apps served at one origin would
 // otherwise register the same callback twice.
-func sortedCallbacks(byComponent map[string]string) []string {
+//
+// `fixed` is the platform's own callbacks (Try it's), which the runtime config
+// writes into the same field (runtimeconfig.consumerCallbackSet): both writers
+// must produce the same set, or each rewrites the other's on every pass. They
+// join only once a web app has resolved, so a set with none is still left alone.
+func sortedCallbacks(byComponent map[string]string, fixed ...string) []string {
 	if len(byComponent) == 0 {
 		return nil
 	}
-	seen := make(map[string]bool, len(byComponent))
-	out := make([]string, 0, len(byComponent))
+	seen := make(map[string]bool, len(byComponent)+len(fixed))
+	out := make([]string, 0, len(byComponent)+len(fixed))
+	for _, callback := range fixed {
+		if callback = strings.TrimSpace(callback); callback != "" && !seen[callback] {
+			seen[callback] = true
+			out = append(out, callback)
+		}
+	}
 	for _, callback := range byComponent {
 		if seen[callback] {
 			continue
