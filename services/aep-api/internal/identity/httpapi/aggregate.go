@@ -18,6 +18,7 @@ package httpapi
 
 import (
 	"github.com/wso2/aep/aep-api/internal/identity"
+	"github.com/wso2/aep/aep-api/internal/identity/idpsetup"
 	"github.com/wso2/aep/aep-api/internal/identity/rolespanel"
 )
 
@@ -25,10 +26,13 @@ import (
 // name here and leaves room for a second slice without a rename (§6).
 type rolespanelHandler = rolespanel.Handler
 
+type idpsetupHandler = idpsetup.Handler
+
 // Handlers is the identity domain's slice handlers, embedded so Go promotes each
 // operation exactly once into the edge's composite. It declares nothing.
 type Handlers struct {
 	*rolespanelHandler
+	*idpsetupHandler
 }
 
 // New assembles the domain: pure wiring, constructor injection only. Deps lives
@@ -40,7 +44,7 @@ func New(d identity.Deps) (*Handlers, error) {
 	if err := d.Validate(); err != nil {
 		return nil, err
 	}
-	return &Handlers{rolespanelHandler: rolespanel.New(d.Panel)}, nil
+	return &Handlers{rolespanelHandler: rolespanel.New(d.Panel), idpsetupHandler: idpsetup.New()}, nil
 }
 
 // NewEmpty assembles the domain UNWIRED, for the edge's harness contract: a
@@ -52,5 +56,5 @@ func New(d identity.Deps) (*Handlers, error) {
 // that legitimately wants the unwired shape says so by name instead of being
 // waved through by a validator too permissive to catch anything.
 func NewEmpty() *Handlers {
-	return &Handlers{rolespanelHandler: rolespanel.New(nil)}
+	return &Handlers{rolespanelHandler: rolespanel.New(nil), idpsetupHandler: idpsetup.New()}
 }

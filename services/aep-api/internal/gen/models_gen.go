@@ -253,12 +253,18 @@ func (e BuildSummaryStatus) Valid() bool {
 // Defines values for BuildSummaryWaitingReason.
 const (
 	BuildSummaryWaitingReasonExternalValues BuildSummaryWaitingReason = "external-values"
+	BuildSummaryWaitingReasonIdpAddresses   BuildSummaryWaitingReason = "idp-addresses"
+	BuildSummaryWaitingReasonIdpObjects     BuildSummaryWaitingReason = "idp-objects"
 )
 
 // Valid indicates whether the value is a known member of the BuildSummaryWaitingReason enum.
 func (e BuildSummaryWaitingReason) Valid() bool {
 	switch e {
 	case BuildSummaryWaitingReasonExternalValues:
+		return true
+	case BuildSummaryWaitingReasonIdpAddresses:
+		return true
+	case BuildSummaryWaitingReasonIdpObjects:
 		return true
 	default:
 		return false
@@ -373,6 +379,69 @@ func (e ExternalResourceDTOScope) Valid() bool {
 	}
 }
 
+// Defines values for IdpAddressesState.
+const (
+	IdpAddressesStateConfirmed   IdpAddressesState = "confirmed"
+	IdpAddressesStateNotDeployed IdpAddressesState = "not-deployed"
+	IdpAddressesStateUnconfirmed IdpAddressesState = "unconfirmed"
+)
+
+// Valid indicates whether the value is a known member of the IdpAddressesState enum.
+func (e IdpAddressesState) Valid() bool {
+	switch e {
+	case IdpAddressesStateConfirmed:
+		return true
+	case IdpAddressesStateNotDeployed:
+		return true
+	case IdpAddressesStateUnconfirmed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for IdpChange.
+const (
+	IdpChangeChanged   IdpChange = "changed"
+	IdpChangeNew       IdpChange = "new"
+	IdpChangeRemoved   IdpChange = "removed"
+	IdpChangeUnchanged IdpChange = "unchanged"
+)
+
+// Valid indicates whether the value is a known member of the IdpChange enum.
+func (e IdpChange) Valid() bool {
+	switch e {
+	case IdpChangeChanged:
+		return true
+	case IdpChangeNew:
+		return true
+	case IdpChangeRemoved:
+		return true
+	case IdpChangeUnchanged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for IdpObjectsState.
+const (
+	IdpObjectsStateConfirmed   IdpObjectsState = "confirmed"
+	IdpObjectsStateUnconfirmed IdpObjectsState = "unconfirmed"
+)
+
+// Valid indicates whether the value is a known member of the IdpObjectsState enum.
+func (e IdpObjectsState) Valid() bool {
+	switch e {
+	case IdpObjectsStateConfirmed:
+		return true
+	case IdpObjectsStateUnconfirmed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IssueInfoAttentionReason.
 const (
 	IssueInfoAttentionReasonEscalated       IssueInfoAttentionReason = "escalated"
@@ -472,12 +541,18 @@ func (e MilestoneRunViewState) Valid() bool {
 // Defines values for MilestoneRunViewWaitingReason.
 const (
 	MilestoneRunViewWaitingReasonExternalValues MilestoneRunViewWaitingReason = "external-values"
+	MilestoneRunViewWaitingReasonIdpAddresses   MilestoneRunViewWaitingReason = "idp-addresses"
+	MilestoneRunViewWaitingReasonIdpObjects     MilestoneRunViewWaitingReason = "idp-objects"
 )
 
 // Valid indicates whether the value is a known member of the MilestoneRunViewWaitingReason enum.
 func (e MilestoneRunViewWaitingReason) Valid() bool {
 	switch e {
 	case MilestoneRunViewWaitingReasonExternalValues:
+		return true
+	case MilestoneRunViewWaitingReasonIdpAddresses:
+		return true
+	case MilestoneRunViewWaitingReasonIdpObjects:
 		return true
 	default:
 		return false
@@ -1659,7 +1734,7 @@ type BuildSummary struct {
 	Status BuildSummaryStatus `json:"status"`
 	Tag    string             `json:"tag"`
 
-	// WaitingReason Why an in-progress version is waiting rather than moving. Empty for the ordinary between-cycles park, which needs no explanation. `external-values` is the deploy gate — the run is built and ready to deploy, and every remaining blocker is a value only a human can supply. It is carried here so a ledger row can say the version is waiting on the reader instead of reading as a run an agent is still working; the dependency NAMES stay on MilestoneRunView, where the run read that has them is already being made.
+	// WaitingReason Why an in-progress version is waiting rather than moving. Empty for the ordinary between-cycles park, which needs no explanation. `external-values` is the deploy gate — the run is built and ready to deploy, and every remaining blocker is a value only a human can supply. It is carried here so a ledger row can say the version is waiting on the reader instead of reading as a run an agent is still working; the dependency NAMES stay on MilestoneRunView, where the run read that has them is already being made. `idp-objects` and `idp-addresses` wait for a person to hand AE what the admin of an `imported` environment IdP created (see get-idp-setup).
 	WaitingReason BuildSummaryWaitingReason `json:"waitingReason,omitempty"`
 }
 
@@ -1667,7 +1742,7 @@ type BuildSummary struct {
 // A validation run that ended on judging the version — `validation-failed`, `validation-unreported`, or `agent-start-failed` (its validation agent never started) — does not fail the version's row: the version was built and deployed, so the row reads `completed` with no reason, and the validation board carries the failure. A dev run's row keeps its own ending.
 type BuildSummaryStatus string
 
-// BuildSummaryWaitingReason Why an in-progress version is waiting rather than moving. Empty for the ordinary between-cycles park, which needs no explanation. `external-values` is the deploy gate — the run is built and ready to deploy, and every remaining blocker is a value only a human can supply. It is carried here so a ledger row can say the version is waiting on the reader instead of reading as a run an agent is still working; the dependency NAMES stay on MilestoneRunView, where the run read that has them is already being made.
+// BuildSummaryWaitingReason Why an in-progress version is waiting rather than moving. Empty for the ordinary between-cycles park, which needs no explanation. `external-values` is the deploy gate — the run is built and ready to deploy, and every remaining blocker is a value only a human can supply. It is carried here so a ledger row can say the version is waiting on the reader instead of reading as a run an agent is still working; the dependency NAMES stay on MilestoneRunView, where the run read that has them is already being made. `idp-objects` and `idp-addresses` wait for a person to hand AE what the admin of an `imported` environment IdP created (see get-idp-setup).
 type BuildSummaryWaitingReason string
 
 // Component defines model for Component.
@@ -2026,6 +2101,165 @@ type GitProviderProjection = orgconfig.GitProviderProjection
 // IDPProjection defines model for IDPProjection.
 type IDPProjection = orgconfig.IDPProjection
 
+// IdpAddresses The addresses the admin adds to the sign-in client, known once a web app is deployed.
+type IdpAddresses struct {
+	ConfirmedAt *time.Time `json:"confirmedAt,omitempty"`
+	ConfirmedBy string     `json:"confirmedBy,omitempty"`
+
+	// Revision Opaque. Sent back with a confirmation, so a confirmation of addresses that changed meanwhile is refused.
+	Revision string `json:"revision"`
+
+	// State `not-deployed`: no web app was deployed yet, so no address is known. `unconfirmed`: an address is not confirmed as it stands, and a build waits on it (`idp-addresses`). `confirmed`: a person confirmed every address.
+	State IdpAddressesState `json:"state"`
+
+	// TryItCallback The callback of the platform's Try it app, added to every client.
+	TryItCallback string               `json:"tryItCallback,omitempty"`
+	WebApps       []IdpWebAppAddresses `json:"webApps"`
+}
+
+// IdpAddressesState `not-deployed`: no web app was deployed yet, so no address is known. `unconfirmed`: an address is not confirmed as it stands, and a build waits on it (`idp-addresses`). `confirmed`: a person confirmed every address.
+type IdpAddressesState string
+
+// IdpAddressesConfirmation defines model for IdpAddressesConfirmation.
+type IdpAddressesConfirmation struct {
+	// Revision The addresses' `revision` as read.
+	Revision string `json:"revision"`
+}
+
+// IdpChange How an item differs from the last list a person confirmed.
+type IdpChange string
+
+// IdpClient One sign-in client the admin creates, for one sign-in dependency of the design.
+type IdpClient struct {
+	// Change How an item differs from the last list a person confirmed.
+	Change IdpChange `json:"change,omitempty"`
+
+	// ClientID The client id a person entered; empty when none yet.
+	ClientID string `json:"clientId,omitempty"`
+
+	// Dependency The sign-in dependency's name in the design.
+	Dependency string `json:"dependency"`
+
+	// Scopes The scopes the client asks for, as the IdP names them.
+	Scopes []string `json:"scopes"`
+}
+
+// IdpClientIDEntry defines model for IdpClientIdEntry.
+type IdpClientIDEntry struct {
+	ClientID   string `json:"clientId"`
+	Dependency string `json:"dependency"`
+}
+
+// IdpLoginEntry defines model for IdpLoginEntry.
+type IdpLoginEntry struct {
+	// Password Absent or empty keeps the stored password.
+	Password string `json:"password,omitempty"`
+	Role     string `json:"role"`
+	Username string `json:"username"`
+}
+
+// IdpObjects The objects a version's design needs on the IdP, each marked against the last list a person confirmed (`change` is absent when none was ever confirmed).
+type IdpObjects struct {
+	Clients     []IdpClient `json:"clients"`
+	ConfirmedAt *time.Time  `json:"confirmedAt,omitempty"`
+
+	// ConfirmedBy Who confirmed the list last; empty when nobody did.
+	ConfirmedBy string `json:"confirmedBy,omitempty"`
+
+	// Revision Opaque. Sent back with a submit, so a submit against a list that changed meanwhile is refused.
+	Revision string     `json:"revision"`
+	Roles    []IdpRole  `json:"roles"`
+	Scopes   []IdpScope `json:"scopes"`
+
+	// State `unconfirmed`: this list was never confirmed as it stands, and a build of this version waits on it (`idp-objects`). `confirmed`: a person confirmed it.
+	State     IdpObjectsState `json:"state"`
+	TestUsers []IdpTestUser   `json:"testUsers"`
+
+	// Version The version whose design this list comes from.
+	Version string `json:"version"`
+}
+
+// IdpObjectsState `unconfirmed`: this list was never confirmed as it stands, and a build of this version waits on it (`idp-objects`). `confirmed`: a person confirmed it.
+type IdpObjectsState string
+
+// IdpObjectsSubmission What the admin created, handed to AE in one submit.
+type IdpObjectsSubmission struct {
+	ClientIds []IdpClientIDEntry `json:"clientIds"`
+	Logins    []IdpLoginEntry    `json:"logins"`
+
+	// Revision The list's `revision` as read.
+	Revision string `json:"revision"`
+}
+
+// IdpRole One role the admin creates. AE never reads a role's name, so the admin may name it differently from the suggestion.
+type IdpRole struct {
+	// Change How an item differs from the last list a person confirmed.
+	Change IdpChange `json:"change,omitempty"`
+
+	// Groups The groups that hold it.
+	Groups []string `json:"groups"`
+
+	// Role The role's name in the design.
+	Role string `json:"role"`
+
+	// Scopes The scopes it grants, as the IdP names them.
+	Scopes []string `json:"scopes"`
+
+	// SuggestedName A name for it on the IdP, qualified by the project.
+	SuggestedName string `json:"suggestedName"`
+}
+
+// IdpScope One scope the admin creates, named with the install's scope prefix.
+type IdpScope struct {
+	// Change How an item differs from the last list a person confirmed.
+	Change      IdpChange `json:"change,omitempty"`
+	Description string    `json:"description,omitempty"`
+	Name        string    `json:"name"`
+}
+
+// IdpSetupView What an environment's IdP must hold for this project when its objects are the admin's, and what a person handed AE so far.
+type IdpSetupView struct {
+	// Addresses Absent when `applies` is false.
+	Addresses *IdpAddresses `json:"addresses,omitempty"`
+
+	// Applies False when the environment's IdP is one AE administers; then only `environment` is set.
+	Applies     bool   `json:"applies"`
+	Environment string `json:"environment"`
+
+	// Objects Absent until a version was built.
+	Objects *IdpObjects `json:"objects,omitempty"`
+}
+
+// IdpTestUser One test user the admin creates for a role, so validation can sign in as it.
+type IdpTestUser struct {
+	// Change How an item differs from the last list a person confirmed.
+	Change IdpChange `json:"change,omitempty"`
+
+	// PasswordStored True when a password is stored for it. The password itself is never returned here.
+	PasswordStored    bool   `json:"passwordStored"`
+	Role              string `json:"role"`
+	SuggestedUsername string `json:"suggestedUsername"`
+
+	// Username The username a person entered; empty when none yet.
+	Username string `json:"username,omitempty"`
+}
+
+// IdpWebAppAddresses One deployed web app's addresses on its sign-in client.
+type IdpWebAppAddresses struct {
+	// Callback Where sign-in returns to (`<origin>/callback`).
+	Callback string `json:"callback"`
+
+	// Change How an item differs from the last list a person confirmed.
+	Change    IdpChange `json:"change,omitempty"`
+	Component string    `json:"component"`
+
+	// Dependency The sign-in dependency whose client gets them.
+	Dependency string `json:"dependency"`
+
+	// SignOut Where sign-out returns to (the bare origin).
+	SignOut string `json:"signOut"`
+}
+
 // ImportResult defines model for ImportResult.
 type ImportResult struct {
 	Compatibility string   `json:"compatibility,omitempty"`
@@ -2163,7 +2397,7 @@ type MilestoneRunView struct {
 	// Validation The run's validation outcome. The verdict is a RUN property, not a per-issue one, and this is where the deployment surface reads it.
 	Validation RunValidation `json:"validation"`
 
-	// WaitingReason Why a `waiting` run is waiting. Empty for the ordinary between-cycles park, which needs no explanation. `external-values` is the deploy gate — the run is built and ready to deploy, and every remaining blocker is a value only a human can supply. That park is unbounded and only cancellation or the values arriving exits it, so a client that renders `waiting` without this reads a working run as a hung one.
+	// WaitingReason Why a `waiting` run is waiting. Empty for the ordinary between-cycles park, which needs no explanation. `external-values` is the deploy gate — the run is built and ready to deploy, and every remaining blocker is a value only a human can supply. That park is unbounded and only cancellation or the values arriving exits it, so a client that renders `waiting` without this reads a working run as a hung one. `idp-objects` waits, before coding, for a person to hand AE the client ids and test logins the admin of an `imported` environment IdP created; `idp-addresses` waits, after a web app's first deploy and before validation, for a person to confirm its addresses are on the client. Both end only through put-idp-setup-objects or confirm-idp-setup-addresses.
 	WaitingReason MilestoneRunViewWaitingReason `json:"waitingReason,omitempty"`
 }
 
@@ -2176,7 +2410,7 @@ type MilestoneRunViewOrigin string
 // MilestoneRunViewState planning is the fill window — the version's milestone is still being written (gates minted, then issues planned in). waiting is the unbounded wait between cycles, where something outside the platform is needed. blocked is terminal and is NOT a failure — the org has no agent concurrency slot left, so the cycle was never launched (see terminalReason agent-quota-blocked), or the model provider's usage limit stopped the coding agent (terminalReason model-provider-limit); either way a person starts the run again.
 type MilestoneRunViewState string
 
-// MilestoneRunViewWaitingReason Why a `waiting` run is waiting. Empty for the ordinary between-cycles park, which needs no explanation. `external-values` is the deploy gate — the run is built and ready to deploy, and every remaining blocker is a value only a human can supply. That park is unbounded and only cancellation or the values arriving exits it, so a client that renders `waiting` without this reads a working run as a hung one.
+// MilestoneRunViewWaitingReason Why a `waiting` run is waiting. Empty for the ordinary between-cycles park, which needs no explanation. `external-values` is the deploy gate — the run is built and ready to deploy, and every remaining blocker is a value only a human can supply. That park is unbounded and only cancellation or the values arriving exits it, so a client that renders `waiting` without this reads a working run as a hung one. `idp-objects` waits, before coding, for a person to hand AE the client ids and test logins the admin of an `imported` environment IdP created; `idp-addresses` waits, after a web app's first deploy and before validation, for a person to confirm its addresses are on the client. Both end only through put-idp-setup-objects or confirm-idp-setup-addresses.
 type MilestoneRunViewWaitingReason string
 
 // OrgEndpointDTO One Marketplace Endpoint — thin list_org_endpoints item, not the MCP {endpoints:[…]} wrapper.
@@ -2443,7 +2677,7 @@ type ProjectTestUserState struct {
 	// Exists True when the account is present on the identity provider. Meaningless when directoryAvailable is false.
 	Exists bool `json:"exists"`
 
-	// Owned True when the platform holds a sealed password for this account and may therefore reveal, rotate or delete it. False means the username belongs to somebody else and every mutation is refused.
+	// Owned True when the platform holds a sealed password for this account and may therefore reveal, rotate or delete it. False means the username belongs to somebody else and every mutation is refused. When the environment's IdP is the admin's (`environment.idp.objects` is `imported`), the password is one a person entered on Sign-in setup and the platform holds no account, so rotating means entering the new password there and deleting removes the platform's record only.
 	Owned bool `json:"owned"`
 
 	// ReferencingCount How many projects reference this account IN TOTAL, across every org. A bare count with no names — the minimum disclosure that makes "others may still be using this" a true statement before a delete.
@@ -3704,6 +3938,24 @@ type GetProjectDependencyReadinessParams struct {
 	Environment string `form:"environment,omitempty" json:"environment,omitempty"`
 }
 
+// GetIdpSetupParams defines parameters for GetIdpSetup.
+type GetIdpSetupParams struct {
+	// Environment Environment (defaults to the project's first environment)
+	Environment string `form:"environment,omitempty" json:"environment,omitempty"`
+}
+
+// ConfirmIdpSetupAddressesParams defines parameters for ConfirmIdpSetupAddresses.
+type ConfirmIdpSetupAddressesParams struct {
+	// Environment Environment (defaults to the project's first environment)
+	Environment string `form:"environment,omitempty" json:"environment,omitempty"`
+}
+
+// PutIdpSetupObjectsParams defines parameters for PutIdpSetupObjects.
+type PutIdpSetupObjectsParams struct {
+	// Environment Environment (defaults to the project's first environment)
+	Environment string `form:"environment,omitempty" json:"environment,omitempty"`
+}
+
 // ListIssuesParams defines parameters for ListIssues.
 type ListIssuesParams struct {
 	// Labels Comma-separated GitHub labels to filter by
@@ -3798,6 +4050,12 @@ type AcceptDependencyAssumptionJSONRequestBody = AcceptAssumptionBody
 
 // ProvideDependencyContractJSONRequestBody defines body for ProvideDependencyContract for application/json ContentType.
 type ProvideDependencyContractJSONRequestBody = DependencyContractBody
+
+// ConfirmIdpSetupAddressesJSONRequestBody defines body for ConfirmIdpSetupAddresses for application/json ContentType.
+type ConfirmIdpSetupAddressesJSONRequestBody = IdpAddressesConfirmation
+
+// PutIdpSetupObjectsJSONRequestBody defines body for PutIdpSetupObjects for application/json ContentType.
+type PutIdpSetupObjectsJSONRequestBody = IdpObjectsSubmission
 
 // CreateIssueJSONRequestBody defines body for CreateIssue for application/json ContentType.
 type CreateIssueJSONRequestBody = CreateIssueRequest
