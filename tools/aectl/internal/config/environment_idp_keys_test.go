@@ -16,10 +16,7 @@
 
 package config
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 const importedIssuer = "https://api.asgardeo.io/t/acme-dev/oauth2/token"
 
@@ -40,18 +37,12 @@ func TestEnvironmentIDP_UnsetIsThunderAndValid(t *testing.T) {
 	}
 }
 
-// imported is refused until its admin flow exists, by a message that says
-// why, so an install never comes up in a mode where no app can sign in.
-func TestEnvironmentIDP_ImportedIsRefusedForNow(t *testing.T) {
+// imported is a valid install: its admin flow is Sign-in setup, where a person
+// hands AE what the IdP's admin created and a build waits until they do.
+func TestEnvironmentIDP_ImportedIsAccepted(t *testing.T) {
 	v := idpConfig(with(with(thunderKeys, "environment.idp.objects", ObjectsImported), "environment.idp.issuer", importedIssuer))
-	errs := validateViper(v)
-	if !hasErrorNaming(errs, "environment.idp.objects") {
-		t.Fatalf("errors = %v, want one naming environment.idp.objects", errs)
-	}
-	for _, e := range errs {
-		if strings.HasPrefix(e, "environment.idp.objects:") && !strings.Contains(e, "not available in this aectl yet") {
-			t.Errorf("the refusal does not say why: %q", e)
-		}
+	if errs := validateViper(v); hasErrorNaming(errs, "environment.idp.objects") {
+		t.Fatalf("errors = %v, want none naming environment.idp.objects", errs)
 	}
 }
 
@@ -72,9 +63,8 @@ func TestEnvironmentIDPRules_Thunder(t *testing.T) {
 	}
 }
 
-// The rules for imported are checked on their own, apart from the refusal
-// above: an https issuer is required, and the client-id rule and a scope
-// prefix are allowed.
+// The rules for imported: an https issuer is required, and the client-id rule
+// and a scope prefix are allowed.
 func TestEnvironmentIDPRules_Imported(t *testing.T) {
 	imported := with(thunderKeys, "environment.idp.objects", ObjectsImported)
 	valid := with(with(with(imported, "environment.idp.issuer", importedIssuer),
