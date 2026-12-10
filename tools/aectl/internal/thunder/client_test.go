@@ -666,3 +666,118 @@ func TestBuildCreatePayload_PlatformClientIsNotAnOrgClient(t *testing.T) {
 		t.Fatalf("ouId %v, auth method %v; want the default OU and client_secret_post", p["ouId"], cfg["tokenEndpointAuthMethod"])
 	}
 }
+
+// A public client that signs out registers its origin as a post-logout
+// address on create. ThunderID 1.0.0 matches a logout request's
+// post_logout_redirect_uri against postLogoutRedirectUris only, so leaving it
+// out fails the sign-out with "invalid post_logout_redirect_uri".
+func TestEnsureApplication_CreateSendsPostLogoutRedirectURIs(t *testing.T) {
+	var sent map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/applications":
+			_, _ = fmt.Fprint(w, `[]`)
+		case r.Method == http.MethodPost && r.URL.Path == "/applications":
+			if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+				t.Errorf("decode create body: %v", err)
+			}
+			w.WriteHeader(http.StatusCreated)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv)
+	if err := c.EnsureApplication(context.Background(), DesiredApp{
+		ClientID:               "aep-console-client",
+		ClientType:             "public",
+		RedirectURIs:           []string{"https://console.example.com/callback"},
+		PostLogoutRedirectURIs: []string{"https://console.example.com"},
+	}); err != nil {
+		t.Fatalf("EnsureApplication: %v", err)
+	}
+
+	cfg := oauthConfigOf(t, sent)
+	if got := cfg["postLogoutRedirectUris"]; !reflect.DeepEqual(got, []any{"https://console.example.com"}) {
+		t.Fatalf("postLogoutRedirectUris = %#v, want the console origin", got)
+	}
+}
+
+// The same address is written on update, so an install that already registered
+// the client gains it on the next run.
+func TestEnsureApplication_UpdateSendsPostLogoutRedirectURIs(t *testing.T) {
+	const (
+		appID    = "app-id-existing"
+		clientID = "aep-console-client"
+	)
+
+	listBody, _ := json.Marshal([]appSummary{{ID: appID, Name: clientID, ClientID: clientID}})
+	fullBody, _ := json.Marshal(map[string]any{
+		"id":   appID,
+		"name": clientID,
+		"inboundAuthConfig": []any{
+			map[string]any{
+				"type": "oauth2",
+				"config": map[string]any{
+					"clientId":     clientID,
+					"redirectUris": []any{"https://console.example.com/callback"},
+				},
+			},
+		},
+	})
+
+	var sent map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/applications":
+			_, _ = w.Write(listBody)
+		case r.Method == http.MethodGet && r.URL.Path == "/applications/"+appID:
+			_, _ = w.Write(fullBody)
+		case r.Method == http.MethodPut && r.URL.Path == "/applications/"+appID:
+			if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+				t.Errorf("decode update body: %v", err)
+			}
+			w.WriteHeader(http.StatusOK)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv)
+	if err := c.EnsureApplication(context.Background(), DesiredApp{
+		ClientID:               clientID,
+		ClientType:             "public",
+		RedirectURIs:           []string{"https://console.example.com/callback"},
+		PostLogoutRedirectURIs: []string{"https://console.example.com"},
+	}); err != nil {
+		t.Fatalf("EnsureApplication update: %v", err)
+	}
+
+	cfg := oauthConfigOf(t, sent)
+	if got := cfg["postLogoutRedirectUris"]; !reflect.DeepEqual(got, []any{"https://console.example.com"}) {
+		t.Fatalf("postLogoutRedirectUris = %#v, want the console origin", got)
+	}
+}
+
+// A client with no post-logout address sends no list, so the field is absent
+// rather than an empty one Thunder might reject.
+func TestBuildCreatePayload_NoPostLogoutRedirectURIsSendsNoList(t *testing.T) {
+	p := buildCreatePayload(DesiredApp{
+		ClientID:     "aep-cli-client",
+		ClientType:   "public",
+		RedirectURIs: []string{"http://localhost"},
+	}, "ou-1")
+
+	cfg := oauthConfigOf(t, map[string]any{
+		"inboundAuthConfig": []any{map[string]any(p["inboundAuthConfig"].([]map[string]any)[0])},
+	})
+	if _, ok := cfg["postLogoutRedirectUris"]; ok {
+		t.Fatalf("postLogoutRedirectUris present for a client with none: %#v", cfg["postLogoutRedirectUris"])
+	}
+}

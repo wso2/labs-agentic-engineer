@@ -85,6 +85,11 @@ type DesiredApp struct {
 	ClientSecret string
 	// RedirectURIs are required for public (PKCE) clients.
 	RedirectURIs []string
+	// PostLogoutRedirectURIs are the addresses a sign-out may return to.
+	// ThunderID 1.0.0 matches a logout request's post_logout_redirect_uri
+	// against this list only, never against RedirectURIs, so a client whose
+	// sign-out returns to the app needs its origin here as well.
+	PostLogoutRedirectURIs []string
 	// NoUserAttributes issues the client's access token with no attributes at
 	// all. It marks the AE-only internal client: its token must never carry an
 	// org (or any identity) the gate could trust.
@@ -355,6 +360,9 @@ func (c *AdminClient) updateApp(ctx context.Context, internalID string, app Desi
 		}
 	} else {
 		cfg["redirectUris"] = wireRedirectURIs(app.RedirectURIs)
+		if len(app.PostLogoutRedirectURIs) > 0 {
+			cfg["postLogoutRedirectUris"] = app.PostLogoutRedirectURIs
+		}
 		cfg["scopeClaims"] = scopeClaimConfig()
 	}
 	cfg["token"] = tokenConfigOf(app)
@@ -406,20 +414,24 @@ func buildCreatePayload(app DesiredApp, ouID string) map[string]any {
 			},
 		}
 	} else {
+		cfg := map[string]any{
+			"clientId":                app.ClientID,
+			"redirectUris":            wireRedirectURIs(app.RedirectURIs),
+			"grantTypes":              []string{"authorization_code", "refresh_token"},
+			"responseTypes":           []string{"code"},
+			"tokenEndpointAuthMethod": "none",
+			"pkceRequired":            true,
+			"publicClient":            true,
+			"token":                   tokenConfigOf(app),
+			"scopeClaims":             scopeClaimConfig(),
+		}
+		if len(app.PostLogoutRedirectURIs) > 0 {
+			cfg["postLogoutRedirectUris"] = app.PostLogoutRedirectURIs
+		}
 		base["inboundAuthConfig"] = []map[string]any{
 			{
-				"type": "oauth2",
-				"config": map[string]any{
-					"clientId":                app.ClientID,
-					"redirectUris":            wireRedirectURIs(app.RedirectURIs),
-					"grantTypes":              []string{"authorization_code", "refresh_token"},
-					"responseTypes":           []string{"code"},
-					"tokenEndpointAuthMethod": "none",
-					"pkceRequired":            true,
-					"publicClient":            true,
-					"token":                   tokenConfigOf(app),
-					"scopeClaims":             scopeClaimConfig(),
-				},
+				"type":   "oauth2",
+				"config": cfg,
 			},
 		}
 	}
