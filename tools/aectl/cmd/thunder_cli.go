@@ -272,7 +272,16 @@ func doThunderSetup(
 					return fmt.Errorf("register Thunder client %q: console URL %q must be an absolute http or https URL", def.clientID, consoleURL)
 				}
 				// aep-console-client: redirect URI is the console's /callback endpoint.
-				app.RedirectURIs = []string{consoleURL + "/callback"}
+				//
+				// Both addresses come from the browser origin, not from the raw
+				// console URL: the console sends window.location.origin as its
+				// post_logout_redirect_uri and calls back on <origin>/callback, and
+				// ThunderID matches a post-logout address exactly. A console URL
+				// written with a trailing slash or a path would otherwise register
+				// an address the browser never sends.
+				origin := consoleBrowserOrigin(parsed)
+				app.RedirectURIs = []string{origin + "/callback"}
+				app.PostLogoutRedirectURIs = []string{origin}
 			}
 		}
 
@@ -290,6 +299,15 @@ func doThunderSetup(
 
 	ui.Detail("Thunder setup complete")
 	return nil
+}
+
+// consoleBrowserOrigin is the browser origin of a console URL: scheme://host,
+// with no trailing slash and no path. The console sends window.location.origin
+// as its post_logout_redirect_uri and calls back on <origin>/callback, and
+// ThunderID matches a post-logout address exactly, so both registered
+// addresses are derived from this value rather than from the raw URL.
+func consoleBrowserOrigin(parsed *url.URL) string {
+	return parsed.Scheme + "://" + parsed.Host
 }
 
 // waitForClientSecrets reads the client secrets of idpClients from the
