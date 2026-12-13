@@ -55,7 +55,8 @@ func NewRetryableHTTPClient(client HttpClient, config ...RequestRetryConfig) *Re
 
 // Do executes req with retry. The original body is buffered once up front
 // so each retry sees a fresh reader (oapi-codegen's body Readers are not
-// reusable on their own). Honors ctx cancellation between attempts.
+// reusable on their own), and cfg.BeforeAttempt re-stamps the request before
+// every attempt. Honors ctx cancellation between attempts.
 func (c *RetryableHTTPClient) Do(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 	cfg := c.config.getRetryConfig(req.Method)
@@ -78,6 +79,12 @@ func (c *RetryableHTTPClient) Do(req *http.Request) (*http.Response, error) {
 
 	for attempt := 1; attempt <= cfg.RetryAttemptsMax+1; attempt++ {
 		isLastAttempt := attempt == cfg.RetryAttemptsMax+1
+
+		if cfg.BeforeAttempt != nil {
+			if err := cfg.BeforeAttempt(req); err != nil {
+				return nil, err
+			}
+		}
 
 		if bodyBytes != nil {
 			req.Body = io.NopCloser(bytes.NewReader(bodyBytes))

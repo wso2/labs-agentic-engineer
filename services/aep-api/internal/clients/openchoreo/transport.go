@@ -90,9 +90,11 @@ type Config struct {
 //     Host, and X-Use-OpenAPI on every request
 //
 // Auth lives in the editor (not a RoundTripper) so the retry middleware sees
-// a fresh token after invalidation: the editor runs on every attempt and
-// re-calls AuthProvider.Token(), which returns the newly-fetched token after
-// the 401 callback called Invalidate().
+// a fresh token after invalidation. The editor on its own runs once, when
+// oapi-codegen builds the request; buildRetryConfig wires the same editor into
+// RequestRetryConfig.BeforeAttempt, so the retry middleware re-runs it before
+// each attempt and re-calls AuthProvider.Token(), which returns the
+// newly-fetched token after the 401 callback called Invalidate().
 func newGenClient(cfg Config) (*gen.ClientWithResponses, error) {
 	if cfg.BaseURL == "" {
 		return nil, errors.New("openchoreo: Config.BaseURL is required")
@@ -122,6 +124,15 @@ func newGenClient(cfg Config) (*gen.ClientWithResponses, error) {
 // rule to its only valid caller (AuthProvider.Invalidate).
 func buildRetryConfig(cfg Config) requests.RequestRetryConfig {
 	retryCfg := cfg.RetryConfig
+	// The retry loop re-sends the same *http.Request, so the Authorization
+	// header the editor stamped before Do() would be replayed as it was and
+	// every attempt would carry the token the 401 just rejected. Re-run the
+	// same editor before each attempt so the attempt after Invalidate() picks
+	// up the token it fetched.
+	editor := authRequestEditor(cfg)
+	retryCfg.BeforeAttempt = func(req *http.Request) error {
+		return editor(req.Context(), req)
+	}
 	if retryCfg.RetryOnStatus == nil {
 		retryCfg.RetryOnStatus = func(status int) bool {
 			if status == http.StatusUnauthorized {
@@ -146,7 +157,8 @@ func buildRetryConfig(cfg Config) requests.RequestRetryConfig {
 //
 // Credential class comes from RequestAuthStrategy (nil → AuthModeServiceM2M).
 // Same-class 401 retry stays in buildRetryConfig via AuthProvider.Invalidate();
-// this editor never falls back across credential classes.
+// this editor never falls back across credential classes. It is idempotent, so
+// the retry middleware can run it again before each attempt.
 func authRequestEditor(cfg Config) func(ctx context.Context, req *http.Request) error {
 	return func(ctx context.Context, req *http.Request) error {
 		if cfg.HostHeader != "" {
