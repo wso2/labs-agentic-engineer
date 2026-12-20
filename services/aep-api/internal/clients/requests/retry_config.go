@@ -59,6 +59,14 @@ type RequestRetryConfig struct {
 	RetryAttemptsMax int
 	AttemptTimeout   time.Duration
 	RetryOnStatus    func(status int) bool
+
+	// BeforeAttempt, when set, runs before every attempt, the first one
+	// included. The retry loop re-sends the same *http.Request, so anything
+	// stamped on the request before Do() is replayed verbatim; a hook that
+	// rebuilds state the previous attempt invalidated (the Authorization
+	// header of a cached token, for instance) has to run per attempt to have
+	// any effect on the retry. An error aborts the call.
+	BeforeAttempt func(*http.Request) error
 }
 
 // getRetryConfig fills unset fields with defaults and wires a sane default

@@ -18,10 +18,14 @@ package openchoreo
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/wso2/aep/aep-api/internal/clients/requests"
 	authn "github.com/wso2/aep/aep-api/internal/platform/auth"
 )
 
@@ -186,5 +190,80 @@ func TestImpersonateOrgHeader_ResolverError_AbortsRequest(t *testing.T) {
 	// service identity's own org).
 	if _, err := c.GetNamespaceWithResponse(context.Background(), "wc-abc"); err == nil {
 		t.Fatal("expected error when resolver fails, got nil")
+	}
+}
+
+// rotatingAuthProvider hands out a new token after Invalidate, the way the
+// cached client-credentials provider does when OpenChoreo rejects one.
+type rotatingAuthProvider struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (p *rotatingAuthProvider) Token() (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return fmt.Sprintf("token-%d", p.calls+1), nil
+}
+
+func (p *rotatingAuthProvider) Invalidate() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+}
+
+// TestUnauthorizedRetryCarriesTheRefreshedToken pins the 401 retry path. The
+// retry loop re-sends the same request, so the attempt that follows
+// AuthProvider.Invalidate() has to carry the token the provider fetches for it.
+// Before the retry middleware re-ran the auth editor per attempt, every
+// attempt replayed the rejected token, the retries could never succeed, and
+// the call failed with 401 while a fresh token was already available.
+func TestUnauthorizedRetryCarriesTheRefreshedToken(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Get("Authorization"))
+		mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer token-2" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	c, err := newGenClient(Config{
+		BaseURL:      srv.URL,
+		AuthProvider: &rotatingAuthProvider{},
+		RetryConfig: requests.RequestRetryConfig{
+			RetryWaitMin: time.Millisecond,
+			RetryWaitMax: time.Millisecond,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := c.GetNamespaceWithResponse(context.Background(), "wc-abc")
+	if err != nil {
+		t.Fatalf("GetNamespaceWithResponse: %v", err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		t.Fatalf("status = %d, want %d", resp.StatusCode(), http.StatusOK)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"Bearer token-1", "Bearer token-2"}
+	if len(seen) != len(want) {
+		t.Fatalf("attempts = %d %v, want %d", len(seen), seen, len(want))
+	}
+	for i := range want {
+		if seen[i] != want[i] {
+			t.Errorf("attempt %d Authorization = %q, want %q", i+1, seen[i], want[i])
+		}
 	}
 }
